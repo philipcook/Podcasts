@@ -13,9 +13,19 @@ struct LibraryView: View {
                                 GeometryReader { geometry in
                                     PodcastArtwork(url: podcast.artworkURL, size: geometry.size.width)
                                 }.aspectRatio(1, contentMode: .fit)
-                                Text(podcast.title).font(.headline).lineLimit(2).foregroundStyle(.primary)
+                                ZStack(alignment: .topLeading) {
+                                    Text("A\nA")
+                                        .font(.headline)
+                                        .opacity(0)
+                                    Text(podcast.title)
+                                        .font(.headline)
+                                        .lineLimit(2)
+                                        .foregroundStyle(.primary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
                                 Text(podcast.publisher).font(.caption).lineLimit(1).foregroundStyle(.secondary)
                             }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("podcast-card-\(podcast.id.uuidString)")
@@ -41,6 +51,7 @@ struct PodcastDetail: View {
     @State private var expandedDescription = false
     @State private var episodeFilter = EpisodeFilter.all
     @State private var searchText = ""
+    @State private var refreshingArtwork = false
 
     private enum EpisodeFilter: String, CaseIterable, Identifiable {
         case all = "All", unplayed = "Unplayed", played = "Played"
@@ -61,6 +72,19 @@ struct PodcastDetail: View {
             Section {
                 VStack(spacing: 12) {
                     PodcastArtwork(url: podcast.artworkURL, size: 240)
+                        .overlay {
+                            if refreshingArtwork {
+                                ProgressView()
+                                    .padding()
+                                    .background(.regularMaterial, in: Circle())
+                            }
+                        }
+                        .contentShape(Rectangle())
+                        .onLongPressGesture { refreshArtwork() }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Podcast artwork")
+                        .accessibilityHint("Touch and hold to refresh artwork")
+                        .accessibilityAction(named: "Refresh artwork") { refreshArtwork() }
                     Text(podcast.title).font(.title2.bold()).multilineTextAlignment(.center)
                     Text(podcast.publisher).font(.subheadline).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -114,6 +138,7 @@ struct PodcastDetail: View {
                                 Text(episode.played ? "Played" : "Archived / not in Inbox").font(.caption).foregroundStyle(.secondary)
                             }
                         }
+
                     }
                     .contextMenu { EpisodeActions(episode: episode, inbox: episode.placement == .history || episode.placement == .inbox) }
                 }
@@ -146,6 +171,20 @@ struct PodcastDetail: View {
             }
         }
     }
+
+    private func refreshArtwork() {
+        guard !refreshingArtwork else { return }
+        refreshingArtwork = true
+        Task {
+            defer { refreshingArtwork = false }
+            do {
+                try await store.refreshArtwork(for: podcast)
+            } catch is CancellationError {
+            } catch {
+                store.report(AppFailure.message("Artwork refresh failed: \(error.localizedDescription)"))
+            }
+        }
+    }
 }
 
 struct PodcastSettings: View {
@@ -161,7 +200,7 @@ struct PodcastSettings: View {
             } footer: { Text("Automatically download active episodes. Completed downloads are queued for transcription and chapter generation.") }
             Section("Playback") {
                 Toggle("Skip Ads", isOn: $podcast.skipAds).onChange(of: podcast.skipAds) { store.settingsChanged() }
-                Text("AI-identified sponsor and ad breaks are skipped only when playing the exact downloaded audio analyzed. Open Chapters to inspect or replay skipped sections.")
+                Text("Sets the default for advert markers that haven't been changed in Chapters. Markers are skipped only on the exact download analyzed.")
                     .font(.caption).foregroundStyle(.secondary)
                 LabeledContent("Skip First (seconds)") {
                     TextField("0", text: $firstText).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
@@ -256,8 +295,8 @@ struct SettingsView: View {
                     if let promptError { Text(promptError).foregroundStyle(.red) }
                 }
                 Section {
-                    Text("The initial text is a starter prompt. Replace it with your preferred prompt. Existing chapters change only when regenerated.")
-                    Text("Apple Speech transcribes downloaded audio. Apple Intelligence generates topic and sponsor/ad chapters on this iPhone. Generated boundaries may be wrong; inspect chapters or disable ad skipping in podcast settings.")
+                    Text("Use the prompt to customize editorial topics and titles. The app keeps its own marker classification rules. Existing chapters change only when regenerated.")
+                    Text("Apple Intelligence identifies Intro, Advert, Promotion and Outro markers on this iPhone. These are normally excluded from playback. Boundaries may be wrong; use Chapters to inspect or include individual markers.")
                     if let message = AIAvailability.message { Text(message).foregroundStyle(.secondary) }
                 }
                 Section("About") { Text(Branding.name) }

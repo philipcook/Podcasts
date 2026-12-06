@@ -1,4 +1,5 @@
 import Foundation
+import FoundationModels
 import SwiftData
 
 enum Placement: String, Codable {
@@ -64,12 +65,43 @@ struct TranscriptSegment: Codable, Equatable, Identifiable, Sendable {
     var text: String
 }
 
+@Generable
+enum ChapterKind: String, Codable, Sendable {
+    case content, intro, advert, promotion, outro
+
+    var label: String? {
+        switch self {
+        case .content: nil
+        case .intro: "Intro"
+        case .advert: "Advert"
+        case .promotion: "Promotion"
+        case .outro: "Outro"
+        }
+    }
+}
+
 struct Chapter: Codable, Equatable, Identifiable, Sendable {
     var id: String
     var title: String
     var start: Double
     var end: Double
     var isAdvertisement: Bool
+    // Optional for chapters and analysis checkpoints written before markers existed.
+    var marker: ChapterKind? = nil
+    var inclusionOverride: Bool? = nil
+    /// Apple Intelligence declined this span; it is kept as content and never skipped.
+    var unclassified: Bool? = nil
+
+    var kind: ChapterKind { marker ?? (isAdvertisement ? .advert : .content) }
+    var displayTitle: String { kind.label ?? title }
+
+    func isIncluded(skipAds: Bool) -> Bool {
+        switch kind {
+        case .content: true
+        case .advert: inclusionOverride ?? !skipAds
+        case .intro, .promotion, .outro: inclusionOverride ?? false
+        }
+    }
 }
 
 @Model final class Episode {

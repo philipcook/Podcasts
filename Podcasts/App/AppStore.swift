@@ -3,6 +3,7 @@ import SwiftData
 import Observation
 import OSLog
 import SwiftUI
+import UIKit
 
 @Observable @MainActor final class AppStore {
     let context: ModelContext
@@ -13,12 +14,16 @@ import SwiftUI
     var refreshing = false
     var showPlayer = false
     var selectedTab = 0
+    var accentColor = Color(uiColor: .systemBlue)
+    var refreshedArtwork: [String: UIImage] = [:]
     @ObservationIgnored lazy var downloads = DownloadManager(store: self)
     @ObservationIgnored lazy var playback = PlaybackController(store: self)
     @ObservationIgnored lazy var analysis = AnalysisCoordinator(store: self)
     @ObservationIgnored private let logger = Logger(subsystem: "Podcasts", category: "Library")
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var maintenanceTask: Task<Void, Never>?
+    @ObservationIgnored private var accentArtworkTask: Task<Void, Never>?
+    @ObservationIgnored private var accentArtworkKey: String?
     @ObservationIgnored private var launched = false
     @ObservationIgnored private let refreshDefaults: UserDefaults
     private static let refreshAttemptKey = "library.lastFeedRefreshAttempt"
@@ -28,7 +33,13 @@ import SwiftUI
             .addingTimeInterval(3600)
     }
 
-    var current: Episode? { episodes.first { $0.placement == .current } }
+    private var currentEpisode: Episode?
+    @ObservationIgnored private var episodesByID: [UUID: Episode] = [:]
+    var current: Episode? {
+        if let currentEpisode, currentEpisode.placement == .current { return currentEpisode }
+        return episodes.first { $0.placement == .current }
+    }
+    func episode(withID id: UUID) -> Episode? { episodesByID[id] ?? episodes.first { $0.id == id } }
     var queue: [Episode] {
         episodes.filter { $0.placement == .queued }.sorted {
             if $0.queueOrder != $1.queueOrder { return $0.queueOrder < $1.queueOrder }
@@ -44,6 +55,8 @@ import SwiftUI
         context.autosaveEnabled = false
         podcasts = try context.fetch(FetchDescriptor<Podcast>())
         episodes = try context.fetch(FetchDescriptor<Episode>())
+        episodesByID = Dictionary(uniqueKeysWithValues: episodes.map { ($0.id, $0) })
+        currentEpisode = episodes.first { $0.placement == .current }
     }
     func podcast(for episode: Episode) -> Podcast? { podcasts.first { $0.id == episode.podcastID } }
     func save() throws { try context.save() }
@@ -63,6 +76,7 @@ import SwiftUI
         Task {
             await maintenanceTask?.value
             playback.restore()
+            refreshAccentColor()
         }
         refresh()
         BackgroundWork.schedule()
@@ -70,6 +84,7 @@ import SwiftUI
     func foreground() {
         maintainLibrary()
         resumeAnalysis()
+        refreshAccentColor()
         refresh()
         BackgroundWork.schedule()
     }
@@ -144,7 +159,10 @@ import SwiftUI
         if podcast.title != feed.title { podcast.title = feed.title }
         if podcast.publisher != feed.publisher { podcast.publisher = feed.publisher }
         if podcast.summary != feed.summary { podcast.summary = feed.summary }
-        if podcast.artworkURL != feed.artworkURL { podcast.artworkURL = feed.artworkURL }
+        if podcast.artworkURL != feed.artworkURL {
+            podcast.artworkURL = feed.artworkURL
+            refreshAccentColor()
+        }
         if podcast.language != feed.language { podcast.language = feed.language }
         podcast.lastRefreshed = .now
     }
@@ -153,23 +171,15 @@ import SwiftUI
         let identity = podcast.id.uuidString + "|" + item.key
         if let episode = index[identity] {
             if episode.enclosureURL != item.enclosureURL {
-                if episode.placement == .current {
-                    // Keep the current media stable until the next refresh after playback.
-                    return
-                }
-
-                removeAudio(episode)
+                guard episode.placement != .current else { return }
                 episode.enclosureURL = item.enclosureURL
-                episode.fileSize = nil
-                episode.analysisMediaID = nil
-                episode.transcript = []
-                episode.chapters = []
+                if episode.localFilename == nil { episode.fileSize = nil }
             }
             if episode.title != item.title { episode.title = item.title }
             if episode.notes != item.notes { episode.notes = item.notes }
             if episode.published != item.published { episode.published = item.published }
             if episode.duration == nil, let duration = item.duration { episode.duration = duration }
-            if let size = item.fileSize, episode.fileSize != size { episode.fileSize = size }
+            if episode.localFilename == nil, let size = item.fileSize, episode.fileSize != size { episode.fileSize = size }
         } else {
             let episode = Episode(podcastID: podcast.id, identity: identity, title: item.title,
                                   enclosureURL: item.enclosureURL, published: item.published,
@@ -178,14 +188,40 @@ import SwiftUI
             episode.placement = !initial || item.key == latest ? .inbox : .history
             context.insert(episode)
             episodes.append(episode)
+            episodesByID[episode.id] = episode
             index[identity] = episode
         }
     }
     func refresh() {
-        _ = beginRefresh(now: .now, loadFeed: { try await FeedService.load($0) })
+        _ = beginRefresh(now: .now, loadFeed: nil)
+    }
+    func refreshArtwork(for podcast: Podcast) async throws {
+        let previousURL = podcast.artworkURL
+        let feed = try await FeedService.load(podcast.feedURL)
+        guard let artworkURL = feed.artworkURL, let url = URL(string: artworkURL) else {
+            throw AppFailure.message("The podcast feed does not provide artwork.")
+        }
+        let (data, _) = try await FeedService.fetchData(url, accept: "image/*")
+        guard let image = UIImage(data: data) else {
+            throw AppFailure.message("The podcast artwork is not a valid image.")
+        }
+        try Task.checkCancellation()
+        guard podcasts.contains(where: { $0.id == podcast.id }), podcast.artworkURL == previousURL else {
+            throw AppFailure.message("The podcast changed while its artwork was refreshing. Try again.")
+        }
+        podcast.artworkURL = artworkURL
+        do {
+            try save()
+        } catch {
+            podcast.artworkURL = previousURL
+            throw error
+        }
+        URLCache.shared.removeCachedResponse(for: URLRequest(url: url))
+        refreshedArtwork[artworkURL] = image
+        if previousURL != artworkURL { refreshAccentColor() }
     }
     func refreshFeeds(now: Date = .now,
-                      loadFeed: @escaping @Sendable (String) async throws -> PodcastFeed = { try await FeedService.load($0) }) async {
+                      loadFeed: (@Sendable (String) async throws -> PodcastFeed)? = nil) async {
         guard !Task.isCancelled, let task = beginRefresh(now: now, loadFeed: loadFeed) else { return }
         await withTaskCancellationHandler {
             await task.value
@@ -194,7 +230,7 @@ import SwiftUI
         }
     }
     private func beginRefresh(now: Date,
-                              loadFeed: @escaping @Sendable (String) async throws -> PodcastFeed) -> Task<Void, Never>? {
+                              loadFeed: (@Sendable (String) async throws -> PodcastFeed)?) -> Task<Void, Never>? {
         if let refreshTask { return refreshTask }
         guard !podcasts.isEmpty, nextRefreshDate.map({ now >= $0 }) ?? true else { return nil }
         // Persist attempts, including failures, so reopening cannot repeatedly retry a slow feed.
@@ -210,7 +246,7 @@ import SwiftUI
         refreshTask = task
         return task
     }
-    private func performRefresh(loadFeed: @Sendable (String) async throws -> PodcastFeed) async {
+    private func performRefresh(loadFeed: (@Sendable (String) async throws -> PodcastFeed)?) async {
         var index: [String: Episode] = [:]
         for (offset, episode) in episodes.enumerated() {
             index[episode.identity] = episode
@@ -220,27 +256,50 @@ import SwiftUI
                 catch { report(error); return }
             }
         }
-        for podcast in podcasts {
-            do {
-                try Task.checkCancellation()
-                let feed = try await loadFeed(podcast.feedURL)
-                try Task.checkCancellation()
-                updatePodcast(feed, podcast: podcast)
-                var batchStart = ContinuousClock.now
-                for (offset, item) in feed.episodes.enumerated() {
-                    merge(item, into: podcast, initial: false, latest: nil, index: &index)
-                    if (offset + 1).isMultiple(of: 50) || ContinuousClock.now - batchStart >= .milliseconds(8) {
-                        if context.hasChanges { try save() }
-                        // A timed suspension gives the main run loop time to render and handle input.
-                        try await Task.sleep(for: .milliseconds(1))
-                        batchStart = .now
+        let ordered = podcasts.sorted { $0.id.uuidString < $1.id.uuidString }
+        let cursorKey = "library.nextRefreshPodcast"
+        let start = ordered.firstIndex { $0.id.uuidString == refreshDefaults.string(forKey: cursorKey) } ?? 0
+        let pending = Array(ordered[start...] + ordered[..<start])
+        await withTaskGroup(of: (Int, Result<PodcastFeed?, Error>).self) { group in
+            var submitted = 0
+            @MainActor func scheduleNext() {
+                guard submitted < pending.count, !Task.isCancelled else { return }
+                let index = submitted
+                let url = pending[index].feedURL
+                let validators = refreshDefaults.dictionary(forKey: "feed.validators." + pending[index].id.uuidString) as? [String: String] ?? [:]
+                submitted += 1
+                refreshDefaults.set(pending[submitted % pending.count].id.uuidString, forKey: cursorKey)
+                group.addTask {
+                    do {
+                        if let loadFeed { return (index, .success(try await loadFeed(url))) }
+                        return (index, .success(try await FeedService.refresh(url, validators: validators)))
                     }
+                    catch { return (index, .failure(error)) }
                 }
-                try save()
-            } catch is CancellationError { return }
-            catch {
-                if Task.isCancelled { return }
-                report(AppFailure.message("\(podcast.title): \(error.localizedDescription)"))
+            }
+            for _ in 0..<min(3, pending.count) { scheduleNext() }
+            while let (offset, result) = await group.next() {
+                guard !Task.isCancelled else { group.cancelAll(); return }
+                let podcast = pending[offset]
+                do {
+                    guard let feed = try result.get() else { scheduleNext(); continue }
+                    updatePodcast(feed, podcast: podcast)
+                    var batchStart = ContinuousClock.now
+                    for (offset, item) in feed.episodes.enumerated() {
+                        merge(item, into: podcast, initial: false, latest: nil, index: &index)
+                        if (offset + 1).isMultiple(of: 50) || ContinuousClock.now - batchStart >= .milliseconds(8) {
+                            if context.hasChanges { try save() }
+                            // A timed suspension gives the main run loop time to render and handle input.
+                            try await Task.sleep(for: .milliseconds(1))
+                            batchStart = .now
+                        }
+                    }
+                    try save()
+                    refreshDefaults.set(feed.validators, forKey: "feed.validators." + podcast.id.uuidString)
+                } catch {
+                    if !Task.isCancelled { report(AppFailure.message("\(podcast.title): \(error.localizedDescription)")) }
+                }
+                scheduleNext()
             }
         }
         await maintainLibraryAndWait()
@@ -258,16 +317,20 @@ import SwiftUI
             let rest = queue.filter { $0.id != old.id && $0.id != episode.id }
             assignOrder([old] + rest)
         }
+        if episode.played { episode.progress = 0 }
+        currentEpisode = episode
         episode.placement = .current
         episode.played = false
         episode.lastActivity = .now
         persist()
+        refreshAccentColor()
         playback.load(episode, autoplay: true)
     }
     func enqueue(_ episode: Episode, first: Bool) {
         guard episode.placement != .current else { return }
         var rest = queue.filter { $0.id != episode.id }
         episode.placement = .queued
+        if episode.played { episode.progress = 0 }
         episode.played = false
         if first { rest.insert(episode, at: 0) } else { rest.append(episode) }
         assignOrder(rest)
@@ -278,6 +341,7 @@ import SwiftUI
     func moveToInbox(_ episode: Episode) {
         if episode.placement == .current { playback.stop() }
         episode.placement = .inbox
+        if episode.played { episode.progress = 0 }
         episode.played = false
         persist()
         enforceRetention()
@@ -286,12 +350,107 @@ import SwiftUI
     func archive(_ episode: Episode, played: Bool = false) {
         archiveWithoutSaving(episode, played: played)
         persist()
+        refreshAccentColor()
     }
+
+    func refreshAccentColor() {
+        let lastPlayed = episodes
+            .filter { $0.lastActivity != nil }
+            .max { ($0.lastActivity ?? .distantPast) < ($1.lastActivity ?? .distantPast) }
+        guard let episode = current ?? lastPlayed,
+              let rawURL = podcast(for: episode)?.artworkURL,
+              let url = URL(string: rawURL) else {
+            accentArtworkTask?.cancel()
+            accentArtworkKey = nil
+            accentColor = Color(uiColor: .systemBlue)
+            return
+        }
+
+        let key = "\(episode.id.uuidString):\(rawURL)"
+        guard accentArtworkKey != key else { return }
+
+        accentArtworkTask?.cancel()
+        accentArtworkKey = key
+        accentColor = Color(uiColor: .systemBlue)
+        accentArtworkTask = Task { [weak self] in
+            do {
+                let (data, _) = try await FeedService.fetchData(url)
+                try Task.checkCancellation()
+                guard let image = UIImage(data: data),
+                      let color = ArtworkAccent.color(from: image),
+                      let self,
+                      self.accentArtworkKey == key else { return }
+                self.accentColor = Color(uiColor: color)
+            } catch is CancellationError {
+            } catch {
+                self?.logger.error("Artwork accent color: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
     private func archiveWithoutSaving(_ episode: Episode, played: Bool = false) {
         if episode.placement == .current { playback.stop() }
         episode.placement = .history
         if played { episode.played = true }
         removeAudio(episode)
+    }
+
+    private enum ArtworkAccent {
+        static func color(from image: UIImage) -> UIColor? {
+            guard let source = image.cgImage else { return nil }
+            let width = 32
+            let height = 32
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            let rendered = pixels.withUnsafeMutableBytes { buffer -> Bool in
+                guard let context = CGContext(
+                    data: buffer.baseAddress,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: width * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+                ) else { return false }
+                context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+                return true
+            }
+            guard rendered else { return nil }
+
+            var weights = [CGFloat](repeating: 0, count: 24)
+            var hueX = [CGFloat](repeating: 0, count: 24)
+            var hueY = [CGFloat](repeating: 0, count: 24)
+            for offset in stride(from: 0, to: pixels.count, by: 4) {
+                let alpha = CGFloat(pixels[offset + 3]) / 255
+                guard alpha > 0.5 else { continue }
+                let color = UIColor(
+                    red: CGFloat(pixels[offset]) / 255 / alpha,
+                    green: CGFloat(pixels[offset + 1]) / 255 / alpha,
+                    blue: CGFloat(pixels[offset + 2]) / 255 / alpha,
+                    alpha: 1
+                )
+                var hue: CGFloat = 0
+                var saturation: CGFloat = 0
+                var brightness: CGFloat = 0
+                color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
+                guard saturation > 0.25, brightness > 0.18, brightness < 0.92 else { continue }
+                let bucket = min(23, Int(hue * 24))
+                weights[bucket] += saturation
+                hueX[bucket] += cos(hue * 2 * .pi) * saturation
+                hueY[bucket] += sin(hue * 2 * .pi) * saturation
+            }
+            guard let bucket = weights.indices.max(by: { weights[$0] < weights[$1] }),
+                  weights[bucket] > 0 else { return nil }
+            let hue = atan2(hueY[bucket], hueX[bucket]) / (2 * .pi)
+            let normalizedHue = hue < 0 ? hue + 1 : hue
+            return UIColor { traits in
+                UIColor(
+                    hue: normalizedHue,
+                    saturation: 0.78,
+                    brightness: traits.userInterfaceStyle == .dark ? 0.82 : 0.62,
+                    alpha: 1
+                )
+            }
+        }
     }
     func completeCurrent() {
         guard let current else { return }
@@ -403,6 +562,12 @@ import SwiftUI
             }
         }
     }
+    func setChapterIncluded(_ included: Bool, id: Chapter.ID, in episode: Episode) {
+        guard let index = episode.chapters.firstIndex(where: { $0.id == id && $0.kind != .content }) else { return }
+        episode.chapters[index].inclusionOverride = included
+        persist()
+    }
+
     func generate(_ episode: Episode) {
         if episode.analysisState == "Chapters ready" {
             episode.workingChapters = []
@@ -411,7 +576,16 @@ import SwiftUI
         episode.pendingGeneration = true
         episode.analysisError = nil
         persist()
-        if episode.localFilename == nil { download(episode) }
+        if episode.localFilename == nil {
+            do { try downloads.start(episode) }
+            catch {
+                episode.pendingGeneration = false
+                episode.analysisState = "Download failed"
+                episode.analysisError = error.localizedDescription
+                persist()
+                report(error)
+            }
+        }
         else { resumeAnalysis() }
     }
     func resumeAnalysis() {
@@ -429,7 +603,11 @@ import SwiftUI
         episode.downloadState = "Not downloaded"
         episode.downloadProgress = 0
         if let url = audioURL(episode) {
-            do { try FileManager.default.removeItem(at: url); episode.localFilename = nil }
+            do {
+                try FileManager.default.removeItem(at: url)
+                episode.localFilename = nil
+                try? FileManager.default.removeItem(at: url.appendingPathExtension("speech"))
+            }
             catch {
                 // Retain the path so a failed deletion is visible and can be retried.
                 episode.downloadState = "Could not delete download"

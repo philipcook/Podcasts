@@ -2,16 +2,23 @@ import SwiftUI
 import WebKit
 
 struct PodcastArtwork: View {
+    @Environment(AppStore.self) private var store
     var url: String?
     var size: CGFloat
     var body: some View {
-        AsyncImage(url: url.flatMap(URL.init(string:))) { phase in
-            switch phase {
-            case .success(let image): image.resizable().scaledToFill()
-            case .failure:
-                Image(systemName: "photo.badge.exclamationmark").resizable().scaledToFit().padding(size / 4).foregroundStyle(.secondary)
-            default:
-                Image(systemName: "mic.fill").resizable().scaledToFit().padding(size / 4).foregroundStyle(.tint)
+        Group {
+            if let url, let image = store.refreshedArtwork[url] {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                AsyncImage(url: url.flatMap(URL.init(string:))) { phase in
+                    switch phase {
+                    case .success(let image): image.resizable().scaledToFill()
+                    case .failure:
+                        Image(systemName: "photo.badge.exclamationmark").resizable().scaledToFit().padding(size / 4).foregroundStyle(.secondary)
+                    default:
+                        Image(systemName: "mic.fill").resizable().scaledToFit().padding(size / 4).foregroundStyle(.tint)
+                    }
+                }
             }
         }
         .frame(width: size, height: size)
@@ -43,10 +50,12 @@ struct EpisodeRow: View {
                     Text(metadata).font(.subheadline).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if episode.downloadState == "Downloading" {
-                    ProgressView(value: episode.downloadProgress).accessibilityLabel("Downloading")
-                } else if episode.localFilename != nil {
-                    Label("Downloaded", systemImage: "arrow.down.circle.fill").font(.caption2).foregroundStyle(.secondary)
+                if style == .compact {
+                    if episode.downloadState == "Downloading" {
+                        ProgressView(value: episode.downloadProgress).accessibilityLabel("Downloading")
+                    } else if episode.localFilename != nil {
+                        Label("Downloaded", systemImage: "arrow.down.circle.fill").font(.caption2).foregroundStyle(.secondary)
+                    }
                 }
             }
             Spacer(minLength: 0)

@@ -27,10 +27,9 @@ enum EpisodeRules {
         return min(position, completionBoundary(duration: duration, skipLast: skipLast))
     }
 
-    static func ad(at time: Double, chapters: [Chapter], enabled: Bool, bypassID: String?) -> Chapter? {
-        guard enabled else { return nil }
-        return chapters.first {
-            $0.isAdvertisement && $0.id != bypassID && time >= $0.start && time < $0.end
+    static func excludedChapter(at time: Double, chapters: [Chapter], skipAds: Bool, bypassID: String?) -> Chapter? {
+        chapters.first {
+            $0.id != bypassID && time >= $0.start && time < $0.end && !$0.isIncluded(skipAds: skipAds)
         }
     }
 

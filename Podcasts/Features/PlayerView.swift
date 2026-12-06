@@ -43,6 +43,9 @@ struct PlayerView: View {
                         Button { destination = .episode } label: { Text(episode.title).font(.title2.bold()).multilineTextAlignment(.center) }
                             .buttonStyle(.plain)
                         Text(store.podcast(for: episode)?.title ?? "").foregroundStyle(.secondary)
+                        if playback.canSwitchToDownload(episode) {
+                            Button("Switch to Downloaded Audio") { playback.switchToDownload(episode) }
+                        }
                         if playback.loading { ProgressView("Loading audio…") }
                         VStack {
                             Slider(value: Binding(get: { scrubPosition ?? playback.position }, set: { scrubPosition = $0 }),
@@ -117,10 +120,11 @@ struct PlayerView: View {
 struct ChaptersView: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
+    private var skipAds: Bool { store.podcast(for: episode)?.skipAds ?? true }
     var body: some View {
         List {
             Section {
-                Text("AI-generated chapters can be inaccurate. Tap an ad chapter to replay it without immediately skipping.")
+                Text("AI-generated markers can be inaccurate. Turn on a marker to include it in playback, or tap its title to play it once without changing your selection.")
                     .font(.footnote).foregroundStyle(.secondary)
                 if !episode.chapters.isEmpty, !store.playback.canUseTimeline(for: episode) {
                     Text("These chapters do not match the current audio. Play the analyzed download or generate chapters for this version before seeking.")
@@ -129,20 +133,29 @@ struct ChaptersView: View {
             }
             if episode.chapters.isEmpty { Section { AnalysisStatus(episode: episode) } }
             ForEach(episode.chapters) { chapter in
-                Button {
-                    store.playback.seek(chapter.start, replayAd: chapter.isAdvertisement ? chapter : nil)
-                } label: {
-                    HStack {
-                        Image(systemName: chapter.isAdvertisement ? "forward.end.alt" : "list.bullet")
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(chapter.title).foregroundStyle(.primary)
-                            Text("\(TimeText.clock(chapter.start)) – \(TimeText.clock(chapter.end))")
-                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            if chapter.isAdvertisement { Text("Advertisement / sponsor").font(.caption).foregroundStyle(.orange) }
+                HStack {
+                    Button { store.playback.seek(to: chapter, in: episode) } label: {
+                        HStack {
+                            Image(systemName: chapter.kind == .content ? "list.bullet" : "bookmark")
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(chapter.displayTitle).foregroundStyle(.primary)
+                                Text("\(TimeText.clock(chapter.start)) – \(TimeText.clock(chapter.end))")
+                                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            }
+                            Spacer()
                         }
-                        Spacer()
+                        .contentShape(Rectangle())
                     }
-                }.buttonStyle(.plain).disabled(!store.playback.canUseTimeline(for: episode))
+                    .buttonStyle(.plain)
+                    .disabled(!store.playback.canUseTimeline(for: episode))
+                    if chapter.kind != .content {
+                        Toggle("Include \(chapter.displayTitle)", isOn: Binding(
+                            get: { chapter.isIncluded(skipAds: skipAds) },
+                            set: { store.setChapterIncluded($0, id: chapter.id, in: episode) }
+                        ))
+                        .labelsHidden()
+                    }
+                }
             }
         }.navigationTitle("Chapters")
     }

@@ -1,4 +1,5 @@
 import AVFoundation
+import FoundationModels
 import SwiftData
 import XCTest
 @testable import Podcasts
@@ -60,6 +61,24 @@ final class FeedTests: XCTestCase {
         """.utf8), url: URL(string: "http://example.com/rss.xml")!)
         XCTAssertEqual(feed.url, "http://example.com/rss.xml")
         XCTAssertEqual(feed.episodes.first?.enclosureURL, "http://example.com/episode.mp3")
+    }
+    func testRSSParsesHTTPArtworkAndFallsBackToValidChannelImage() throws {
+        let episode = "<item><title>Episode</title><enclosure url=\"https://example.com/a.mp3\" type=\"audio/mpeg\"/></item>"
+        for (images, expected) in [
+            ("<itunes:image href=\"http://ichef.bbci.co.uk/images/ic/3000x3000/show.jpg\"/>",
+             "http://ichef.bbci.co.uk/images/ic/3000x3000/show.jpg"),
+            ("<itunes:image href=\"ftp://example.com/show.jpg\"/><image><url>http://example.com/show.jpg</url></image>",
+             "http://example.com/show.jpg"),
+            ("<itunes:image href=\"https://user:password@example.com/show.jpg\"/>", nil),
+            ("<itunes:image href=\" \"/>", nil)
+        ] as [(String, String?)] {
+            let xml = """
+            <rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+            <channel><title>Show</title>\(images)\(episode)</channel></rss>
+            """
+            let feed = try RSSReader.parse(Data(xml.utf8), url: URL(string: "https://example.com/rss")!)
+            XCTAssertEqual(feed.artworkURL, expected)
+        }
     }
     func testRSSAllowsFeedsLargerThanPreviousLimit() throws {
         let padding = Data(repeating: 97, count: 8_000_001)
@@ -514,14 +533,19 @@ final class AnalysisPolicyTests: XCTestCase {
     private var body: [TranscriptSegment] {
         (0..<6).map { TranscriptSegment(id: $0, start: Double($0) * 10, end: Double($0 + 1) * 10, text: "Segment \($0)") }
     }
-    private func section(_ first: Int, _ last: Int, ad: Bool = false) -> GeneratedSection {
-        GeneratedSection(title: ad ? "Sponsor" : "Topic", firstSegment: first, lastSegment: last, isAdvertisement: ad)
+    private func section(_ first: Int, _ last: Int, kind: ChapterKind = .content) -> GeneratedSection {
+        GeneratedSection(title: "Topic", firstSegment: first, lastSegment: last, kind: kind)
     }
-    func testBoundariesAreDerivedFromSpeechAndAdChaptersAreSeparate() throws {
-        let chapters = try ChapterValidation.validate([section(0, 1), section(2, 3, ad: true), section(4, 5)], body: body, duration: 60)
-        XCTAssertEqual(chapters.map(\.start), [0, 20, 40])
-        XCTAssertEqual(chapters.map(\.end), [20, 40, 60])
-        XCTAssertEqual(chapters.map(\.isAdvertisement), [false, true, false])
+    func testMarkersUseSpeechBoundariesAndCanonicalLabels() throws {
+        var segments = body
+        segments[1].id = 50
+        let chapters = try ChapterValidation.validate([
+            section(0, 50, kind: .intro), section(2, 2, kind: .advert), section(3, 3, kind: .promotion),
+            section(4, 4), section(5, 5, kind: .outro)
+        ], body: segments, duration: 60)
+        XCTAssertEqual(chapters.map(\.start), [0, 20, 30, 40, 50])
+        XCTAssertEqual(chapters.map(\.end), [20, 30, 40, 50, 60])
+        XCTAssertEqual(chapters.map(\.displayTitle), ["Intro", "Advert", "Promotion", "Topic", "Outro"])
     }
     func testRejectsInventedIDsMissingCoverageAndOutOfBoundsTimes() {
         for sections in [[section(0, 9)], [section(1, 5)], [section(0, 2), section(4, 5)], [section(3, 0)], []] {
@@ -560,13 +584,42 @@ final class AnalysisPolicyTests: XCTestCase {
         conflict.isAdvertisement = false
         XCTAssertThrowsError(try ChapterValidation.reconcile([a, conflict]))
     }
-    func testAdSkippingHasExactBoundariesAndReplayBypass() {
-        let ad = Chapter(id: "ad", title: "Sponsor", start: 10, end: 20, isAdvertisement: true)
-        XCTAssertNil(EpisodeRules.ad(at: 9.99, chapters: [ad], enabled: true, bypassID: nil))
-        XCTAssertEqual(EpisodeRules.ad(at: 10, chapters: [ad], enabled: true, bypassID: nil)?.end, 20)
-        XCTAssertNil(EpisodeRules.ad(at: 20, chapters: [ad], enabled: true, bypassID: nil))
-        XCTAssertNil(EpisodeRules.ad(at: 15, chapters: [ad], enabled: false, bypassID: nil))
-        XCTAssertNil(EpisodeRules.ad(at: 15, chapters: [ad], enabled: true, bypassID: "ad"))
+    func testMarkerSkippingRespectsBoundariesSelectionAndReplayBypass() {
+        for kind in [ChapterKind.intro, .advert, .promotion, .outro] {
+            var chapter = Chapter(id: "marker", title: "Marker", start: 10, end: 20,
+                                  isAdvertisement: kind == .advert, marker: kind)
+            func excluded(at time: Double, skipAds: Bool = true, bypass: String? = nil) -> Chapter? {
+                EpisodeRules.excludedChapter(at: time, chapters: [chapter], skipAds: skipAds, bypassID: bypass)
+            }
+            XCTAssertNil(excluded(at: 9.99))
+            XCTAssertEqual(excluded(at: 10)?.end, 20)
+            XCTAssertNil(excluded(at: 20))
+            XCTAssertNil(excluded(at: 15, bypass: chapter.id))
+            XCTAssertEqual(excluded(at: 15, skipAds: false) == nil, kind == .advert)
+            chapter.inclusionOverride = true
+            XCTAssertNil(excluded(at: 15))
+            chapter.inclusionOverride = false
+            XCTAssertEqual(excluded(at: 15, skipAds: false)?.end, 20)
+        }
+    }
+    func testReconciliationProtectsEditorialSpeechFromSmallTimingOverlap() throws {
+        let intro = Chapter(id: "intro", title: "Intro", start: 0, end: 10.03, isAdvertisement: false, marker: .intro)
+        let content = Chapter(id: "topic", title: "Topic", start: 10, end: 20.03, isAdvertisement: false)
+        let outro = Chapter(id: "outro", title: "Outro", start: 20, end: 30, isAdvertisement: false, marker: .outro)
+        let chapters = try ChapterValidation.reconcile([intro, content, outro])
+        XCTAssertEqual(chapters.map(\.start), [0, 10, 20.03])
+        XCTAssertEqual(chapters.map(\.end), [10, 20.03, 30])
+    }
+    func testLegacyAdDecodesAndMarkerSelectionRoundTrips() throws {
+        let data = Data(#"{"id":"ad","title":"Old title","start":10,"end":20,"isAdvertisement":true}"#.utf8)
+        let oldAd = try JSONDecoder().decode(Chapter.self, from: data)
+        XCTAssertEqual(oldAd.kind, .advert)
+        XCTAssertFalse(oldAd.isIncluded(skipAds: true))
+        let marker = Chapter(id: "promo", title: "Promotion", start: 20, end: 30,
+                             isAdvertisement: false, marker: .promotion, inclusionOverride: true)
+        let decoded = try JSONDecoder().decode(Chapter.self, from: JSONEncoder().encode(marker))
+        XCTAssertEqual(decoded.kind, .promotion)
+        XCTAssertTrue(decoded.isIncluded(skipAds: true))
     }
     func testSkipOffsetsClampToDurationAndDoNotReapplyOnResume() {
         XCTAssertEqual(EpisodeRules.initialPosition(progress: 20, duration: 100, skipFirst: 30, skipLast: 10), 20)
@@ -595,6 +648,8 @@ final class AnalysisPolicyTests: XCTestCase {
 
 private struct FixtureAnalysisEngine: AnalysisEngine {
     var fail = false
+    var busy = false
+    var busyUntil = Date.distantFuture
     var unavailableReason: String? { nil }
     func checkLanguage(_ language: String) throws {}
     func transcribe(_ url: URL, language: String) async throws -> SpeechService.Result {
@@ -609,6 +664,9 @@ private struct FixtureAnalysisEngine: AnalysisEngine {
             throw AppFailure.message("Missing or incorrect chapter continuation")
         }
         if fail, chunk.body.first!.id > 0 { throw AppFailure.message("Fixture model failure") }
+        if busy, chunk.body.first!.id > 0, Date.now < busyUntil {
+            throw LanguageModelSession.GenerationError.rateLimited(.init(debugDescription: "Fixture rate limit"))
+        }
         return [Chapter(id: "\(chunk.body.first!.id)-\(chunk.body.last!.id)", title: "Fixture \(chunk.body.first!.id)",
                         start: chunk.body.first!.start, end: chunk.body.last!.end, isAdvertisement: false)]
     }
@@ -650,5 +708,47 @@ private struct FixtureAnalysisEngine: AnalysisEngine {
         XCTAssertEqual(episode.chapters.first?.start, 0)
         XCTAssertEqual(episode.chapters.last?.end, 120)
         XCTAssertEqual(episode.transcript.count, 12)
+    }
+
+    func testRateLimitKeepsCheckpointThenResumesAutomatically() async throws {
+        let container = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self),
+                                           migrationPlan: LibraryMigration.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let store = try AppStore(context: container.mainContext)
+        let podcast = Podcast(feedURL: "https://example.com/feed", title: "Show", publisher: "Publisher")
+        container.mainContext.insert(podcast)
+        store.podcasts.append(podcast)
+        let episode = Episode(podcastID: podcast.id, identity: "busy-fixture", title: "Fixture",
+                              enclosureURL: "https://example.com/audio.mp3", published: .now)
+        container.mainContext.insert(episode)
+        store.episodes.append(episode)
+        episode.localFilename = "fixture.mp3"
+        episode.pendingGeneration = true
+        let coordinator = AnalysisCoordinator(
+            store: store, engine: FixtureAnalysisEngine(busy: true, busyUntil: .now.addingTimeInterval(0.3)), busyDelay: 0.5)
+        await coordinator.waitForPending()
+        XCTAssertTrue(episode.pendingGeneration)
+        XCTAssertEqual(episode.analysisState, "Waiting for Apple Intelligence")
+        XCTAssertEqual(episode.completedChunks, 1)
+        XCTAssertTrue(episode.chapters.isEmpty)
+        let deadline = Date.now.addingTimeInterval(5)
+        while episode.analysisState != "Chapters ready", Date.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(episode.analysisState, "Chapters ready")
+        XCTAssertFalse(episode.pendingGeneration)
+        XCTAssertNil(episode.analysisError)
+        XCTAssertEqual(episode.chapters.last?.end, 120)
+    }
+}
+
+final class DeclinedAnalysisTests: XCTestCase {
+    func testDeclinedSpanStaysPlayableAndSeparateFromContent() throws {
+        let body = (0..<2).map { TranscriptSegment(id: $0, start: Double($0) * 10, end: Double($0 + 1) * 10, text: "x") }
+        let declined = ModelAnalysis.unclassified(body, duration: 20)
+        XCTAssertEqual(declined.kind, .content)
+        XCTAssertTrue(declined.isIncluded(skipAds: true))
+        let real = Chapter(id: "t", title: "Not classified", start: 20, end: 30, isAdvertisement: false)
+        XCTAssertEqual(try ChapterValidation.reconcile([declined, real]).count, 2)
     }
 }

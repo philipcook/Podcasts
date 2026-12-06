@@ -58,10 +58,11 @@ Background audio, Now Playing metadata, interruptions, and remote controls use A
 
 Completed downloads automatically queue analysis. **Generate Chapters** downloads audio if needed.
 Apple Speech's `SpeechTranscriber` and `SpeechAnalyzer` produce time-indexed transcription;
-Apple's on-device Foundation Models language model produces structured topic and sponsor/ad chapters.
+Apple's on-device Foundation Models language model produces topic chapters and Intro, Advert,
+Promotion and Outro markers. The classifier is instructed to keep mixed or uncertain passages as editorial content.
 Audio and transcripts are not sent to third-party AI services.
 
-The Settings text is an editable **starter prompt**, pending a final user-supplied prompt.
+The editable **Chapter Prompt** in Settings customizes editorial topics and titles, not the marker rules.
 Blank prompts and prompts over 5,000 characters are rejected visibly. Prompt changes apply to
 new generation; existing chapters change when regenerated.
 
@@ -69,18 +70,23 @@ Long transcripts are split into bounded passages/chunks with neighboring context
 model sessions. Each chunk uses the last accepted chapter as a hint to keep a topic's title
 consistent across boundaries. Context overflow retries smaller chunks. Output references real speech segment
 IDs, not invented times, and must cover each chunk without gaps or conflicting overlaps.
-Completed transcript/chunk work is checkpointed. Failed regeneration preserves previous published
+Long recordings checkpoint transcription every five minutes of audio. Completed transcript and chapter work is checkpointed. Failed regeneration preserves previous published
 chapters and transcript.
 
-Ad skipping is enabled by default only for the exact downloaded media analyzed. Redownloading
-or streaming a potentially different dynamic-ad version does not inherit old ad timestamps.
-AI classification is fallible: structural validation does **not** establish that content is an ad.
-Inspect the Chapters screen, disable Skip Ads in podcast settings, or tap an ad chapter to replay it without
-immediate automatic skipping.
+Markers are excluded from playback by default on the exact downloaded audio analyzed, unless
+Skip Ads is already off for that podcast. In Chapters, turn on a marker to include it in playback,
+or tap its title to replay it once. Regeneration replaces the markers and their selections.
+
+If Apple Intelligence refuses a section, usually because of a sensitive topic, the app retries
+smaller pieces. Any section it still refuses becomes a “Not classified” content chapter that is
+never skipped, and the episode shows a warning. Rate limits and busy states are not failures.
+Analysis keeps its progress and resumes automatically about a minute later.
+Redownloading or streaming a different version does not inherit old skip timestamps.
+AI classification is fallible: structural validation does **not** prove that a passage is safe to skip.
 
 ### Platform constraints
 
-- Background URLSession downloads persist across launches. Analysis/refresh use system-managed
+- Download requests persist across launches. New transfers validate each redirect and can pause while iOS suspends the app. After termination, unfinished transfers restart and completed files awaiting validation are recovered. Analysis/refresh use system-managed
   background tasks and foreground reconciliation; iOS does not guarantee immediate processing
   or exact archive deadlines. Background analysis requests power-connected execution.
 - Unsupported languages, missing speech assets, unavailable models, invalid feeds, storage errors,

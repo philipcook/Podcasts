@@ -62,6 +62,7 @@ struct RootView: View {
                 BackgroundWork.schedule()
             }
         }
+        .tint(store.accentColor)
     }
 }
 
@@ -133,13 +134,36 @@ struct QueueView: View {
 struct InboxView: View {
     @Environment(AppStore.self) private var store
     @State private var selectedPodcast: Podcast?
+    @State private var selectedEpisode: Episode?
 
     var body: some View {
         NavigationStack {
             List(store.inbox) { episode in
-                NavigationLink { EpisodeDetail(episode: episode) } label: { EpisodeRow(episode: episode, style: .inbox) }
-                    .contextMenu { EpisodeActions(episode: episode, inbox: true, onGoToPodcast: { selectedPodcast = $0 }) }
-                    .episodeListRow()
+                HStack(spacing: 8) {
+                    Button { selectedEpisode = episode } label: {
+                        EpisodeRow(episode: episode, style: .inbox)
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        if episode.localFilename != nil { store.play(episode) }
+                        else { store.download(episode) }
+                    } label: {
+                        InboxEpisodeActionGlyph(
+                            isDownloaded: episode.localFilename != nil,
+                            isDownloading: episode.downloadState == "Downloading",
+                            progress: episode.downloadProgress
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.tint)
+                    .accessibilityLabel(
+                        episode.localFilename != nil ? "Play episode" :
+                            episode.downloadState == "Downloading" ? "Downloading episode" : "Download episode"
+                    )
+                    .disabled(episode.localFilename == nil && episode.downloadState == "Downloading")
+                }
+                .contextMenu { EpisodeActions(episode: episode, inbox: true, onGoToPodcast: { selectedPodcast = $0 }) }
+                .episodeListRow()
             }
             .listStyle(.insetGrouped)
             .listRowSpacing(8)
@@ -150,6 +174,7 @@ struct InboxView: View {
                 }
             }
             .navigationTitle("Inbox")
+            .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
             .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
             .toolbar {
                 if store.refreshing { ProgressView() }
@@ -157,6 +182,37 @@ struct InboxView: View {
             }
             .refreshable { await store.refreshFeeds() }
         }
+    }
+}
+
+private struct InboxEpisodeActionGlyph: View {
+    let isDownloaded: Bool
+    let isDownloading: Bool
+    let progress: Double
+
+    private var fraction: CGFloat {
+        if isDownloaded { return 1 }
+        guard isDownloading, progress.isFinite else { return 0 }
+        return CGFloat(min(max(progress, 0), 1))
+    }
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(style: StrokeStyle(lineWidth: 2))
+                .foregroundStyle(.tint.opacity(isDownloading ? 0.25 : 1))
+            Circle()
+                .trim(from: 0, to: fraction)
+                .stroke(style: StrokeStyle(lineWidth: 2, lineCap: fraction == 1 ? .butt : .round))
+                .foregroundStyle(.tint)
+                .rotationEffect(.degrees(-90))
+            Image(systemName: isDownloaded ? "play.fill" : "arrow.down")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.tint)
+        }
+        .frame(width: 24, height: 24)
+        .frame(width: 44, height: 44)
+        .animation(.linear(duration: 0.2), value: fraction)
     }
 }
 

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Podcasts.ipa</key>
+	<array>
+		<dict>
+			<key>architectures</key>
+			<array>
+				<string>arm64</string>
+			</array>
+			<key>buildNumber</key>
+			<string>1</string>
+			<key>certificate</key>
+			<dict>
+				<key>SHA1</key>
+				<string>DDB2BCC5170C1E8B58822DC9182B2DFCF93F7625</string>
+				<key>dateExpires</key>
+				<string>19/09/2027</string>
+				<key>type</key>
+				<string>Cloud Managed Apple Distribution</string>
+			</dict>
+			<key>entitlements</key>
+			<dict>
+				<key>application-identifier</key>
+				<string>Z5Z9ARHDZE.org.philipcook.Podcasts</string>
+				<key>com.apple.developer.team-identifier</key>
+				<string>Z5Z9ARHDZE</string>
+				<key>get-task-allow</key>
+				<false/>
+			</dict>
+			<key>name</key>
+			<string>Podcasts.app</string>
+			<key>profile</key>
+			<dict>
+				<key>UUID</key>
+				<string>34fc80f0-b3fe-47ae-abad-dcd96a3ea298</string>
+				<key>dateExpires</key>
+				<string>19/09/2027</string>
+				<key>name</key>
+				<string>iOS Team Ad Hoc Provisioning Profile: org.philipcook.Podcasts</string>
+			</dict>
+			<key>team</key>
+			<dict>
+				<key>id</key>
+				<string>Z5Z9ARHDZE</string>
+				<key>name</key>
+				<string>Philip Cook</string>
+			</dict>
+			<key>versionNumber</key>
+			<string>1.0</string>
+		</dict>
+	</array>
+</dict>
+</plist>
