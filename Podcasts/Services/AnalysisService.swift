@@ -187,6 +187,64 @@ enum SpeechService {
     struct Result: Sendable { var segments: [TranscriptSegment]; var duration: Double }
 
     static func transcribe(_ url: URL, language: String) async throws -> Result {
+        let source = try AVAudioFile(forReading: url)
+        let rate = source.processingFormat.sampleRate
+        guard rate.isFinite, rate > 0, source.length > 0 else {
+            throw AppFailure.message("The audio has no valid duration.")
+        }
+        let window = AVAudioFramePosition(rate * 300)
+        if source.length <= window { return try await recognise(url, language: language) }
+        let checkpointURL = url.appendingPathExtension("speech")
+        var checkpoint = PartialTranscript(frame: 0, language: language, segments: [])
+        if FileManager.default.fileExists(atPath: checkpointURL.path),
+           let saved = try? JSONDecoder().decode(PartialTranscript.self, from: Data(contentsOf: checkpointURL)),
+           saved.language == language, (0...source.length).contains(saved.frame) {
+            checkpoint = saved
+        }
+        source.framePosition = checkpoint.frame
+        while checkpoint.frame < source.length {
+            try Task.checkCancellation()
+            let clip = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+            defer { try? FileManager.default.removeItem(at: clip) }
+            let end = min(source.length, checkpoint.frame + window)
+            try writeWindow(source, until: end, to: clip)
+            let result = try await recognise(clip, language: language, allowSilence: true)
+            try Task.checkCancellation()
+            let offset = Double(checkpoint.frame) / rate
+            for segment in result.segments {
+                checkpoint.segments.append(TranscriptSegment(id: checkpoint.segments.count,
+                    start: segment.start + offset, end: segment.end + offset, text: segment.text))
+            }
+            checkpoint.frame = end
+            try JSONEncoder().encode(checkpoint).write(to: checkpointURL, options: .atomic)
+        }
+        guard !checkpoint.segments.isEmpty else { throw AppFailure.message("No timestamped speech was found.") }
+        return Result(segments: checkpoint.segments, duration: Double(source.length) / rate)
+    }
+
+    private struct PartialTranscript: Codable {
+        var frame: AVAudioFramePosition
+        var language: String
+        var segments: [TranscriptSegment]
+    }
+
+    private static func writeWindow(_ input: AVAudioFile, until end: AVAudioFramePosition, to url: URL) throws {
+        let format = input.processingFormat
+        let output = try AVAudioFile(forWriting: url, settings: format.settings,
+                                     commonFormat: format.commonFormat, interleaved: format.isInterleaved)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 32768) else {
+            throw AppFailure.message("Could not allocate the transcription buffer.")
+        }
+        while input.framePosition < end {
+            try Task.checkCancellation()
+            let count = min(Int64(buffer.frameCapacity), end - input.framePosition)
+            try input.read(into: buffer, frameCount: AVAudioFrameCount(count))
+            guard buffer.frameLength > 0 else { throw AppFailure.message("The downloaded audio ended unexpectedly.") }
+            try output.write(from: buffer)
+        }
+    }
+
+    private static func recognise(_ url: URL, language: String, allowSilence: Bool = false) async throws -> Result {
         guard SpeechTranscriber.isAvailable else { throw AppFailure.message("On-device transcription is unavailable on this iPhone.") }
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: language)) else {
             throw AppFailure.message("On-device transcription does not support this podcast's language (\(language)).")
@@ -221,7 +279,7 @@ enum SpeechService {
             do {
                 try await analyzer.start(inputAudioFile: file, finishAfterFile: true)
                 let segments = try await collector.value
-                guard !segments.isEmpty else { throw AppFailure.message("No timestamped speech was found in this audio.") }
+                guard allowSilence || !segments.isEmpty else { throw AppFailure.message("No timestamped speech was found in this audio.") }
                 return Result(segments: segments, duration: duration)
             } catch {
                 collector.cancel()
@@ -484,6 +542,7 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
             episode.workingTranscript = result.segments
             episode.duration = result.duration
             try store.save()
+            try? FileManager.default.removeItem(at: url.appendingPathExtension("speech"))
         }
         guard let duration = episode.duration else { throw AppFailure.message("Audio duration is unavailable.") }
         let chunks = try ChapterValidation.chunks(episode.workingTranscript)

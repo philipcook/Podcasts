@@ -18,6 +18,7 @@ struct PodcastFeed: Sendable {
     var language: String
     var episodes: [FeedEpisode]
     var summary: String = ""
+    var validators: [String: String] = [:]
 }
 
 struct CatalogPodcast: Decodable, Identifiable, Sendable {
@@ -89,6 +90,12 @@ enum FeedService {
 
     static func fetchData(_ url: URL, maximumBytes: Int = 8_000_000,
                           accept: String = "application/rss+xml, application/xml, application/json, text/xml") async throws -> (Data, URL) {
+        let (data, response) = try await fetchResponse(url, maximumBytes: maximumBytes, accept: accept, validators: [:])
+        return (data, response.url ?? url)
+    }
+
+    private static func fetchResponse(_ url: URL, maximumBytes: Int, accept: String,
+                                      validators: [String: String]) async throws -> (Data, HTTPURLResponse) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 60
@@ -97,7 +104,9 @@ enum FeedService {
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: url)
         request.setValue(accept, forHTTPHeaderField: "Accept")
+        for (name, value) in validators { request.setValue(value, forHTTPHeaderField: name) }
         let (bytes, response) = try await session.bytes(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode == 304, http.url == url, !validators.isEmpty { return (Data(), http) }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
               let finalURL = response.url, isSupportedURL(finalURL) else {
             throw AppFailure.message("The server did not return a successful HTTP or HTTPS response.")
@@ -111,15 +120,27 @@ enum FeedService {
             guard data.count < maximumBytes else { throw AppFailure.message("The server response is too large.") }
             data.append(byte)
         }
-        return (data, finalURL)
+        return (data, http)
     }
 
     static func load(_ input: String) async throws -> PodcastFeed {
-        let work = Task.detached(priority: .utility) {
+        guard let feed = try await refresh(input, validators: [:]) else { throw AppFailure.message("Missing feed response.") }
+        return feed
+    }
+
+    static func refresh(_ input: String, validators: [String: String]) async throws -> PodcastFeed? {
+        let work = Task.detached(priority: .utility) { () throws -> PodcastFeed? in
             let url = try canonicalURL(input)
-            let (data, finalURL) = try await fetchData(url, maximumBytes: maximumFeedSize)
+            let (data, response) = try await fetchResponse(url, maximumBytes: maximumFeedSize,
+                accept: "application/rss+xml, application/xml, text/xml", validators: validators)
             try Task.checkCancellation()
-            return try RSSReader.parse(data, url: finalURL)
+            if response.statusCode == 304 { return nil }
+            var feed = try RSSReader.parse(data, url: response.url ?? url)
+            if response.url == url {
+                feed.validators["If-None-Match"] = response.value(forHTTPHeaderField: "ETag")
+                feed.validators["If-Modified-Since"] = response.value(forHTTPHeaderField: "Last-Modified")
+            }
+            return feed
         }
         return try await withTaskCancellationHandler {
             try await work.value
@@ -266,12 +287,15 @@ final class RSSReader: NSObject, XMLParserDelegate {
         let seconds = parts.reduce(0) { $0 * 60 + $1 }
         return seconds > 0 ? seconds : nil
     }
-    static func parseDate(_ raw: String?) -> Date? {
-        guard let raw else { return nil }
+    private static let dateFormatters: [DateFormatter] = ["EEE, dd MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm:ss Z", "dd MMM yyyy HH:mm:ss Z"].map { format in
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        for format in ["EEE, dd MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm:ss Z", "dd MMM yyyy HH:mm:ss Z"] {
-            formatter.dateFormat = format
+        formatter.dateFormat = format
+        return formatter
+    }
+    static func parseDate(_ raw: String?) -> Date? {
+        guard let raw else { return nil }
+        for formatter in dateFormatters {
             if let value = formatter.date(from: raw) { return value }
         }
         return ISO8601DateFormatter().date(from: raw)

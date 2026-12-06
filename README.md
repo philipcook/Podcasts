@@ -70,7 +70,7 @@ Long transcripts are split into bounded passages/chunks with neighboring context
 model sessions. Each chunk uses the last accepted chapter as a hint to keep a topic's title
 consistent across boundaries. Context overflow retries smaller chunks. Output references real speech segment
 IDs, not invented times, and must cover each chunk without gaps or conflicting overlaps.
-Completed transcript/chunk work is checkpointed. Failed regeneration preserves previous published
+Long recordings checkpoint transcription every five minutes of audio. Completed transcript and chapter work is checkpointed. Failed regeneration preserves previous published
 chapters and transcript.
 
 Markers are excluded from playback by default on the exact downloaded audio analyzed, unless
@@ -86,7 +86,7 @@ AI classification is fallible: structural validation does **not** prove that a p
 
 ### Platform constraints
 
-- Background URLSession downloads persist across launches. Analysis/refresh use system-managed
+- Download requests persist across launches. New transfers validate each redirect and can pause while iOS suspends the app. After termination, unfinished transfers restart and completed files awaiting validation are recovered. Analysis/refresh use system-managed
   background tasks and foreground reconciliation; iOS does not guarantee immediate processing
   or exact archive deadlines. Background analysis requests power-connected execution.
 - Unsupported languages, missing speech assets, unavailable models, invalid feeds, storage errors,
