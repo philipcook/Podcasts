@@ -22,7 +22,9 @@ struct RootView: View {
                     Tab("Settings", systemImage: "gearshape", value: 4) { SettingsView() }
                 }
                 .tabViewBottomAccessory {
-                    if let episode = store.current { MiniPlayer(episode: episode) }
+                    if store.playback.playing, let episode = store.current {
+                        MiniPlayer(episode: episode)
+                    }
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if let message = unavailableMessage, !uiTesting {
