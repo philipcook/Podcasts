@@ -60,7 +60,7 @@ Apple's on-device Foundation Models language model produces structured topic and
 Audio and transcripts are not sent to third-party AI services.
 
 The Settings text is an editable **starter prompt**, pending a final user-supplied prompt.
-Blank prompts and prompts over 1,200 characters are rejected visibly. Prompt changes apply to
+Blank prompts and prompts over 5,000 characters are rejected visibly. Prompt changes apply to
 new generation; existing chapters change when regenerated.
 
 Long transcripts are split into bounded passages/chunks with neighboring context and fresh

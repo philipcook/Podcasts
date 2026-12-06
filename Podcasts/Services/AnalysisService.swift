@@ -60,6 +60,20 @@ struct TranscriptChunk: Sendable {
 }
 
 enum ChapterValidation {
+    enum InvalidOutput: LocalizedError {
+        case noChapters
+        case invalidBoundaries
+        case incompleteCoverage
+
+        var errorDescription: String? {
+            switch self {
+            case .noChapters: "The model returned no chapters."
+            case .invalidBoundaries: "The model returned invalid or incomplete chapter boundaries. Generate again."
+            case .incompleteCoverage: "The model omitted part of the transcript."
+            }
+        }
+    }
+
     static func chunks(_ segments: [TranscriptSegment], budget: Int = 2200) throws -> [TranscriptChunk] {
         guard !segments.isEmpty else { throw AppFailure.message("No speech was found in this episode.") }
         var groups: [[TranscriptSegment]] = []
@@ -90,8 +104,19 @@ enum ChapterValidation {
         }
     }
 
+    static func split(_ chunk: TranscriptChunk) -> (left: TranscriptChunk, right: TranscriptChunk)? {
+        guard chunk.body.count > 1 else { return nil }
+        let middle = chunk.body.count / 2
+        let leftBody = Array(chunk.body.prefix(middle))
+        let rightBody = Array(chunk.body.suffix(from: middle))
+        return (
+            TranscriptChunk(body: leftBody, context: Array(rightBody.prefix(2))),
+            TranscriptChunk(body: rightBody, context: Array(leftBody.suffix(2)))
+        )
+    }
+
     static func validate(_ generated: [GeneratedSection], body: [TranscriptSegment], duration: Double) throws -> [Chapter] {
-        guard !body.isEmpty, !generated.isEmpty else { throw AppFailure.message("The model returned no chapters.") }
+        guard !body.isEmpty, !generated.isEmpty else { throw InvalidOutput.noChapters }
         let lookup = Dictionary(uniqueKeysWithValues: body.map { ($0.id, $0) })
         var expected = body[0].id
         var chapters: [Chapter] = []
@@ -102,14 +127,14 @@ enum ChapterValidation {
                   last.end <= duration + 0.1,
                   !section.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   section.title.count <= 160 else {
-                throw AppFailure.message("The model returned invalid or incomplete chapter boundaries. Generate again.")
+                throw InvalidOutput.invalidBoundaries
             }
             chapters.append(Chapter(id: "\(section.firstSegment)-\(section.lastSegment)",
                                     title: section.title, start: first.start, end: min(last.end, duration),
                                     isAdvertisement: section.isAdvertisement))
             expected = section.lastSegment + 1
         }
-        guard expected == body.last!.id + 1 else { throw AppFailure.message("The model omitted part of the transcript.") }
+        guard expected == body.last!.id + 1 else { throw InvalidOutput.incompleteCoverage }
         return try reconcile(chapters)
     }
 
@@ -204,7 +229,8 @@ enum SpeechService {
 }
 
 enum ModelAnalysis {
-    static func generate(_ chunk: TranscriptChunk, prompt: String, duration: Double) async throws -> [Chapter] {
+    static func generate(_ chunk: TranscriptChunk, prompt: String, duration: Double,
+                         retryInvalidBoundaries: Bool = true) async throws -> [Chapter] {
         try ChapterPrompt.validate(prompt)
         if let message = AIAvailability.message { throw AppFailure.message(message) }
         let instructions = """
@@ -236,12 +262,13 @@ enum ModelAnalysis {
             } else {
                 overflow = false
             }
-            guard overflow, chunk.body.count > 1 else { throw error }
-            let middle = chunk.body.count / 2
-            let left = TranscriptChunk(body: Array(chunk.body.prefix(middle)), context: [])
-            let right = TranscriptChunk(body: Array(chunk.body.suffix(from: middle)), context: Array(left.body.suffix(2)))
-            let a = try await generate(left, prompt: prompt, duration: duration)
-            let b = try await generate(right, prompt: prompt, duration: duration)
+            let invalidOutput = error is ChapterValidation.InvalidOutput
+            guard overflow || (retryInvalidBoundaries && invalidOutput),
+                  let split = ChapterValidation.split(chunk) else { throw error }
+            let a = try await generate(split.left, prompt: prompt, duration: duration,
+                                       retryInvalidBoundaries: false)
+            let b = try await generate(split.right, prompt: prompt, duration: duration,
+                                       retryInvalidBoundaries: false)
             return try ChapterValidation.reconcile(a + b)
         }
     }

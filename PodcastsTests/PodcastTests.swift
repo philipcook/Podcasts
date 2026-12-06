@@ -44,6 +44,18 @@ final class FeedTests: XCTestCase {
         XCTAssertEqual(feed.url, "http://example.com/rss.xml")
         XCTAssertEqual(feed.episodes.first?.enclosureURL, "http://example.com/episode.mp3")
     }
+    func testRSSAllowsFeedsLargerThanPreviousLimit() throws {
+        let padding = Data(repeating: 97, count: 8_000_001)
+        let data = Data("<rss><!--".utf8) + padding + Data("""
+        --><channel><title>Large Feed</title><item><title>Episode</title>
+        <enclosure url="https://example.com/episode.mp3" type="audio/mpeg"/>
+        </item></channel></rss>
+        """.utf8)
+
+        XCTAssertGreaterThan(data.count, 8_000_000)
+        let feed = try RSSReader.parse(data, url: URL(string: "https://example.com/rss.xml")!)
+        XCTAssertEqual(feed.title, "Large Feed")
+    }
     func testCanonicalURLPreservesSchemeAndQueryAndRejectsCredentials() throws {
         XCTAssertEqual(try FeedService.canonicalURL(" HTTPS://Example.COM:443/feed?token=abc#fragment ").absoluteString,
                        "https://example.com/feed?token=abc")
@@ -474,6 +486,15 @@ final class AnalysisPolicyTests: XCTestCase {
         XCTAssertFalse(chunks[1].context.isEmpty)
         XCTAssertThrowsError(try ChapterValidation.chunks([TranscriptSegment(id: 0, start: 0, end: 1, text: String(repeating: "x", count: 3000))]))
     }
+    func testRetrySplitPreservesBodyAndProvidesAdjacentContext() throws {
+        let segments = body
+        let chunk = TranscriptChunk(body: segments, context: [])
+        let split = try XCTUnwrap(ChapterValidation.split(chunk))
+        XCTAssertEqual(split.left.body.map(\.id) + split.right.body.map(\.id), segments.map(\.id))
+        XCTAssertEqual(split.left.context.map(\.id), [3, 4])
+        XCTAssertEqual(split.right.context.map(\.id), [1, 2])
+        XCTAssertNil(ChapterValidation.split(TranscriptChunk(body: [segments[0]], context: [])))
+    }
     func testMergesSplitSponsorIntervalsAndRejectsContradictoryOverlap() throws {
         let a = Chapter(id: "a", title: "Sponsor", start: 10, end: 20, isAdvertisement: true)
         let b = Chapter(id: "b", title: "Sponsor continued", start: 20, end: 30, isAdvertisement: true)
@@ -499,7 +520,8 @@ final class AnalysisPolicyTests: XCTestCase {
     }
     func testPromptRejectsEmptyAndOversizedInput() {
         XCTAssertThrowsError(try ChapterPrompt.validate(" \n"))
-        XCTAssertThrowsError(try ChapterPrompt.validate(String(repeating: "x", count: 1201)))
+        XCTAssertNoThrow(try ChapterPrompt.validate(String(repeating: "x", count: 5000)))
+        XCTAssertThrowsError(try ChapterPrompt.validate(String(repeating: "x", count: 5001)))
         XCTAssertNoThrow(try ChapterPrompt.validate(ChapterPrompt.starter))
     }
     func testSpeechPassagesRetainExactWordEndpoints() throws {

@@ -29,16 +29,24 @@ struct CatalogPodcast: Decodable, Identifiable, Sendable {
 }
 
 final class PodcastRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let maximumBytes: Int
+
+    init(maximumBytes: Int) {
+        self.maximumBytes = maximumBytes
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(task.countOfBytesReceived < 8_000_000 &&
+        completionHandler(task.countOfBytesReceived < maximumBytes &&
                           FeedService.allowsRedirect(from: task.currentRequest?.url, to: request.url) ? request : nil)
     }
 }
 
 enum FeedService {
+    static let maximumFeedSize = 32_000_000
+
     static func isSupportedURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme),
@@ -82,7 +90,8 @@ enum FeedService {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 60
-        let session = URLSession(configuration: configuration, delegate: PodcastRedirects(), delegateQueue: nil)
+        let session = URLSession(configuration: configuration, delegate: PodcastRedirects(maximumBytes: maximumBytes),
+                                 delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: url)
         request.setValue("application/rss+xml, application/xml, application/json, text/xml", forHTTPHeaderField: "Accept")
@@ -106,7 +115,7 @@ enum FeedService {
     static func load(_ input: String) async throws -> PodcastFeed {
         let work = Task.detached(priority: .utility) {
             let url = try canonicalURL(input)
-            let (data, finalURL) = try await fetchData(url)
+            let (data, finalURL) = try await fetchData(url, maximumBytes: maximumFeedSize)
             try Task.checkCancellation()
             return try RSSReader.parse(data, url: finalURL)
         }
@@ -144,7 +153,7 @@ final class RSSReader: NSObject, XMLParserDelegate {
     private var parseError: Error?
 
     static func parse(_ data: Data, url: URL) throws -> PodcastFeed {
-        guard data.count <= 8_000_000 else { throw AppFailure.message("The feed is too large.") }
+        guard data.count <= FeedService.maximumFeedSize else { throw AppFailure.message("The feed is too large.") }
         let reader = RSSReader()
         let parser = XMLParser(data: data)
         parser.shouldResolveExternalEntities = false
