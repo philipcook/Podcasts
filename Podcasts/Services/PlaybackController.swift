@@ -36,6 +36,7 @@ import UIKit
         notifications.forEach(NotificationCenter.default.removeObserver)
         loadTask?.cancel()
     }
+    private var playWhenReady = false
     private var loadFailed = false
     func restore() {
         guard loadedID == nil else { return }
@@ -44,6 +45,7 @@ import UIKit
     func load(_ episode: Episode, autoplay: Bool) {
         loadTask?.cancel()
         loadedID = episode.id
+        playWhenReady = autoplay
         loadFailed = false
         loading = true
         bypassChapterID = nil
@@ -66,7 +68,7 @@ import UIKit
             if item.status == .failed {
                 let message = item.error?.localizedDescription ?? "The episode audio could not be played."
                 Task { @MainActor in
-                    guard self?.loadedID == episodeID else { return }
+                    guard self?.player.currentItem === item else { return }
                     self?.loading = false
                     self?.pause()
                     self?.store?.report(AppFailure.message(message))
@@ -95,7 +97,7 @@ import UIKit
                 loading = false
                 store?.persist()
                 updateNowPlaying()
-                if autoplay { resume() }
+                if playWhenReady { resume() }
                 await updateArtwork(episode)
             } catch is CancellationError { }
             catch {
@@ -107,7 +109,11 @@ import UIKit
             }
         }
     }
-    func toggle() { playing ? pause() : resume() }
+    func toggle() { (playing || (loading && playWhenReady)) ? pause() : resume() }
+    func progress(for episode: Episode) -> EpisodePlaybackProgress? {
+        guard episode.id == loadedID else { return episode.playbackProgress }
+        return EpisodePlaybackProgress(elapsed: position, duration: duration)
+    }
     func canSwitchToDownload(_ episode: Episode) -> Bool {
         guard episode.id == loadedID, let local = store?.audioURL(episode),
               let asset = player.currentItem?.asset as? AVURLAsset else { return false }
@@ -120,7 +126,7 @@ import UIKit
         load(episode, autoplay: autoplay)
     }
     func resume() {
-        guard !loading else { return }
+        if loading { playWhenReady = true; return }
         if (loadedID == nil || player.currentItem?.status == .failed || loadFailed), let current = store?.current { load(current, autoplay: true); return }
         guard loadedID != nil else { return }
         do {
@@ -132,6 +138,7 @@ import UIKit
         } catch { store?.report(error) }
     }
     func pause() {
+        playWhenReady = false
         player.pause()
         playing = false
         saveProgress()
@@ -187,7 +194,7 @@ import UIKit
            asset.url != store?.audioURL(current) { usesAnalyzedAudio = false }
     }
     private func tick(_ seconds: Double) {
-        guard !loading, !seekInProgress, let episode = store?.current, episode.id == loadedID,
+        guard !loading, !seekInProgress, let loadedID, let episode = store?.current, episode.id == loadedID,
               seconds.isFinite else { return }
         position = max(0, seconds)
         if let bypassChapterID, let chapter = episode.chapters.first(where: { $0.id == bypassChapterID }),

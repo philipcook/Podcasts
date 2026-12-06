@@ -225,13 +225,14 @@ private extension View {
 }
 
 private struct EpisodeListRowBackground: View {
+    @Environment(AppStore.self) private var store
     let currentEpisode: Episode?
 
     var body: some View {
         RoundedRectangle(cornerRadius: 20)
             .fill(Color(uiColor: .secondarySystemGroupedBackground))
             .overlay {
-                if let fraction = currentEpisode?.playbackProgress?.fraction, fraction > 0 {
+                if let currentEpisode, let fraction = store.playback.progress(for: currentEpisode)?.fraction, fraction > 0 {
                     GeometryReader { geometry in
                         RoundedRectangle(cornerRadius: 6)
                             .fill(Color.accentColor.opacity(0.16))

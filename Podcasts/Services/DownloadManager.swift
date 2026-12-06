@@ -89,7 +89,7 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let id = episodeID(downloadTask) else { return }
         let token = downloadTask.taskDescription?.split(separator: "|").last.map(String.init)
-        let progress = totalBytesExpectedToWrite > 0 ? Double(totalBytesWritten) / Double(totalBytesExpectedToWrite) : 0
+        let progress = totalBytesExpectedToWrite > 0 ? min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)) : 0
         if session.configuration.identifier == nil {
             let percent = Int(progress * 100)
             guard progressPercent[downloadTask.taskIdentifier] != percent else { return }
