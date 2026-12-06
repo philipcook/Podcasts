@@ -25,11 +25,13 @@ import UIKit
     @ObservationIgnored private var accentArtworkTask: Task<Void, Never>?
     @ObservationIgnored private var accentArtworkKey: String?
     @ObservationIgnored private var launched = false
-    @ObservationIgnored private let refreshDefaults: UserDefaults
+    @ObservationIgnored private let defaults: UserDefaults
     private static let refreshAttemptKey = "library.lastFeedRefreshAttempt"
+    private static let includedChapterKindsKey = "chapters.includedKinds"
+    private(set) var includedChapterKinds: Set<ChapterKind>
 
     var nextRefreshDate: Date? {
-        (refreshDefaults.object(forKey: Self.refreshAttemptKey) as? Date)?
+        (defaults.object(forKey: Self.refreshAttemptKey) as? Date)?
             .addingTimeInterval(3600)
     }
 
@@ -47,13 +49,21 @@ import UIKit
         }
     }
     var inbox: [Episode] {
-        episodes.filter { !$0.played && $0.placement != .queued && $0.placement != .current }
+        episodes.filter { !$0.played && ($0.placement == .history || $0.placement == .inbox) }
             .sorted { $0.published > $1.published }
     }
+    var someday: [Episode] {
+        episodes.filter { $0.placement == .someday }.sorted {
+            if $0.published != $1.published { return $0.published > $1.published }
+            return $0.identity < $1.identity
+        }
+    }
 
-    init(context: ModelContext, refreshDefaults: UserDefaults = .standard) throws {
+    init(context: ModelContext, defaults: UserDefaults = .standard) throws {
         self.context = context
-        self.refreshDefaults = refreshDefaults
+        self.defaults = defaults
+        includedChapterKinds = Set((defaults.stringArray(forKey: Self.includedChapterKindsKey) ?? [])
+            .compactMap(ChapterKind.init(rawValue:)))
         container = context.container
         context.autosaveEnabled = false
         podcasts = try context.fetch(FetchDescriptor<Podcast>())
@@ -308,7 +318,7 @@ import UIKit
         }
         AppLog.feeds.notice("Refresh started for \(self.podcasts.count) podcasts")
         // Persist attempts, including failures, so reopening cannot repeatedly retry a slow feed.
-        refreshDefaults.set(now, forKey: Self.refreshAttemptKey)
+        defaults.set(now, forKey: Self.refreshAttemptKey)
         refreshing = true
         let task = Task(priority: .utility) {
             defer {
@@ -354,7 +364,7 @@ import UIKit
                 }
             }
             try save()
-            refreshDefaults.set(feed.validators, forKey: "feed.validators." + podcast.id.uuidString)
+            defaults.set(feed.validators, forKey: "feed.validators." + podcast.id.uuidString)
         } catch {
             AppLog.feeds.error("Feed failed: \(podcast.title, privacy: .public): \(error.localizedDescription, privacy: .public)")
             if !Task.isCancelled { report(AppFailure.message("\(podcast.title): \(error.localizedDescription)")) }
@@ -372,10 +382,10 @@ import UIKit
         }
         let ordered = podcasts.sorted { $0.id.uuidString < $1.id.uuidString }
         let cursorKey = "library.nextRefreshPodcast"
-        let start = ordered.firstIndex { $0.id.uuidString == refreshDefaults.string(forKey: cursorKey) } ?? 0
+        let start = ordered.firstIndex { $0.id.uuidString == defaults.string(forKey: cursorKey) } ?? 0
         let jobs = (ordered[start...] + ordered[..<start]).map {
             RefreshJob(podcastID: $0.id, feedURL: $0.feedURL,
-                       validators: refreshDefaults.dictionary(forKey: "feed.validators." + $0.id.uuidString) as? [String: String] ?? [:])
+                       validators: defaults.dictionary(forKey: "feed.validators." + $0.id.uuidString) as? [String: String] ?? [:])
         }
         // Tests and production share one fetch path so injected loaders exercise the same task-group code.
         let fetch: @Sendable (String, [String: String]) async throws -> PodcastFeed? = loadFeed.map { load in
@@ -389,7 +399,7 @@ import UIKit
             while submitted < min(3, jobs.count) {
                 let job = jobs[submitted]
                 submitted += 1
-                refreshDefaults.set(jobs[submitted % jobs.count].podcastID.uuidString, forKey: cursorKey)
+                defaults.set(jobs[submitted % jobs.count].podcastID.uuidString, forKey: cursorKey)
                 group.addTask { await Self.load(job, using: fetch) }
             }
             while let (job, result) = await group.next() {
@@ -401,7 +411,7 @@ import UIKit
                 guard submitted < jobs.count, !Task.isCancelled else { continue }
                 let next = jobs[submitted]
                 submitted += 1
-                refreshDefaults.set(jobs[submitted % jobs.count].podcastID.uuidString, forKey: cursorKey)
+                defaults.set(jobs[submitted % jobs.count].podcastID.uuidString, forKey: cursorKey)
                 group.addTask { await Self.load(next, using: fetch) }
             }
         }
@@ -453,6 +463,19 @@ import UIKit
         persist()
         enforceRetention()
         autoDownload()
+    }
+    func moveToSomeday(_ episode: Episode) {
+        logger.notice("Move to Someday: \(episode.title, privacy: .public)")
+        if episode.placement == .current {
+            playback.stop()
+            currentEpisode = nil
+        }
+        episode.placement = .someday
+        if episode.played { episode.progress = 0 }
+        episode.played = false
+        persist()
+        download(episode)
+        refreshAccentColor()
     }
     func archive(_ episode: Episode, played: Bool = false) {
         logger.notice("Archive\(played ? " as played" : "", privacy: .public): \(episode.title, privacy: .public)")
@@ -690,6 +713,26 @@ import UIKit
                 catch { report(error); return }
                 batchStart = .now
             }
+        }
+    }
+    func setChapterIncludedByDefault(_ included: Bool, kind: ChapterKind) {
+        guard kind != .content else {
+            AppLog.chapters.error("Editorial chapter default is not configurable")
+            return
+        }
+        guard included != includedChapterKinds.contains(kind) else { return }
+        if included { includedChapterKinds.insert(kind) }
+        else { includedChapterKinds.remove(kind) }
+        defaults.set(includedChapterKinds.map(\.rawValue).sorted(), forKey: Self.includedChapterKindsKey)
+        AppLog.chapters.notice("Chapter default: \(kind.rawValue, privacy: .public), included=\(included, privacy: .public)")
+    }
+    func applyingChapterDefaults(to chapters: [Chapter]) -> [Chapter] {
+        chapters.map { original in
+            guard original.inclusionOverride == nil, original.kind != .content,
+                  includedChapterKinds.contains(original.kind) else { return original }
+            var chapter = original
+            chapter.inclusionOverride = true
+            return chapter
         }
     }
     func setChapterIncluded(_ included: Bool, group: ChapterGroup, in episode: Episode) {

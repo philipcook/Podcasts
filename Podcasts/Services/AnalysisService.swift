@@ -804,17 +804,19 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
 
     private func publish(_ episode: Episode, mediaID: String, preserveChoices: Bool,
                          store: AppStore) throws {
-        var chapters = try ChapterValidation.reconcile(episode.workingChapters)
+        var chapters = store.applyingChapterDefaults(to: try ChapterValidation.reconcile(episode.workingChapters))
         let previousChapters = episode.chapters
         let previousMediaID = episode.analysisMediaID
         let previousPrompt = episode.analysisPrompt
         if preserveChoices && previousMediaID == mediaID {
-            let choices = Dictionary(grouping: previousChapters.filter { $0.inclusionOverride != nil }, by: \.id)
+            let choices = Dictionary(grouping: previousChapters, by: \.id)
             for i in chapters.indices {
                 let chapter = chapters[i]
-                chapters[i].inclusionOverride = choices[chapter.id]?.first {
+                if let previous = choices[chapter.id]?.first(where: {
                     $0.start == chapter.start && $0.end == chapter.end && $0.kind == chapter.kind
-                }?.inclusionOverride
+                }) {
+                    chapters[i].inclusionOverride = previous.inclusionOverride
+                }
             }
         }
         let unclassified = chapters.filter { $0.unclassified == true }

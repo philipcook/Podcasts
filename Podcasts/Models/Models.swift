@@ -3,7 +3,7 @@ import FoundationModels
 import SwiftData
 
 enum Placement: String, Codable {
-    case history, inbox, queued, current
+    case history, inbox, queued, current, someday
 }
 
 enum Inactivity: Int, CaseIterable, Identifiable {

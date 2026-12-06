@@ -122,6 +122,8 @@ struct EpisodeActions: View {
         if !inbox {
             Button("Move to Inbox", systemImage: "tray") { store.moveToInbox(episode) }
         }
+        Button("Move to Someday", systemImage: "tray.2") { store.moveToSomeday(episode) }
+            .disabled(episode.placement == .someday)
         if episode.played {
             Button("Mark as Unplayed", systemImage: "circle") { store.markUnplayed(episode) }
         } else {
@@ -162,54 +164,82 @@ struct AnalysisStatus: View {
 
 struct ChapterSelectionRow: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let episode: Episode
     let chapter: ChapterGroup
+    var replayOnTitleTap = false
+    var dimsPlayedChapter = false
 
     var body: some View {
-        Toggle(isOn: Binding(
-            get: { chapter.isIncluded },
-            set: { store.setChapterIncluded($0, group: chapter, in: episode) }
-        )) {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(chapter.displayTitle)
-                    if chapter.containsUnclassifiedSpeech {
-                        Text("Includes unclassified speech")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+        let canReplay = replayOnTitleTap && store.playback.canUseTimeline(for: episode)
+        let isPastPlayhead = dimsPlayedChapter && canReplay && chapter.end <= store.playback.position
+        let dimmedOpacity = colorSchemeContrast == .increased ? 0.85 : 0.65
+
+        HStack(spacing: 0) {
+            if replayOnTitleTap {
+                inclusionButton { selectionIcon }
+                    .accessibilityLabel("Include \(chapter.displayTitle)")
+                Button { store.playback.seek(to: chapter, in: episode) } label: {
+                    chapterLabel
                 }
-                Spacer(minLength: 4)
-                Text("\(TimeText.clock(chapter.start)) – \(TimeText.clock(chapter.end))")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+                .disabled(!canReplay)
+                .accessibilityValue(isPastPlayhead ? "Before the playhead" : "")
+                .accessibilityHint("Plays this chapter once without changing your selection.")
+            } else {
+                inclusionButton {
+                    HStack(spacing: 0) {
+                        selectionIcon
+                            .accessibilityHidden(true)
+                        chapterLabel
+                    }
+                    .contentShape(Capsule())
+                }
             }
         }
-        .toggleStyle(ChapterCheckboxStyle())
+        .font(.subheadline)
+        .background(.quaternary, in: Capsule())
+        .opacity(isPastPlayhead ? dimmedOpacity : 1)
+    }
+
+    private var selectionIcon: some View {
+        Image(systemName: chapter.isIncluded ? "checkmark.circle.fill" : "circle")
+            .foregroundStyle(chapter.isIncluded ? Color.accentColor : Color.secondary)
+            .padding(.leading, 12)
+            .padding(.trailing, 10)
+            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+    }
+
+    private var chapterLabel: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(chapter.displayTitle)
+                if chapter.containsUnclassifiedSpeech {
+                    Text("Includes unclassified speech")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 4)
+            Text("\(TimeText.clock(chapter.start)) – \(TimeText.clock(chapter.end))")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .padding(.trailing, 12)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .contentShape(Rectangle())
+    }
+
+    private func inclusionButton<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        Button {
+            store.setChapterIncluded(!chapter.isIncluded, group: chapter, in: episode)
+        } label: { label() }
+        .buttonStyle(.plain)
         .disabled(chapter.kind == .content &&
                   (episode.analysisMediaID == nil || episode.savedTranscriptMediaID != episode.analysisMediaID ||
                    episode.savedTranscript.isEmpty))
-    }
-}
-
-private struct ChapterCheckboxStyle: ToggleStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        Button {
-            configuration.isOn.toggle()
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: configuration.isOn ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(configuration.isOn ? Color.accentColor : Color.secondary)
-                configuration.label
-            }
-            .font(.subheadline)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .padding(.horizontal, 12)
-            .background(.quaternary, in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(configuration.isOn ? "Included" : "Excluded")
+        .accessibilityValue(chapter.isIncluded ? "Included" : "Excluded")
         .accessibilityHint("Double-tap to change whether this chapter plays.")
     }
 }
@@ -233,7 +263,7 @@ struct EpisodeDetail: View {
                 }.font(.subheadline).foregroundStyle(.secondary)
                 HStack {
                     Button("Play", systemImage: "play.fill") { store.play(episode) }.buttonStyle(.borderedProminent)
-                    Menu { EpisodeActions(episode: episode, inbox: episode.placement != .queued && episode.placement != .current) }
+                    Menu { EpisodeActions(episode: episode, inbox: episode.placement == .history || episode.placement == .inbox) }
                         label: { Image(systemName: "ellipsis.circle").font(.title) }
                         .accessibilityLabel("Episode actions")
                 }

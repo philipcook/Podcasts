@@ -15,7 +15,7 @@
 ## Transcripts and chapters
 
 - Keep Speech transcription and Foundation Models classification on-device in `AnalysisService`. Save the timestamped transcript to the episode as soon as transcription finishes. The player's **Transcript** view and chapter retries must be able to use it even if classification fails.
-- Prioritise preserving editorial speech when detecting skippable breaks. Ask the model for clearly evidenced Intro, Advert, Promotion and Outro ranges. Default all four to deselected. The per-podcast **Skip Ads** setting can allow adverts to play without changing chapter selections.
+- Prioritise preserving editorial speech when detecting skippable breaks. Ask the model for clearly evidenced Intro, Advert, Promotion and Outro ranges. All four are deselected unless enabled in **Settings › Chapter Defaults** for newly generated or imported chapters. Changing the defaults does not change saved selections. The per-podcast **Skip Ads** setting can allow adverts to play without changing chapter selections.
 - Only expose selectable IDs from the current chunk. Validate marker endpoints against its real transcript segments and apply skips only to the matching download. Accept at most one Intro and one Outro, each supported by speech near its end of the episode. Group intervening speech locally as **Segment 1**, **Segment 2** and so on. Grouping rows must never extend a skip across an unclassified passage or a gap in speech.
 - Checkpoint completed chunks. Use bounded retries for refusals and invalid model boundaries, keep unresolved speech playable, and continue with the remaining chunks. Report the reason and allow a targeted retry from the saved transcript. Keep model unavailability, rate limits and source or storage errors visible.
 

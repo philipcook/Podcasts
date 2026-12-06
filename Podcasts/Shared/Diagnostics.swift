@@ -182,7 +182,7 @@ private struct DebugReportView: View {
 
 extension AppStore {
     func debugSnapshot() -> String {
-        let tabs = ["Queue", "Inbox", "Library", "Search", "Settings"]
+        let tabs = ["Queue", "Inbox", "Someday", "Library", "Settings"]
         let info = Bundle.main.infoDictionary
         var lines = [
             "App: \(Branding.name) \(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))",
@@ -191,7 +191,7 @@ extension AppStore {
             "Tab: \(tabs.indices.contains(selectedTab) ? tabs[selectedTab] : String(selectedTab))",
             "Player sheet: \(showPlayer)",
             "Refreshing: \(refreshing); next refresh: \(nextRefreshDate.map { $0.formatted(.iso8601) } ?? "now")",
-            "Podcasts: \(podcasts.count); episodes: \(episodes.count); inbox: \(inbox.count); queue: \(queue.count)",
+            "Podcasts: \(podcasts.count); episodes: \(episodes.count); inbox: \(inbox.count); queue: \(queue.count); someday: \(someday.count)",
             "Playback: playing=\(playback.playing) loading=\(playback.loading) position=\(Int(playback.position))s duration=\(Int(playback.duration))s",
             "Error alert: \(errorMessage ?? "none")",
         ]

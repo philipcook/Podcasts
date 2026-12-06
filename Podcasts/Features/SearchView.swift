@@ -8,6 +8,7 @@ struct FeedPreview: Identifiable {
 
 struct SearchView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var results: [CatalogPodcast] = []
     @State private var preview: FeedPreview?
@@ -55,6 +56,11 @@ struct SearchView: View {
                 Spacer(minLength: 0)
             }
             .navigationTitle("Search")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
             .task(id: query) { await search() }
             .task(id: selected?.id) {
                 guard let selected else { return }

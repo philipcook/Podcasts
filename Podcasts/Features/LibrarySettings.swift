@@ -4,6 +4,7 @@ struct LibraryView: View {
     @Environment(AppStore.self) private var store
     @State private var podcastToUnsubscribe: Podcast?
     @State private var confirmingUnsubscribe = false
+    @State private var showingSearch = false
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
     var body: some View {
         NavigationStack {
@@ -24,6 +25,16 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("Library")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Search", systemImage: "magnifyingglass") { showingSearch = true }
+                        .labelStyle(.iconOnly)
+                }
+            }
+            .sheet(isPresented: $showingSearch) { SearchView() }
+            .onChange(of: showingSearch) { _, showing in
+                AppLog.ui.notice("Search sheet \(showing ? "opened" : "closed", privacy: .public)")
+            }
             .navigationDestination(for: UUID.self) { id in
                 if let podcast = store.podcasts.first(where: { $0.id == id }) {
                     PodcastDetail(podcast: podcast)
@@ -350,7 +361,7 @@ struct SettingsView: View {
                 }
                 Section {
                     Text("Speech between markers appears as numbered segments.")
-                    Text("Apple Intelligence identifies Intro, Advert, Promotion and Outro markers on this iPhone. These are normally excluded from playback. Boundaries may be wrong; use Chapters to inspect or include individual markers.")
+                    Text("Apple Intelligence identifies Intro, Advert, Promotion and Outro markers on this iPhone. Boundaries may be wrong; use Chapters to inspect or change individual selections.")
                     if let message = AIAvailability.message { Text(message).foregroundStyle(.secondary) }
                     Toggle("Chapters from Shortcut", isOn: $shortcutChapters)
                         .onChange(of: shortcutChapters) { _, enabled in
@@ -361,6 +372,20 @@ struct SettingsView: View {
                     Text("Chapters")
                 } footer: {
                     Text("When on, downloads are transcribed on this iPhone but not classified. A silent “\(ChapterAutomation.notificationTitle)” notification, with the episode URL as its text, can run a Shortcuts automation that uses Get Transcript and Import Chapters. Allow notifications for this to work.")
+                }
+                Section {
+                    ForEach([ChapterKind.intro, .advert, .promotion, .outro], id: \.self) { kind in
+                        if let label = kind.label {
+                            Toggle(label, isOn: Binding(
+                                get: { store.includedChapterKinds.contains(kind) },
+                                set: { store.setChapterIncludedByDefault($0, kind: kind) }
+                            ))
+                        }
+                    }
+                } header: {
+                    Text("Chapter Defaults")
+                } footer: {
+                    Text("Turn on a chapter type to play it by default when chapters are generated or imported. This does not change saved selections.")
                 }
                 Section {
                     Toggle("Shake to Debug", isOn: $shakeToDebug)

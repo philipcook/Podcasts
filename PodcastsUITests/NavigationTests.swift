@@ -11,7 +11,7 @@ final class NavigationTests: XCTestCase {
         let app = launch()
         XCTAssertTrue(app.staticTexts["Now Playing"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Up Next"].exists)
-        for name in ["Queue", "Inbox", "Library", "Search", "Settings"] {
+        for name in ["Queue", "Inbox", "Someday", "Library", "Settings"] {
             XCTAssertTrue(app.tabBars.buttons[name].exists)
         }
         app.tabBars.buttons["Inbox"].tap()
@@ -64,7 +64,7 @@ final class NavigationTests: XCTestCase {
         let episode = app.staticTexts["Episode 2"].firstMatch
         XCTAssertTrue(episode.waitForExistence(timeout: 10))
         episode.press(forDuration: 1.2)
-        for action in ["Play", "Play Next", "Play Last", "Archive", "Move to Inbox", "Mark as Played", "Generate Chapters"] {
+        for action in ["Play", "Play Next", "Play Last", "Archive", "Move to Inbox", "Move to Someday", "Mark as Played", "Generate Chapters"] {
             XCTAssertTrue(app.buttons[action].firstMatch.exists, "Missing \(action)")
         }
 
@@ -97,6 +97,63 @@ final class NavigationTests: XCTestCase {
         let reordered = NSPredicate { _, _ in last.frame.midY < first.frame.midY }
         expectation(for: reordered, evaluatedWith: app)
         waitForExpectations(timeout: 5)
+    }
+
+    func testLibraryToolbarOpensExistingSearch() {
+        let app = launch()
+        XCTAssertFalse(app.tabBars.buttons["Search"].exists)
+        app.tabBars.buttons["Library"].tap()
+        app.navigationBars["Library"].buttons["Search"].tap()
+        XCTAssertTrue(app.navigationBars["Search"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["Search podcasts"].exists)
+        app.navigationBars["Search"].buttons["Done"].tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 5))
+    }
+
+    func testMoveToSomedayFromQueueAndInboxAndReturnToQueue() {
+        let app = launch()
+        for (tab, title) in [("Queue", "Episode 2"), ("Inbox", "Episode 3")] {
+            app.tabBars.buttons[tab].tap()
+            let episode = app.cells.containing(.staticText, identifier: title).firstMatch.staticTexts[title]
+            XCTAssertTrue(episode.waitForExistence(timeout: 5))
+            episode.press(forDuration: 1.2)
+            app.buttons["Move to Someday"].firstMatch.tap()
+            XCTAssertFalse(app.staticTexts[title].exists)
+            app.tabBars.buttons["Inbox"].tap()
+            XCTAssertFalse(app.staticTexts[title].exists)
+            app.tabBars.buttons["Someday"].tap()
+            let saved = app.staticTexts[title].firstMatch
+            XCTAssertTrue(saved.waitForExistence(timeout: 5))
+            saved.press(forDuration: 1.2)
+            for action in ["Go to Podcast", "Play", "Play Next", "Play Last", "Archive",
+                           "Move to Inbox", "Move to Someday", "Mark as Played", "Generate Chapters"] {
+                XCTAssertTrue(app.buttons[action].firstMatch.exists, "Missing \(action)")
+            }
+            XCTAssertFalse(app.buttons["Download"].exists)
+            app.buttons["Play Last"].firstMatch.tap()
+            XCTAssertFalse(app.staticTexts[title].exists)
+            app.tabBars.buttons["Queue"].tap()
+            XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 5))
+        }
+    }
+
+    func testMoveToSomedayFromLibraryEpisodeMenu() {
+        let app = launch()
+        app.tabBars.buttons["Library"].tap()
+        let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast-card-")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.tap()
+        let search = app.textFields["podcast-episode-search"]
+        if !search.isHittable { app.swipeUp() }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("Episode 4\n")
+        let episode = app.staticTexts["Episode 4"].firstMatch
+        XCTAssertTrue(episode.waitForExistence(timeout: 5))
+        episode.press(forDuration: 1.2)
+        app.buttons["Move to Someday"].firstMatch.tap()
+        app.tabBars.buttons["Someday"].tap()
+        XCTAssertTrue(app.staticTexts["Episode 4"].waitForExistence(timeout: 5))
     }
 
     func testLibraryContextMenuMarksAllPlayedAndConfirmsUnsubscribe() {

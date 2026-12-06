@@ -66,7 +66,7 @@ struct PlayerView: View {
                     NavigationStack {
                         Group {
                             switch item {
-                            case .chapters: ChaptersView(episode: episode)
+                            case .chapters: ChaptersView(episode: episode, dimsPlayedChapters: true)
                             case .transcript: TranscriptView(episode: episode)
                             case .queue:
                                 List(store.queue) { next in
@@ -133,58 +133,37 @@ struct PlayerView: View {
 struct ChaptersView: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
+    var dimsPlayedChapters = false
+
     var body: some View {
-        List {
-            Section {
-                Text("AI-generated chapters can be inaccurate. Select a chapter to include it in playback, or tap its title to play it once without changing your selection.")
-                    .font(.footnote).foregroundStyle(.secondary)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if episode.chapters.isEmpty || episode.pendingGeneration || episode.analysisError != nil {
+                    AnalysisStatus(episode: episode)
+                }
                 if !episode.chapters.isEmpty, !store.playback.canUseTimeline(for: episode) {
                     Text("These chapters do not match the current audio. Play the analyzed download or generate chapters for this version before seeking.")
                         .font(.footnote).foregroundStyle(.orange)
                 }
-            }
-            if store.podcast(for: episode)?.skipAds == false {
-                Text("Skip Ads is off for this podcast. Deselected adverts will play.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            if !episode.chapters.isEmpty && (episode.analysisMediaID == nil ||
-                episode.savedTranscriptMediaID != episode.analysisMediaID || episode.savedTranscript.isEmpty) {
-                Text("A matching transcript is required to exclude editorial chapters.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            if episode.chapters.isEmpty || episode.pendingGeneration || episode.analysisError != nil {
-                Section { AnalysisStatus(episode: episode) }
-            }
-            ForEach(ChapterGroup.groups(for: episode.chapters)) { chapter in
-                HStack {
-                    Button { store.playback.seek(to: chapter, in: episode) } label: {
-                        HStack {
-                            Image(systemName: chapter.kind == .content ? "list.bullet" : "bookmark")
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(chapter.displayTitle).foregroundStyle(.primary)
-                                if chapter.containsUnclassifiedSpeech {
-                                    Text("Includes unclassified speech").font(.caption).foregroundStyle(.secondary)
-                                }
-                                Text("\(TimeText.clock(chapter.start)) – \(TimeText.clock(chapter.end))")
-                                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!store.playback.canUseTimeline(for: episode))
-                    Toggle("Include \(chapter.displayTitle)", isOn: Binding(
-                        get: { chapter.isIncluded },
-                        set: { store.setChapterIncluded($0, group: chapter, in: episode) }
-                    ))
-                    .labelsHidden()
-                    .disabled(chapter.kind == .content &&
-                              (episode.analysisMediaID == nil || episode.savedTranscriptMediaID != episode.analysisMediaID ||
-                               episode.savedTranscript.isEmpty))
+                ForEach(ChapterGroup.groups(for: episode.chapters)) { chapter in
+                    ChapterSelectionRow(episode: episode, chapter: chapter, replayOnTitleTap: true,
+                                        dimsPlayedChapter: dimsPlayedChapters)
+                }
+                if store.podcast(for: episode)?.skipAds == false {
+                    Text("Skip Ads is off for this podcast. Deselected adverts will play.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if !episode.chapters.isEmpty && (episode.analysisMediaID == nil ||
+                    episode.savedTranscriptMediaID != episode.analysisMediaID || episode.savedTranscript.isEmpty) {
+                    Text("A matching transcript is required to exclude editorial chapters.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-        }.navigationTitle("Chapters")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
+        }
+        .navigationTitle("Chapters")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

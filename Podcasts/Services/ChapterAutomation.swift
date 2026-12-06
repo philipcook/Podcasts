@@ -230,8 +230,9 @@ extension AppStore {
               !episode.savedTranscript.isEmpty else {
             throw AppFailure.message("\(episode.title) has no transcript for its current download. Run Get Transcript first.")
         }
-        let chapters = try ShortcutChapters.chapters(from: text, transcript: episode.savedTranscript,
+        let imported = try ShortcutChapters.chapters(from: text, transcript: episode.savedTranscript,
                                                      duration: episode.duration)
+        let chapters = applyingChapterDefaults(to: imported)
         analysis.cancel(episode.id)
         let previous = (episode.chapters, episode.analysisMediaID, episode.analysisPrompt, episode.analysisState,
                         episode.analysisError, episode.pendingGeneration)

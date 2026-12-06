@@ -17,8 +17,8 @@ struct RootView: View {
                 TabView(selection: $store.selectedTab) {
                     Tab("Queue", systemImage: "text.line.first.and.arrowtriangle.forward", value: 0) { QueueView() }
                     Tab("Inbox", systemImage: "tray", value: 1) { InboxView() }
-                    Tab("Library", systemImage: "books.vertical", value: 2) { LibraryView() }
-                    Tab("Search", systemImage: "magnifyingglass", value: 3) { SearchView() }
+                    Tab("Someday", systemImage: "tray.2", value: 2) { SomedayView() }
+                    Tab("Library", systemImage: "books.vertical", value: 3) { LibraryView() }
                     Tab("Settings", systemImage: "gearshape", value: 4) { SettingsView() }
                 }
                 .modifier(MiniPlayerAccessory(episode: store.current))
@@ -170,7 +170,7 @@ struct InboxView: View {
             .overlay {
                 if store.inbox.isEmpty {
                     ContentUnavailableView("Inbox Is Empty", systemImage: "tray",
-                                           description: Text("Unplayed episodes outside the Queue appear here."))
+                                           description: Text("Unplayed episodes outside Queue and Someday appear here."))
                 }
             }
             .navigationTitle("Inbox")
@@ -181,6 +181,38 @@ struct InboxView: View {
                 else { Button("Refresh", systemImage: "arrow.clockwise") { store.refresh() } }
             }
             .refreshable { await store.refreshFeeds() }
+        }
+    }
+}
+
+struct SomedayView: View {
+    @Environment(AppStore.self) private var store
+    @State private var detail: Episode?
+    @State private var selectedPodcast: Podcast?
+
+    var body: some View {
+        NavigationStack {
+            List(store.someday) { episode in
+                Button { detail = episode } label: {
+                    EpisodeRow(episode: episode, style: .queue)
+                }
+                .buttonStyle(.plain)
+                .contextMenu { EpisodeActions(episode: episode, onGoToPodcast: { selectedPodcast = $0 }) }
+                .episodeListRow()
+            }
+            .listStyle(.insetGrouped)
+            .listRowSpacing(8)
+            .overlay {
+                if store.someday.isEmpty {
+                    ContentUnavailableView("Someday Is Empty", systemImage: "tray.2",
+                                           description: Text("Move episodes here to save them for later."))
+                }
+            }
+            .navigationTitle("Someday")
+            .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
+            .sheet(item: $detail) { episode in
+                NavigationStack { EpisodeDetail(episode: episode).toolbar { Button("Done") { detail = nil } } }
+            }
         }
     }
 }

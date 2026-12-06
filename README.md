@@ -23,12 +23,13 @@ identifier or persisted library.
 | Tab | Behavior |
 | --- | --- |
 | Queue | Separate Now Playing and reorderable Up Next; rows show the podcast, episode title, publish date, and time left. The Now Playing row fills as playback progresses. |
-| Inbox | Unplayed episodes outside Queue, newest first, including archived episodes; episode details, show notes, download and queue actions. |
-| Library | Subscribed-show artwork grid; podcast details with large centred artwork, publisher, expandable description, episode search and All/Unplayed/Played filters; per-podcast download/playback/retention settings. |
-| Search | Apple's public podcast search API and validated direct HTTP(S) RSS subscriptions. |
-| Settings | Subscription import/export, chapter information, **Chapters from Shortcut**, **Shake to Debug**, and app version. |
+| Inbox | Unplayed episodes outside Queue and Someday, newest first, including archived episodes; episode details, show notes, download and queue actions. |
+| Someday | Episodes saved for later, newest first, with the same context-menu actions as Queue. |
+| Library | Subscribed-show artwork grid; Search toolbar glyph opens Apple's public podcast search and validated direct HTTP(S) RSS subscriptions; podcast details with large centred artwork, publisher, expandable description, episode search and All/Unplayed/Played filters; per-podcast download/playback/retention settings. |
+| Settings | Subscription import/export, **Chapter Defaults**, **Chapters from Shortcut**, **Shake to Debug**, and app version. |
 
-In Queue and Inbox, long-press an episode and choose **Go to Podcast** to open its show page.
+In Queue, Inbox, and Someday, long-press an episode and choose **Go to Podcast** to open its show page.
+Choose **Move to Someday** from a Queue, Inbox, or Library episode menu to save it for later.
 To reorder **Up Next**, touch and hold an episode row, then drag it to its new position.
 Episode list rows use a consistent height that scales with Dynamic Type. Titles are limited
 to two lines with trailing truncation, and the text block is vertically centred.
@@ -44,13 +45,17 @@ Background audio, Now Playing metadata, interruptions, and remote controls use A
 ### Episode lifecycle
 
 - Subscribing activates the latest existing episode; older unplayed feed episodes also appear in Inbox.
-- Newly discovered and archived unplayed episodes appear in Inbox unless they are in Queue or Now Playing. Refresh preserves queue, archive, played, and progress state.
+- Newly discovered and archived unplayed episodes appear in Inbox unless they are in Queue, Now Playing, or Someday. Refresh preserves queue, Someday, archive, played, and progress state.
 - Feed sync runs at most once per hour, including manual refresh, reopening, and background tasks.
   Attempts are remembered across launches, even if a feed fails. Concurrent refreshes share one job.
   Network/feed parsing and audio-file checks run off the UI thread; library updates are applied
   in small batches so navigation and playback remain available while refreshing.
 - Play replaces Now Playing and moves the previous episode to the front of Up Next.
 - Play Next/Last move an episode without duplicates and do not interrupt current playback.
+- Move to Someday preserves unplayed progress and existing analysis, starts any needed download
+  regardless of Auto Download, and uses the normal automatic transcription/analysis pipeline.
+  Saved episodes stay out of Inbox and Queue until moved or played, and are exempt from automatic
+  inactivity and episode-limit archiving.
 - Archive removes an episode from the active queue and deletes its download, retaining metadata/progress. Unplayed archived episodes remain visible in Inbox.
 - Mark as Played additionally sets its played status. Completion and Next Episode mark played,
   delete local audio, and advance automatically.
@@ -78,11 +83,14 @@ The app accepts at most one Intro and one Outro, each tied to a recognisable spo
 transcript input. On iOS 26.4 and later the app also counts the instructions, prompt and schema
 against the model's context window and reserves space for the response.
 
-All four marker types are deselected by default; editorial and unclassified speech is selected.
-Use the episode page's chapter checkboxes or the player's **Chapters** controls to choose what plays.
+All four marker types are deselected initially; editorial and unclassified speech is selected.
+In **Settings › Chapter Defaults**, turn on Intro, Advert, Promotion or Outro to include that type
+in playback for newly generated or imported chapters. Changing these defaults does not alter saved
+chapter selections.
+Use the chapter checkboxes on the episode page or in the player's **Chapters** sheet to choose what plays.
 Excluding editorial speech requires a matching transcript and skips only its speech intervals, not gaps.
-Tap a chapter title in the player to replay it once. Turning off **Skip Ads** for a podcast plays adverts
-without changing chapter selections.
+The player dims chapters that have ended at the current playback position. Tap any chapter title
+to replay it once. Turning off **Skip Ads** for a podcast plays adverts without changing chapter selections.
 
 Generation checkpoints each completed chunk. If Apple Intelligence declines a span or returns invalid
 marker boundaries, the app tries smaller pieces, splitting up to twice. Unresolved speech is included
@@ -109,7 +117,7 @@ The app provides two Shortcuts actions:
 - **Import Chapters** (Chapters, Episode URL): replaces the episode's chapters with lines such as
   `04:15 Topic`, `1:02:03 Outro` or `09:40 Advert: Squarespace`, and returns the number imported.
   Other lines are ignored. Titles starting `Advert:`/`Sponsor:`, `Promotion:`, or exactly `Intro` or
-  `Outro` become markers that are skipped by default. Each time snaps to the transcript segment that
+  `Outro` become markers that follow **Chapter Defaults**. Each time snaps to the transcript segment that
   starts in that second (or the nearest one). Import fails if the transcript is not from the current download.
 
 Leaving the Episode URL empty uses the episode that is playing. Suggested Shortcut:
