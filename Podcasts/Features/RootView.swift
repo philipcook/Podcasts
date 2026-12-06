@@ -15,13 +15,12 @@ struct RootView: View {
                                        description: Text(unavailableMessage ?? "An Apple Intelligence-capable iPhone is required."))
             } else {
                 TabView(selection: $store.selectedTab) {
-                    Tab("Queue", systemImage: "text.line.first.and.arrowtriangle.forward", value: 0) { QueueView() }
-                    Tab("Inbox", systemImage: "tray", value: 1) { InboxView() }
-                    Tab("Someday", systemImage: "tray.2", value: 2) { SomedayView() }
-                    Tab("Library", systemImage: "books.vertical", value: 3) { LibraryView() }
-                    Tab("Settings", systemImage: "gearshape", value: 4) { SettingsView() }
+                    Tab("Queue", systemImage: "text.line.first.and.arrowtriangle.forward", value: 0) { withMiniPlayer(QueueView()) }
+                    Tab("Inbox", systemImage: "tray", value: 1) { withMiniPlayer(InboxView()) }
+                    Tab("Someday", systemImage: "tray.2", value: 2) { withMiniPlayer(SomedayView()) }
+                    Tab("Library", systemImage: "books.vertical", value: 3) { withMiniPlayer(LibraryView()) }
+                    Tab("Settings", systemImage: "gearshape", value: 4) { withMiniPlayer(SettingsView()) }
                 }
-                .modifier(MiniPlayerAccessory(episode: store.current))
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if let message = unavailableMessage, !uiTesting {
                         Text(message).font(.caption).padding(10).frame(maxWidth: .infinity)
@@ -65,24 +64,16 @@ struct RootView: View {
         .tint(store.accentColor)
         .modifier(ShakeToDebug())
     }
-}
 
-private struct MiniPlayerAccessory: ViewModifier {
-    let episode: Episode?
-
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26.1, *) {
-            content.tabViewBottomAccessory(isEnabled: episode != nil) {
-                if let episode {
-                    MiniPlayer(episode: episode)
-                }
-            }
-        } else if let episode {
-            content.tabViewBottomAccessory {
-                MiniPlayer(episode: episode)
-            }
-        } else {
+    private func withMiniPlayer<Content: View>(_ content: Content) -> some View {
+        VStack(spacing: 0) {
             content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let episode = store.current {
+                MiniPlayer(episode: episode)
+                    .padding(.horizontal, 21) // Match the native tab bar's visible inset.
+                    .padding(.bottom, 4)
+            }
         }
     }
 }

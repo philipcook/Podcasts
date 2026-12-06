@@ -420,6 +420,20 @@ import UIKit
         AppLog.feeds.notice("Refresh finished\(Task.isCancelled ? " (cancelled)" : "", privacy: .public)")
     }
 
+    func playFromHomeScreen() throws {
+        guard current != nil || !queue.isEmpty else {
+            throw AppFailure.message("There is no current episode and Up Next is empty.")
+        }
+        if current != nil {
+            playback.resume()
+        } else if let next = queue.first {
+            play(next)
+        }
+        if playback.startFailed {
+            throw AppFailure.message(errorMessage ?? "Playback could not start.")
+        }
+    }
+
     func play(_ episode: Episode) {
         logger.notice("Play \(episode.title, privacy: .public) [\(episode.id.uuidString, privacy: .public)]")
         if current?.id == episode.id {
@@ -865,7 +879,13 @@ import UIKit
             var missing: [UUID: URL] = [:]
             for (id, url) in audioFiles {
                 try Task.checkCancellation()
-                if !FileManager.default.fileExists(atPath: url.path) { missing[id] = url }
+                do {
+                    _ = try FileManager.default.attributesOfItem(atPath: url.path)
+                } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+                    missing[id] = url
+                } catch {
+                    AppLog.downloads.error("Could not verify download: \((error as NSError).code, privacy: .public)")
+                }
             }
             return missing
         }

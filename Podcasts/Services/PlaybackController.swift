@@ -9,10 +9,15 @@ import UIKit
     private(set) var position: Double = 0
     private(set) var duration: Double = 0
     private(set) var loading = false
+    private(set) var startFailed = false
+    var hasStartedPlayback: Bool { playing && hasPlayedCurrentItem }
+    var isStarting: Bool { (loading && playWhenReady) || (playing && !hasPlayedCurrentItem) }
+    private var hasPlayedCurrentItem = false
     @ObservationIgnored private weak var store: AppStore?
     @ObservationIgnored private let player = AVPlayer()
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var statusObserver: NSKeyValueObservation?
+    @ObservationIgnored private var playbackObserver: NSKeyValueObservation?
     @ObservationIgnored private var notifications: [NSObjectProtocol] = []
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var loadedID: UUID?
@@ -22,6 +27,7 @@ import UIKit
     @ObservationIgnored private var seekInProgress = false
     @ObservationIgnored private var lastSaved: Double = 0
     @ObservationIgnored private var interruptionWasPlaying = false
+    @ObservationIgnored private var audioSessionActive = false
 
     init(store: AppStore) {
         self.store = store
@@ -29,6 +35,13 @@ import UIKit
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) {
             [weak self] time in
             Task { @MainActor in self?.tick(time.seconds) }
+        }
+        playbackObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+            guard player.timeControlStatus == .playing, let item = player.currentItem else { return }
+            Task { @MainActor in
+                guard let self, self.playing, self.player.currentItem === item else { return }
+                self.hasPlayedCurrentItem = true
+            }
         }
         observeAudioSession()
         configureRemoteCommands()
@@ -50,33 +63,33 @@ import UIKit
         loadedID = episode.id
         playWhenReady = autoplay
         loadFailed = false
+        startFailed = false
+        hasPlayedCurrentItem = false
         loading = true
         replayIDs = []
         replayEnd = nil
         position = episode.progress
         duration = episode.duration ?? 0
         lastSaved = position
-        let local = store?.audioURL(episode)
-        let source = local ?? URL(string: episode.enclosureURL)
+        let local = store?.audioURL(episode).flatMap {
+            FileManager.default.isReadableFile(atPath: $0.path) ? $0 : nil
+        }
+        let stream = URL(string: episode.enclosureURL).flatMap { FeedService.isSupportedURL($0) ? $0 : nil }
         loadedMediaID = local == nil ? nil : episode.localFilename
-        guard let source else {
-            loading = false
-            store?.report(AppFailure.message("The episode audio URL is invalid."))
+        guard let source = local ?? stream else {
+            failLoad(AppFailure.message("The episode audio URL is invalid."))
             return
         }
         let asset = AVURLAsset(url: source)
         let item = AVPlayerItem(asset: asset)
         let episodeID = episode.id
         player.replaceCurrentItem(with: item)
-        statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+        statusObserver = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             if item.status == .failed {
                 let message = item.error?.localizedDescription ?? "The episode audio could not be played."
-                AppLog.playback.error("Player item failed: \(message, privacy: .public)")
                 Task { @MainActor in
                     guard self?.player.currentItem === item else { return }
-                    self?.loading = false
-                    self?.pause()
-                    self?.store?.report(AppFailure.message(message))
+                    self?.failLoad(AppFailure.message(message))
                 }
             }
         }
@@ -107,14 +120,20 @@ import UIKit
                 await updateArtwork(episode)
             } catch is CancellationError { }
             catch {
-                guard loadedID == episodeID else { return }
-                AppLog.playback.error("Load failed: \(error.localizedDescription, privacy: .public)")
-                loading = false
-                playing = false
-                loadFailed = true
-                store?.report(error)
+                guard !Task.isCancelled, player.currentItem === item else { return }
+                failLoad(error)
             }
         }
+    }
+    private func failLoad(_ error: Error) {
+        guard !loadFailed else { return }
+        AppLog.playback.error("Load failed: \(error.localizedDescription, privacy: .public)")
+        loadTask?.cancel()
+        loadFailed = true
+        loading = false
+        pause()
+        startFailed = true
+        store?.report(error)
     }
     func toggle() { (playing || (loading && playWhenReady)) ? pause() : resume() }
     func progress(for episode: Episode) -> EpisodePlaybackProgress? {
@@ -129,17 +148,24 @@ import UIKit
         load(episode, autoplay: autoplay)
     }
     func resume() {
+        guard !playing else { return }
+        startFailed = false
         if loading { playWhenReady = true; return }
         if (loadedID == nil || player.currentItem?.status == .failed || loadFailed), let current = store?.current { load(current, autoplay: true); return }
         guard loadedID != nil else { return }
+        playWhenReady = false
         AppLog.playback.notice("Play at \(Int(self.position))s")
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try AVAudioSession.sharedInstance().setActive(true)
+            audioSessionActive = true
             playing = true
             player.play()
             updateNowPlaying()
-        } catch { store?.report(error) }
+        } catch {
+            startFailed = true
+            store?.report(error)
+        }
     }
     func pause() {
         if playing { AppLog.playback.notice("Pause at \(Int(self.position))s") }
@@ -148,6 +174,12 @@ import UIKit
         playing = false
         saveProgress()
         updateNowPlaying()
+        if audioSessionActive {
+            do {
+                try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                audioSessionActive = false
+            } catch { store?.report(error) }
+        }
     }
     func stop() {
         pause()
@@ -279,7 +311,11 @@ import UIKit
             Task { @MainActor in
                 guard let self else { return }
                 AppLog.playback.notice("Audio interruption \(type == .began ? "began" : "ended", privacy: .public)")
-                if type == .began { self.interruptionWasPlaying = self.playing; self.pause() }
+                if type == .began {
+                    self.interruptionWasPlaying = self.playing
+                    self.audioSessionActive = false
+                    self.pause()
+                }
                 else if AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume), self.interruptionWasPlaying { self.resume() }
             }
         })

@@ -45,12 +45,19 @@ import UserNotifications
 }
 
 @MainActor final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    static weak var store: AppStore?
+    static var store: AppStore?
     static var downloadCompletion: (() -> Void)?
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         BackgroundWork.register()
         UNUserNotificationCenter.current().delegate = self
         return true
+    }
+    func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        guard connectingSceneSession.role == .windowApplication else { return connectingSceneSession.configuration }
+        let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        configuration.delegateClass = HomeScreenSceneDelegate.self
+        return configuration
     }
     // Transcript Available notifications exist to trigger a Shortcuts automation, so keep them out of view.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
@@ -62,6 +69,37 @@ import UserNotifications
         guard identifier == DownloadManager.identifier else { completionHandler(); return }
         Self.downloadCompletion = completionHandler
         Self.store?.downloads.reconnect()
+    }
+}
+
+@MainActor final class HomeScreenSceneDelegate: NSObject, UIWindowSceneDelegate {
+    static let playAction = "org.philipcook.Podcasts.play"
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        if let shortcut = connectionOptions.shortcutItem {
+            _ = Self.handle(shortcut)
+        }
+    }
+
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(Self.handle(shortcutItem))
+    }
+
+    @discardableResult static func handle(_ shortcut: UIApplicationShortcutItem) -> Bool {
+        guard shortcut.type == playAction else { return false }
+        AppLog.playback.notice("Home Screen Play requested")
+        guard let store = AppDelegate.store else {
+            AppLog.playback.error("Home Screen Play: library unavailable")
+            return false
+        }
+        do {
+            try store.playFromHomeScreen()
+            return true
+        } catch {
+            store.report(error)
+            return false
+        }
     }
 }
 

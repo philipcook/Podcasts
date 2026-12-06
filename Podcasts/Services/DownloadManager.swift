@@ -132,6 +132,10 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
         defer { validating.remove(token); finalisations.leave() }
         if store?.episode(withID: id)?.localFilename == file.lastPathComponent { return }
         do {
+            #if !targetEnvironment(simulator)
+            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                                  ofItemAtPath: file.path)
+            #endif
             let asset = AVURLAsset(url: file)
             guard try await asset.load(.isPlayable) else { throw AppFailure.message("Downloaded audio is unplayable.") }
             let duration = try await asset.load(.duration).seconds

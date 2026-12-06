@@ -1,3 +1,4 @@
+import AppIntents
 import AVFoundation
 import FoundationModels
 import Observation
@@ -154,6 +155,131 @@ private actor RefreshLoader {
                         published: Date(timeIntervalSince1970: Double($0) * 86400), notes: "Notes")
         })
     }
+
+    func testPlaybackShortcutsReturnPausedEpisodeDetailsAndUpNextCount() async throws {
+        let store = try store()
+        let previousStore = AppDelegate.store
+        AppDelegate.store = store
+        defer { AppDelegate.store = previousStore }
+        try UITestFixtures.seed(store)
+
+        let result = try await GetCurrentEpisodesIntent().perform()
+        let episode = try XCTUnwrap(result.value?.first)
+        XCTAssertEqual(result.value?.count, 1)
+        XCTAssertEqual(episode.episodeTitle, "Episode 1")
+        XCTAssertEqual(episode.podcastTitle, "Example Podcast")
+        XCTAssertEqual(episode.publisher, "Example Publisher")
+        XCTAssertEqual(episode.episodeURL?.absoluteString, "https://example.com/0.mp3")
+        XCTAssertEqual(episode.publishedDate, Date(timeIntervalSince1970: 0))
+        XCTAssertEqual(episode.durationSeconds, 1800)
+        XCTAssertEqual(episode.playbackPositionSeconds, 720)
+        XCTAssertEqual(episode.showNotes, "<p>Episode show notes.</p>")
+        let playback = try await GetPlaybackInfoIntent().perform()
+        XCTAssertEqual(playback.value, false)
+        let queue = try await GetQueueCountIntent().perform()
+        XCTAssertEqual(queue.value, 1)
+    }
+
+    func testPlaybackShortcutsHandleEmptyLibrary() async throws {
+        let store = try store()
+        let previousStore = AppDelegate.store
+        AppDelegate.store = store
+        defer { AppDelegate.store = previousStore }
+
+        let current = try await GetCurrentEpisodesIntent().perform()
+        XCTAssertEqual(current.value?.count, 0)
+        let playback = try await GetPlaybackInfoIntent().perform()
+        XCTAssertEqual(playback.value, false)
+        let queue = try await GetQueueCountIntent().perform()
+        XCTAssertEqual(queue.value, 0)
+        XCTAssertThrowsError(try store.shortcutPlayOrPause())
+    }
+
+    func testHomeScreenPlayRoutesAndReportsErrors() throws {
+        let store = try store()
+        let previousStore = AppDelegate.store
+        AppDelegate.store = store
+        defer { AppDelegate.store = previousStore }
+        let play = UIApplicationShortcutItem(type: HomeScreenSceneDelegate.playAction, localizedTitle: "Play")
+        let unknown = UIApplicationShortcutItem(type: "unknown", localizedTitle: "Unknown")
+
+        XCTAssertFalse(HomeScreenSceneDelegate.handle(unknown))
+        XCTAssertFalse(HomeScreenSceneDelegate.handle(play))
+        XCTAssertNotNil(store.errorMessage)
+
+        try UITestFixtures.seed(store)
+        store.errorMessage = nil
+        XCTAssertTrue(HomeScreenSceneDelegate.handle(play))
+        XCTAssertTrue(store.playback.isStarting || store.playback.playing)
+        XCTAssertNil(store.errorMessage)
+    }
+
+    func testHomeScreenPlayIsRegistered() throws {
+        let shortcuts = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UIApplicationShortcutItems") as? [[String: String]])
+        XCTAssertTrue(shortcuts.contains {
+            $0["UIApplicationShortcutItemType"] == HomeScreenSceneDelegate.playAction &&
+            $0["UIApplicationShortcutItemTitle"] == "Play"
+        })
+    }
+
+    func testCurrentEpisodeShortcutRejectsInvalidAudioURL() throws {
+        let store = try store()
+        try UITestFixtures.seed(store)
+        store.current?.enclosureURL = "file:///private/audio.mp3"
+        XCTAssertThrowsError(try store.shortcutCurrentEpisodes())
+    }
+
+    func testCarPlayListsKeepLibraryOrderWithinVehicleLimits() throws {
+        let store = try store()
+        let podcast = Podcast(feedURL: "https://example.com/rss", title: "Show", publisher: "Publisher")
+        store.context.insert(podcast)
+        store.podcasts = [podcast]
+        func episode(_ index: Int, placement: Placement, order: Int = 0) -> Episode {
+            let episode = Episode(podcastID: podcast.id, identity: "\(index)", title: "Episode \(index)",
+                                  enclosureURL: "https://example.com/\(index).mp3",
+                                  published: Date(timeIntervalSince1970: Double(index)), duration: 120, notes: "")
+            episode.placement = placement
+            episode.queueOrder = order
+            store.context.insert(episode)
+            store.episodes.append(episode)
+            return episode
+        }
+        let current = episode(1, placement: .current)
+        let second = episode(2, placement: .queued, order: 2)
+        let first = episode(3, placement: .queued, order: 1)
+        let older = episode(4, placement: .inbox)
+        let newest = episode(5, placement: .history)
+        episode(6, placement: .history).played = true
+        let saved = episode(7, placement: .someday)
+
+        let lists = CarPlayEpisodeLists(store: store, playing: true, itemLimit: 2, sectionLimit: 2)
+        XCTAssertEqual(lists.queue.map { $0.rows.map(\.id) }, [[current.id], [first.id]])
+        XCTAssertEqual(lists.queue.first?.rows.first?.playing, true)
+        XCTAssertEqual(lists.upNext.flatMap(\.rows).map(\.id), [first.id, second.id])
+        XCTAssertEqual(lists.inbox.flatMap(\.rows).map(\.id), [newest.id, older.id])
+        XCTAssertEqual(lists.someday.flatMap(\.rows).map(\.id), [saved.id])
+
+        let oneSection = CarPlayEpisodeLists(store: store, playing: false, itemLimit: 2, sectionLimit: 1)
+        XCTAssertEqual(oneSection.queue.flatMap(\.rows).map(\.id), [current.id])
+        XCTAssertEqual(oneSection.upNext, lists.upNext)
+    }
+
+    func testPlaybackReportsInvalidSourceWithoutStarting() throws {
+        let store = try store()
+        let episode = Episode(podcastID: UUID(), identity: "invalid-audio", title: "Unavailable",
+                              enclosureURL: "ftp://example.com/episode.mp3", published: .now,
+                              duration: 120, notes: "")
+        store.context.insert(episode)
+        store.episodes = [episode]
+
+        store.play(episode)
+
+        XCTAssertTrue(store.playback.startFailed)
+        XCTAssertFalse(store.playback.isStarting)
+        XCTAssertFalse(store.playback.playing)
+        XCTAssertNotNil(store.errorMessage)
+    }
+
     func testShortcutChapterTextSnapsToTranscriptAndMapsMarkers() throws {
         let transcript = [
             TranscriptSegment(id: 0, start: 1.2, end: 29, text: "Sponsor"),

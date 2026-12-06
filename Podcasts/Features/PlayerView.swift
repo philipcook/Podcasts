@@ -14,14 +14,20 @@ struct MiniPlayer: View {
                         Text(store.podcast(for: episode)?.title ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                }.contentShape(Rectangle())
+                }
+                .padding(.vertical, 8)
+                // Match the tab bar's visible height, excluding the bottom safe area.
+                .frame(minHeight: 62)
+                .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("Open player")
             Button { store.playback.toggle() } label: {
                 Image(systemName: store.playback.playing ? "pause.fill" : "play.fill").font(.title3)
             }.buttonStyle(.borderless).accessibilityLabel(store.playback.playing ? "Pause" : "Play")
             Button { store.playback.skip(60) } label: { Image(systemName: "goforward.60").font(.title3) }
                 .buttonStyle(.borderless).accessibilityLabel("Forward 60 seconds")
-        }.padding(.horizontal).padding(.vertical, 8)
+        }
+        .padding(.horizontal)
+        .glassEffect()
     }
 }
 

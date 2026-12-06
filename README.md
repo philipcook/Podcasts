@@ -37,7 +37,8 @@ Library badges share cached unplayed counts, including archived episodes, and up
 episodes are added, removed or marked played/unplayed. Podcast episode lists load only when opened.
 Artwork is downsampled off the main thread to its displayed size and cached in memory for scrolling.
 
-A persistent mini-player opens the full player. Playback controls (previous chapter, rewind 30
+The mini-player stays above the tab bar while an episode is in Now Playing. Tap its artwork or title
+to open the full player. Full player controls (previous chapter, rewind 30
 seconds, play/pause, forward 60 seconds, and next episode) sit between the seek bar and the bottom
 row with **Chapters**, **Transcript**, and **Up Next**. Chapter generation status is shown in detail views.
 Background audio, Now Playing metadata, interruptions, and remote controls use Apple's media APIs.
@@ -100,6 +101,22 @@ can be classified, the app keeps existing useful chapters for the same download.
 Redownloading or streaming a different version does not inherit old skip timestamps.
 AI classification is fallible: structural validation does **not** prove that a passage is safe to skip.
 
+### Playback Shortcuts
+
+Touch and hold the app icon on the Home Screen and choose **Play** to resume the current
+episode, or start the first episode in Up Next when none is selected.
+
+The app provides these actions in Shortcuts without opening its interface:
+
+- **Get Current Episodes**: returns a list containing the Now Playing episode, including while
+  paused, or an empty list if none is selected. Its properties are **Episode Title**, **Podcast Title**,
+  **Publisher**, **Episode URL** (audio URL), **Published Date**, **Duration Seconds** (when known),
+  **Playback Position Seconds**, and **Show Notes** (as supplied by the feed).
+- **Get Playback Info**: returns true when playing, otherwise false.
+- **Get Queue Count**: returns the number of **Up Next** episodes, excluding Now Playing.
+- **Play or Pause**: toggles the current episode's playback. With no current episode, it plays
+  the first episode in Up Next; an empty queue reports an error.
+
 ### Chapters from a Shortcut
 
 Turn on **Settings › Chapters from Shortcut** to use a cloud model, such as ChatGPT through the
@@ -108,7 +125,7 @@ on the iPhone, but the app does not classify them. When a download completes, or
 is tapped for one, the app posts a silent notification titled **Transcript Available** whose text
 is the episode's audio URL. Allow notifications for the app so these can be delivered.
 
-The app provides two Shortcuts actions:
+The app also provides two chapter Shortcuts actions:
 
 - **Get Transcript** (Episode URL, Transcribe If Necessary): returns a `Transcript` with **Text** (one
   `mm:ss.mmm text` line per sentence; minutes are not wrapped into hours), **Status** (Ready or
@@ -143,8 +160,25 @@ Imported chapters keep their titles instead of being grouped into numbered segme
   in transit. Feed and download code accepts only HTTP(S) URLs and blocks HTTPS-to-HTTP redirects.
 - Show notes use a script-disabled, nonpersistent web view with a restrictive content policy.
   HTTPS links open externally; embedded remote resources do not load.
-- Local storage only: no account/sync, CarPlay, Watch app, video, bookmarks, or speed controls.
+- Local storage only: no account/sync, Watch app, video, bookmarks, or speed controls.
 - App Store distribution still requires production signing and final icon/branding.
+
+### CarPlay
+
+CarPlay opens to **Queue**, with **Inbox** and **Someday** available alongside it. Select an
+episode to play it in Apple's **Now Playing**. CarPlay prefers a readable download, otherwise
+it streams through the same player as the iPhone. Both screens use the same queue, progress,
+and saved chapter skip rules. Connecting doesn't start playback. Manage subscriptions,
+downloads, queue order, and chapters on iPhone.
+
+Normal iPhone builds don't include the CarPlay entitlement. To run the CarPlay interface,
+[request Apple's CarPlay Audio entitlement](https://developer.apple.com/contact/carplay/) for
+`org.philipcook.Podcasts`. After approval, enable **CarPlay Audio App** on that App ID, generate
+a matching development provisioning profile, and configure the iPhone build to use that
+profile and `com.apple.developer.carplay-audio` per
+[Apple's signing instructions](https://developer.apple.com/documentation/carplay/preparing-your-ios-app-for-carplay-development).
+With iOS 27 and later, install the signed build on a connected iPhone and open CarPlay
+Simulator from Xcode's Device Hub.
 
 ## Validation
 
@@ -174,6 +208,12 @@ physical iPhone with Apple Intelligence enabled:
    errors, unavailable model/language states, and retention with a paused current episode.
 
 Physical-device AI quality and system-managed background behavior require separate device validation.
+
+With a CarPlay-enabled build, verify cold launch with the phone locked after first unlock,
+one-tap playback, queue changes in both directions, offline downloaded playback, and an
+unavailable stream. Check narrow and wide displays, touch and rotary input, and reconnection
+without autoplay. Verify audio routing, interruptions, and steering-wheel controls in a
+compatible car or head unit before release.
 
 ### Debug reports and logs
 

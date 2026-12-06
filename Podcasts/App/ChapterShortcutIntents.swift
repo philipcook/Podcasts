@@ -45,7 +45,7 @@ enum TranscriptStatus: String, AppEnum {
     ]
 }
 
-@MainActor private func shortcutStore() async throws -> AppStore {
+@MainActor func shortcutStore() async throws -> AppStore {
     // An intent can launch the app in the background; give app initialisation a moment.
     for _ in 0..<20 {
         if let store = AppDelegate.store { return store }
@@ -126,6 +126,14 @@ struct ImportChaptersIntent: AppIntent {
 
 struct PodcastsShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: GetCurrentEpisodesIntent(), phrases: ["Get current episode in \(.applicationName)"],
+                    shortTitle: "Get Current Episodes", systemImageName: "music.note.list")
+        AppShortcut(intent: GetPlaybackInfoIntent(), phrases: ["Get playback info in \(.applicationName)"],
+                    shortTitle: "Get Playback Info", systemImageName: "play.circle")
+        AppShortcut(intent: GetQueueCountIntent(), phrases: ["Get queue count in \(.applicationName)"],
+                    shortTitle: "Get Queue Count", systemImageName: "list.number")
+        AppShortcut(intent: PlayOrPauseIntent(), phrases: ["Play or pause \(.applicationName)"],
+                    shortTitle: "Play or Pause", systemImageName: "playpause")
         AppShortcut(intent: GetTranscriptIntent(), phrases: ["Get transcript in \(.applicationName)"],
                     shortTitle: "Get Transcript", systemImageName: "text.quote")
         AppShortcut(intent: ImportChaptersIntent(), phrases: ["Import chapters in \(.applicationName)"],

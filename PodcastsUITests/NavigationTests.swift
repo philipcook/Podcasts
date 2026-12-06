@@ -256,6 +256,13 @@ final class NavigationTests: XCTestCase {
         let miniPlayer = app.buttons["Open player"]
         XCTAssertTrue(miniPlayer.waitForExistence(timeout: 10))
 
+        let settingsTab = app.tabBars.buttons["Settings"]
+        settingsTab.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(miniPlayer.waitForExistence(timeout: 5))
+        XCTAssertEqual(miniPlayer.frame.height, 62, accuracy: 1)
+        XCTAssertLessThanOrEqual(miniPlayer.frame.maxY, settingsTab.frame.minY)
+
         miniPlayer.tap()
         app.buttons["Episode actions"].tap()
         app.buttons["Move to Inbox"].tap()
