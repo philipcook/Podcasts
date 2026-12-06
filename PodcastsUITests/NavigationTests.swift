@@ -15,8 +15,6 @@ final class NavigationTests: XCTestCase {
             XCTAssertTrue(app.tabBars.buttons[name].exists)
         }
         app.tabBars.buttons["Inbox"].tap()
-        XCTAssertTrue(app.staticTexts["30m"].exists)
-        XCTAssertTrue(app.staticTexts["4 MB"].exists)
         app.staticTexts["Episode 3"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Show Notes"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Example Podcast"].firstMatch.exists)
@@ -31,11 +29,36 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Episode Limit"].exists)
         app.buttons["Done"].tap()
         app.tabBars.buttons["Queue"].tap()
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Episode 1")).firstMatch.tap()
+        app.cells.containing(.staticText, identifier: "Episode 1").firstMatch.staticTexts["Episode 1"].tap()
         XCTAssertTrue(app.buttons["Chapters"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.switches["Skip Ads"].exists)
         XCTAssertTrue(app.buttons["Previous chapter"].exists)
     }
+
+    func testEpisodeRowsShowPodcastTitleAndPlaybackMetadata() {
+        let app = launch()
+
+        func assertRow(_ number: Int, duration: String) {
+            let title = "Episode \(number)"
+            let row = app.cells.containing(.staticText, identifier: title).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            let date = Date(timeIntervalSince1970: Double(number - 1) * 86400)
+                .formatted(date: .abbreviated, time: .omitted)
+            let podcast = row.staticTexts["Example Podcast"]
+            let episode = row.staticTexts[title]
+            let metadata = row.staticTexts["\(date) • \(duration)"]
+            XCTAssertTrue(podcast.exists)
+            XCTAssertTrue(metadata.exists)
+            XCTAssertLessThan(podcast.frame.midY, episode.frame.midY)
+            XCTAssertLessThan(episode.frame.midY, metadata.frame.midY)
+        }
+
+        assertRow(1, duration: "18m left")
+        assertRow(2, duration: "30m")
+        app.tabBars.buttons["Inbox"].tap()
+        assertRow(3, duration: "30m • 4 MB")
+    }
+
     func testQueueContextMenuAndMoveToInbox() {
         let app = launch()
         let episode = app.staticTexts["Episode 2"].firstMatch
@@ -44,10 +67,81 @@ final class NavigationTests: XCTestCase {
         for action in ["Play", "Play Next", "Play Last", "Archive", "Move to Inbox", "Mark as Played", "Generate Chapters"] {
             XCTAssertTrue(app.buttons[action].firstMatch.exists, "Missing \(action)")
         }
+
         app.buttons["Move to Inbox"].tap()
         app.tabBars.buttons["Inbox"].tap()
         XCTAssertTrue(app.staticTexts["Episode 2"].waitForExistence(timeout: 5))
         app.staticTexts["Episode 3"].firstMatch.press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Download"].firstMatch.exists)
+    }
+
+    func testPodcastDescriptionSearchAndPlayedFilters() {
+        let app = launch()
+        app.tabBars.buttons["Library"].tap()
+        let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast-card-")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.tap()
+        XCTAssertTrue(app.staticTexts["Example Publisher"].waitForExistence(timeout: 5))
+        let toggle = app.buttons["podcast-description-toggle"]
+        XCTAssertTrue(toggle.exists)
+        toggle.tap()
+        XCTAssertEqual(toggle.label, "Show less description")
+        toggle.tap()
+        XCTAssertEqual(toggle.label, "Show full description")
+
+        let search = app.textFields["podcast-episode-search"]
+        if !search.isHittable { app.swipeUp() }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("Episode 4")
+        XCTAssertTrue(app.staticTexts["Episode 4"].exists)
+        XCTAssertFalse(app.staticTexts["Episode 3"].exists)
+
+        let filter = app.buttons["Filter episodes"]
+        filter.tap()
+        app.buttons["Unplayed"].tap()
+        XCTAssertTrue(app.staticTexts["No Matching Episodes"].waitForExistence(timeout: 5))
+        filter.tap()
+        app.buttons["Played"].tap()
+        XCTAssertTrue(app.staticTexts["Episode 4"].waitForExistence(timeout: 5))
+        app.buttons["Clear episode search"].tap()
+        XCTAssertFalse(app.staticTexts["Episode 3"].exists)
+        filter.tap()
+        app.buttons["All"].tap()
+        XCTAssertTrue(app.staticTexts["Episode 3"].waitForExistence(timeout: 5))
+        app.staticTexts["Episode 3"].tap()
+        XCTAssertTrue(app.staticTexts["Show Notes"].waitForExistence(timeout: 5))
+    }
+
+    func testGoToPodcastFromQueueAndInbox() {
+        let app = launch()
+        for (tab, title) in [("Queue", "Episode 1"), ("Queue", "Episode 2"), ("Inbox", "Episode 3")] {
+            app.tabBars.buttons[tab].tap()
+            let episode = app.cells.containing(.staticText, identifier: title).firstMatch.staticTexts[title]
+            XCTAssertTrue(episode.waitForExistence(timeout: 5))
+            episode.press(forDuration: 1.2)
+
+            let action = app.buttons["Go to Podcast"].firstMatch
+            XCTAssertTrue(action.waitForExistence(timeout: 5), "Missing Go to Podcast for \(title)")
+            action.tap()
+
+            let podcast = app.navigationBars["Example Podcast"]
+            XCTAssertTrue(podcast.waitForExistence(timeout: 5))
+            XCTAssertTrue(podcast.buttons["Podcast Settings"].exists)
+            podcast.buttons[tab].tap()
+            XCTAssertTrue(app.navigationBars[tab].waitForExistence(timeout: 5))
+        }
+    }
+
+    func testMiniPlayerFollowsNowPlayingEpisode() {
+        let app = launch()
+        let miniPlayer = app.buttons["Open player"]
+        XCTAssertTrue(miniPlayer.waitForExistence(timeout: 10))
+
+        miniPlayer.tap()
+        app.buttons["Episode actions"].tap()
+        app.buttons["Move to Inbox"].tap()
+        app.buttons["Close"].tap()
+        XCTAssertTrue(miniPlayer.waitForNonExistence(timeout: 5))
     }
 }

@@ -22,11 +22,13 @@ identifier or persisted library.
 
 | Tab | Behavior |
 | --- | --- |
-| Queue | Separate Now Playing and reorderable Up Next; podcast artwork, episode title, remaining time, show name, and episode context actions. |
-| Inbox | Newest episodes first with rounded duration and available file size; episode details, show notes, download and queue actions. |
-| Library | Subscribed-show artwork grid, episode history, and per-podcast download/playback/retention settings. |
+| Queue | Separate Now Playing and reorderable Up Next; rows show the podcast, episode title, publish date, and time left. The Now Playing row fills as playback progresses. |
+| Inbox | Newest episodes first with the podcast, episode title, publish date, time left, and available file size; episode details, show notes, download and queue actions. |
+| Library | Subscribed-show artwork grid; podcast details with large centred artwork, publisher, expandable description, episode search and All/Unplayed/Played filters; per-podcast download/playback/retention settings. |
 | Search | Apple's public podcast search API and validated direct HTTP(S) RSS subscriptions. |
 | Settings | Editable, persisted chapter-generation prompt. |
+
+In Queue and Inbox, long-press an episode and choose **Go to Podcast** to open its show page.
 
 A persistent mini-player opens the full player. The player includes seeking, rewind 30 seconds,
 forward 60 seconds, previous chapter, next episode, chapters, transcript, and Up Next.
@@ -64,7 +66,8 @@ Blank prompts and prompts over 5,000 characters are rejected visibly. Prompt cha
 new generation; existing chapters change when regenerated.
 
 Long transcripts are split into bounded passages/chunks with neighboring context and fresh
-model sessions. Context overflow retries smaller chunks. Output references real speech segment
+model sessions. Each chunk uses the last accepted chapter as a hint to keep a topic's title
+consistent across boundaries. Context overflow retries smaller chunks. Output references real speech segment
 IDs, not invented times, and must cover each chunk without gaps or conflicting overlaps.
 Completed transcript/chunk work is checkpointed. Failed regeneration preserves previous published
 chapters and transcript.

@@ -38,19 +38,75 @@ struct PodcastDetail: View {
     @Environment(AppStore.self) private var store
     let podcast: Podcast
     @State private var settings = false
+    @State private var expandedDescription = false
+    @State private var episodeFilter = EpisodeFilter.all
+    @State private var searchText = ""
+
+    private enum EpisodeFilter: String, CaseIterable, Identifiable {
+        case all = "All", unplayed = "Unplayed", played = "Played"
+        var id: String { rawValue }
+    }
+
+    private var visibleEpisodes: [Episode] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return store.episodes.filter {
+            $0.podcastID == podcast.id &&
+            (episodeFilter == .all || $0.played == (episodeFilter == .played)) &&
+            (query.isEmpty || $0.title.localizedStandardContains(query))
+        }.sorted { $0.published > $1.published }
+    }
+
     var body: some View {
         List {
             Section {
-                HStack {
-                    PodcastArtwork(url: podcast.artworkURL, size: 80)
-                    VStack(alignment: .leading) {
-                        Text(podcast.title).font(.headline)
-                        Text(podcast.publisher).font(.subheadline).foregroundStyle(.secondary)
+                VStack(spacing: 12) {
+                    PodcastArtwork(url: podcast.artworkURL, size: 240)
+                    Text(podcast.title).font(.title2.bold()).multilineTextAlignment(.center)
+                    Text(podcast.publisher).font(.subheadline).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    if let summary = podcast.summary, !summary.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(summary)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(expandedDescription ? nil : 4)
+                                .accessibilityIdentifier("podcast-description")
+                            Button(expandedDescription ? "Less" : "More...") {
+                                expandedDescription.toggle()
+                            }
+                            .font(.subheadline)
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.tint)
+                            .accessibilityLabel(expandedDescription ? "Show less description" : "Show full description")
+                            .accessibilityIdentifier("podcast-description-toggle")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .listRowBackground(Color.clear)
             }
             Section("Episodes") {
-                ForEach(store.episodes.filter { $0.podcastID == podcast.id }.sorted { $0.published > $1.published }) { episode in
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search episodes", text: $searchText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("podcast-episode-search")
+                    if !searchText.isEmpty {
+                        Button { searchText = "" } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Clear episode search")
+                    }
+                }
+                if visibleEpisodes.isEmpty {
+                    ContentUnavailableView("No Matching Episodes", systemImage: "magnifyingglass",
+                                           description: Text("Try another search or episode filter."))
+                }
+                ForEach(visibleEpisodes) { episode in
                     NavigationLink { EpisodeDetail(episode: episode) } label: {
                         VStack(alignment: .leading) {
                             EpisodeRow(episode: episode)
@@ -66,8 +122,22 @@ struct PodcastDetail: View {
         .navigationTitle(podcast.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            Button("Podcast Settings", systemImage: "gearshape") { settings = true }
-                .accessibilityLabel("Podcast Settings")
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Menu {
+                    Picker("Episodes", selection: $episodeFilter) {
+                        ForEach(EpisodeFilter.allCases) { filter in
+                            Text(filter.rawValue).tag(filter)
+                        }
+                    }
+                } label: {
+                    Image(systemName: episodeFilter == .all
+                          ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                }
+                .accessibilityLabel("Filter episodes")
+                .accessibilityValue(episodeFilter.rawValue)
+                Button("Podcast Settings", systemImage: "gearshape") { settings = true }
+                    .accessibilityLabel("Podcast Settings")
+            }
         }
         .sheet(isPresented: $settings) {
             NavigationStack {

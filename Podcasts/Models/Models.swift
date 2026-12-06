@@ -24,6 +24,7 @@ enum Inactivity: Int, CaseIterable, Identifiable {
     var catalogID: Int?
     var title: String
     var publisher: String
+    var summary: String? = nil
     var artworkURL: String?
     var language: String
     var autoDownload: Bool
@@ -109,6 +110,10 @@ struct Chapter: Codable, Equatable, Identifiable, Sendable {
         set { placementRaw = newValue.rawValue }
     }
 
+    var playbackProgress: EpisodePlaybackProgress? {
+        EpisodePlaybackProgress(elapsed: progress, duration: duration)
+    }
+
     init(podcastID: UUID, identity: String, title: String, enclosureURL: String,
          published: Date, duration: Double? = nil, notes: String = "", now: Date = .now) {
         id = UUID()
@@ -134,6 +139,20 @@ struct Chapter: Codable, Equatable, Identifiable, Sendable {
         workingChapters = []
         completedChunks = 0
     }
+}
+
+struct EpisodePlaybackProgress {
+    let elapsed: Double
+    let duration: Double
+
+    init?(elapsed: Double, duration: Double?) {
+        guard let duration, duration.isFinite, duration > 0 else { return nil }
+        self.duration = duration
+        self.elapsed = elapsed.isFinite ? min(max(0, elapsed), duration) : 0
+    }
+
+    var fraction: Double { elapsed / duration }
+    var remaining: Double { duration - elapsed }
 }
 
 enum LibrarySchema: VersionedSchema {
@@ -171,6 +190,14 @@ enum TimeText {
         guard let duration = episode.duration else { return "Duration unknown" }
         return "\(clock(max(0, duration - episode.progress))) remaining"
     }
+
+    static func listDuration(_ episode: Episode) -> String {
+        guard let progress = episode.playbackProgress, progress.elapsed > 0 else {
+            return roundedDuration(episode.duration)
+        }
+        return "\(roundedDuration(progress.remaining)) left"
+    }
+
     static func roundedDuration(_ seconds: Double?) -> String {
         guard let seconds, seconds.isFinite, seconds >= 0,
               (seconds / 60).rounded() < Double(Int.max) else {

@@ -8,6 +8,7 @@ final class FeedTests: XCTestCase {
         let feed = try RSSReader.parse(Data("""
         <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:content="http://purl.org/rss/1.0/modules/content/">
         <channel><title>Test &amp; Show</title><itunes:author>Publisher</itunes:author>
+        <description><![CDATA[<p>Stories &amp; interviews &#8212; weekly.</p>]]></description>
         <itunes:image href="/show.jpg"/><language>en-GB</language>
         <item><title>Older</title><guid>old</guid><pubDate>Fri, 04 Dec 2026 09:00:00 +0000</pubDate>
         <enclosure url="https://example.com/old.mp3" type="audio/mpeg" length="-1"/><itunes:image href="https://example.com/episode.jpg"/></item>
@@ -19,12 +20,28 @@ final class FeedTests: XCTestCase {
         XCTAssertEqual(feed.title, "Test & Show")
         XCTAssertEqual(feed.artworkURL, "https://example.com/show.jpg")
         XCTAssertEqual(feed.publisher, "Publisher")
+        XCTAssertEqual(feed.summary, "Stories & interviews — weekly.")
         XCTAssertEqual(feed.episodes.map(\.key), ["latest", "old"])
         XCTAssertEqual(feed.episodes.first?.duration, 3723)
         XCTAssertEqual(feed.episodes.first?.fileSize, 143_000_000)
         XCTAssertNil(feed.episodes.last?.fileSize)
         XCTAssertEqual(feed.episodes.first?.enclosureURL, "https://example.com/latest.mp3")
         XCTAssertEqual(feed.episodes.first?.notes, "<p>Full notes &amp; links</p>")
+    }
+    func testPodcastSummaryFallsBackToITunesAndHandlesMissingDescription() throws {
+        let episode = "<item><title>Episode</title><enclosure url=\"https://example.com/a.mp3\" type=\"audio/mpeg\"/></item>"
+        for (description, expected) in [
+            ("<itunes:summary><![CDATA[Ideas &lt;today&gt; &quot;quoted&quot; &#x1F3A7;]]></itunes:summary>",
+             "Ideas <today> \"quoted\" 🎧"),
+            ("", "")
+        ] {
+            let xml = """
+            <rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+            <channel><title>Show</title>\(description)\(episode)</channel></rss>
+            """
+            let feed = try RSSReader.parse(Data(xml.utf8), url: URL(string: "https://example.com/rss")!)
+            XCTAssertEqual(feed.summary, expected)
+        }
     }
     func testRejectsNonPodcastAndUnsupportedAudio() {
         for xml in [
@@ -125,6 +142,20 @@ private actor RefreshLoader {
         var alias = feed()
         alias.url = "https://example.com/alias"
         XCTAssertThrowsError(try store.subscribe(alias, catalogID: 123))
+    }
+    func testPodcastDescriptionPersistsAndUpdatesOnRefresh() async throws {
+        let store = try store()
+        var original = feed()
+        original.summary = "Original description"
+        try store.subscribe(original)
+        let reloaded = try AppStore(context: ModelContext(store.container))
+        XCTAssertEqual(reloaded.podcasts.first?.summary, original.summary)
+
+        original.summary = "Updated description"
+        let loader = RefreshLoader(feed: original)
+        await store.refreshFeeds { try await loader.load($0) }
+        let refreshed = try AppStore(context: ModelContext(store.container))
+        XCTAssertEqual(refreshed.podcasts.first?.summary, original.summary)
     }
     func testRefreshIsHourlyIncludingAcrossStoreRecreation() async throws {
         let store = try store()
@@ -444,6 +475,28 @@ final class DisplayAndChapterTests: XCTestCase {
         XCTAssertEqual(FileSizeText.format(4_600_000), "5 MB")
     }
 
+    func testEpisodeListDurationAndPlaybackFraction() throws {
+        let episode = Episode(podcastID: UUID(), identity: "display", title: "Episode", enclosureURL: "",
+                              published: .now, duration: 1800)
+        XCTAssertEqual(TimeText.listDuration(episode), "30m")
+
+        episode.progress = 720
+        XCTAssertEqual(TimeText.listDuration(episode), "18m left")
+        XCTAssertEqual(try XCTUnwrap(episode.playbackProgress).fraction, 0.4, accuracy: 0.0001)
+
+        episode.progress = 1900
+        XCTAssertEqual(TimeText.listDuration(episode), "0m left")
+        XCTAssertEqual(episode.playbackProgress?.fraction, 1)
+
+        episode.progress = .nan
+        XCTAssertEqual(TimeText.listDuration(episode), "30m")
+        XCTAssertEqual(episode.playbackProgress?.fraction, 0)
+
+        episode.duration = nil
+        XCTAssertEqual(TimeText.listDuration(episode), "Duration unknown")
+        XCTAssertNil(episode.playbackProgress)
+    }
+
     func testPreviousChapterUsesPreviousBoundary() {
         let chapters = [
             Chapter(id: "0", title: "First", start: 0, end: 30, isAdvertisement: false),
@@ -488,11 +541,14 @@ final class AnalysisPolicyTests: XCTestCase {
     }
     func testRetrySplitPreservesBodyAndProvidesAdjacentContext() throws {
         let segments = body
-        let chunk = TranscriptChunk(body: segments, context: [])
+        let previous = Chapter(id: "prior", title: "Earlier topic", start: 0, end: 5, isAdvertisement: false)
+        let chunk = TranscriptChunk(body: segments, context: [], previousChapter: previous)
         let split = try XCTUnwrap(ChapterValidation.split(chunk))
         XCTAssertEqual(split.left.body.map(\.id) + split.right.body.map(\.id), segments.map(\.id))
         XCTAssertEqual(split.left.context.map(\.id), [3, 4])
         XCTAssertEqual(split.right.context.map(\.id), [1, 2])
+        XCTAssertEqual(split.left.previousChapter, previous)
+        XCTAssertNil(split.right.previousChapter)
         XCTAssertNil(ChapterValidation.split(TranscriptChunk(body: [segments[0]], context: [])))
     }
     func testMergesSplitSponsorIntervalsAndRejectsContradictoryOverlap() throws {
@@ -548,6 +604,10 @@ private struct FixtureAnalysisEngine: AnalysisEngine {
         }, duration: 120)
     }
     func generate(_ chunk: TranscriptChunk, prompt: String, duration: Double) async throws -> [Chapter] {
+        let expectedPreviousEnd = chunk.body.first!.id == 0 ? nil : chunk.body.first!.start
+        guard chunk.previousChapter?.end == expectedPreviousEnd else {
+            throw AppFailure.message("Missing or incorrect chapter continuation")
+        }
         if fail, chunk.body.first!.id > 0 { throw AppFailure.message("Fixture model failure") }
         return [Chapter(id: "\(chunk.body.first!.id)-\(chunk.body.last!.id)", title: "Fixture \(chunk.body.first!.id)",
                         start: chunk.body.first!.start, end: chunk.body.last!.end, isAdvertisement: false)]
@@ -577,6 +637,7 @@ private struct FixtureAnalysisEngine: AnalysisEngine {
         XCTAssertEqual(episode.chapters, previous)
         XCTAssertEqual(episode.transcript.first?.text, "Existing transcript")
         XCTAssertEqual(episode.analysisState, "Generation failed")
+        XCTAssertEqual(episode.analysisError, "Fixture model failure")
         XCTAssertEqual(episode.completedChunks, 1)
         XCTAssertFalse(episode.pendingGeneration)
         XCTAssertFalse(episode.workingTranscript.isEmpty)

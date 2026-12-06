@@ -111,14 +111,17 @@ import UIKit
 @MainActor enum UITestFixtures {
     static func seed(_ store: AppStore) throws {
         let podcast = Podcast(feedURL: "https://example.com/podcast.xml", title: "Example Podcast", publisher: "Example Publisher")
+        podcast.summary = "Explore stories, ideas, and conversations with Example Publisher. Each episode brings a fresh perspective on the world, with thoughtful interviews and practical insights. Join us every week as we meet inspiring guests, answer your questions, and uncover the details behind the headlines. This is the full podcast description."
         store.context.insert(podcast)
         store.podcasts.append(podcast)
-        for index in 0..<3 {
+        for index in 0..<4 {
             let episode = Episode(podcastID: podcast.id, identity: "fixture-\(index)", title: "Episode \(index + 1)",
                                   enclosureURL: "https://example.com/\(index).mp3", published: Date(timeIntervalSince1970: Double(index) * 86400),
                                   duration: 1800, notes: "<p>Episode show notes.</p>")
             episode.fileSize = 4_000_000
-            episode.placement = index == 0 ? .current : index == 1 ? .queued : .inbox
+            episode.placement = index == 0 ? .current : index == 1 ? .queued : index == 2 ? .inbox : .history
+            if index == 0 { episode.progress = 720 }
+            episode.played = index == 3
             store.context.insert(episode)
             store.episodes.append(episode)
         }

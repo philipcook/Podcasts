@@ -21,11 +21,7 @@ struct RootView: View {
                     Tab("Search", systemImage: "magnifyingglass", value: 3) { SearchView() }
                     Tab("Settings", systemImage: "gearshape", value: 4) { SettingsView() }
                 }
-                .tabViewBottomAccessory {
-                    if store.playback.playing, let episode = store.current {
-                        MiniPlayer(episode: episode)
-                    }
-                }
+                .modifier(MiniPlayerAccessory(episode: store.current))
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if let message = unavailableMessage, !uiTesting {
                         Text(message).font(.caption).padding(10).frame(maxWidth: .infinity)
@@ -69,37 +65,64 @@ struct RootView: View {
     }
 }
 
+private struct MiniPlayerAccessory: ViewModifier {
+    let episode: Episode?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.1, *) {
+            content.tabViewBottomAccessory(isEnabled: episode != nil) {
+                if let episode {
+                    MiniPlayer(episode: episode)
+                }
+            }
+        } else if let episode {
+            content.tabViewBottomAccessory {
+                MiniPlayer(episode: episode)
+            }
+        } else {
+            content
+        }
+    }
+}
+
 struct QueueView: View {
     @Environment(AppStore.self) private var store
     @State private var detail: Episode?
+    @State private var selectedPodcast: Podcast?
+
     var body: some View {
         NavigationStack {
             List {
                 if let current = store.current {
                     Section("Now Playing") {
                         HStack {
-                            Button { store.showPlayer = true } label: { EpisodeRow(episode: current) }
+                            Button { store.showPlayer = true } label: { EpisodeRow(episode: current, style: .queue) }
                                 .buttonStyle(.plain)
                             Button { store.playback.toggle() } label: {
                                 Image(systemName: store.playback.playing ? "pause.fill" : "play.fill").font(.title2)
                             }
                             .buttonStyle(.borderless).accessibilityLabel(store.playback.playing ? "Pause" : "Play")
                         }
-                        .contextMenu { EpisodeActions(episode: current) }
+                        .contextMenu { EpisodeActions(episode: current, onGoToPodcast: { selectedPodcast = $0 }) }
+                        .episodeListRow(currentEpisode: current)
                     }
                 }
                 Section("Up Next") {
                     ForEach(store.queue) { episode in
-                        Button { detail = episode } label: { EpisodeRow(episode: episode) }.buttonStyle(.plain)
-                            .contextMenu { EpisodeActions(episode: episode) }
+                        Button { detail = episode } label: { EpisodeRow(episode: episode, style: .queue) }.buttonStyle(.plain)
+                            .contextMenu { EpisodeActions(episode: episode, onGoToPodcast: { selectedPodcast = $0 }) }
                             .accessibilityAction(named: "Move earlier") { store.move(episode, by: -1) }
                             .accessibilityAction(named: "Move later") { store.move(episode, by: 1) }
+                            .episodeListRow()
                     }
                     .onMove { store.reorder(from: $0, to: $1) }
                 }
             }
+            .listStyle(.insetGrouped)
+            .listRowSpacing(8)
             .environment(\.editMode, .constant(.active))
             .navigationTitle("Queue")
+            .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
             .sheet(item: $detail) { episode in
                 NavigationStack { EpisodeDetail(episode: episode).toolbar { Button("Done") { detail = nil } } }
             }
@@ -109,13 +132,17 @@ struct QueueView: View {
 
 struct InboxView: View {
     @Environment(AppStore.self) private var store
+    @State private var selectedPodcast: Podcast?
+
     var body: some View {
         NavigationStack {
             List(store.inbox) { episode in
-                NavigationLink { EpisodeDetail(episode: episode) } label: { EpisodeRow(episode: episode, inbox: true) }
-                    .contextMenu { EpisodeActions(episode: episode, inbox: true) }
-                    .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                NavigationLink { EpisodeDetail(episode: episode) } label: { EpisodeRow(episode: episode, style: .inbox) }
+                    .contextMenu { EpisodeActions(episode: episode, inbox: true, onGoToPodcast: { selectedPodcast = $0 }) }
+                    .episodeListRow()
             }
+            .listStyle(.insetGrouped)
+            .listRowSpacing(8)
             .overlay {
                 if store.inbox.isEmpty {
                     ContentUnavailableView("Inbox Is Empty", systemImage: "tray",
@@ -123,11 +150,42 @@ struct InboxView: View {
                 }
             }
             .navigationTitle("Inbox")
+            .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
             .toolbar {
                 if store.refreshing { ProgressView() }
                 else { Button("Refresh", systemImage: "arrow.clockwise") { store.refresh() } }
             }
             .refreshable { await store.refreshFeeds() }
         }
+    }
+}
+
+private extension View {
+    func episodeListRow(currentEpisode: Episode? = nil) -> some View {
+        listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+            .listRowSeparator(.hidden)
+            .listRowBackground(EpisodeListRowBackground(currentEpisode: currentEpisode))
+    }
+}
+
+private struct EpisodeListRowBackground: View {
+    let currentEpisode: Episode?
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 20)
+            .fill(Color(uiColor: .secondarySystemGroupedBackground))
+            .overlay {
+                if let fraction = currentEpisode?.playbackProgress?.fraction, fraction > 0 {
+                    GeometryReader { geometry in
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Color.accentColor.opacity(0.16))
+                            .frame(width: geometry.size.width * fraction)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .padding(4)
+                    .accessibilityHidden(true)
+                }
+            }
     }
 }

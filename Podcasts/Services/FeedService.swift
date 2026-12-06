@@ -17,6 +17,7 @@ struct PodcastFeed: Sendable {
     var artworkURL: String?
     var language: String
     var episodes: [FeedEpisode]
+    var summary: String = ""
 }
 
 struct CatalogPodcast: Decodable, Identifiable, Sendable {
@@ -189,7 +190,28 @@ final class RSSReader: NSObject, XMLParserDelegate {
                            title: title, publisher: reader.channel["itunes:author"] ?? reader.channel["managingeditor"] ?? "",
                            artworkURL: artwork.flatMap { URL(string: $0, relativeTo: url)?.absoluteURL }
                             .flatMap { $0.scheme == "https" ? $0.absoluteString : nil },
-                           language: reader.channel["language"] ?? "en", episodes: episodes)
+                           language: reader.channel["language"] ?? "en", episodes: episodes,
+                           summary: plainText(reader.channel["description"] ?? reader.channel["itunes:summary"] ?? ""))
+    }
+
+    static func plainText(_ html: String) -> String {
+        var text = html.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+        for (entity, value) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""),
+                                ("&apos;", "'"), ("&nbsp;", " ")] {
+            text = text.replacingOccurrences(of: entity, with: value)
+        }
+        let numericEntities = text.matches(of: /&#(x[0-9a-fA-F]+|[0-9]+);/)
+        for match in numericEntities.reversed() {
+            let digits = String(match.1)
+            let value = digits.hasPrefix("x")
+                ? UInt32(digits.dropFirst(), radix: 16) : UInt32(digits)
+            if let value, let scalar = UnicodeScalar(value) {
+                text.replaceSubrange(match.range, with: String(scalar))
+            }
+        }
+        return text.replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,

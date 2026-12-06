@@ -143,6 +143,7 @@ import SwiftUI
     private func updatePodcast(_ feed: PodcastFeed, podcast: Podcast) {
         if podcast.title != feed.title { podcast.title = feed.title }
         if podcast.publisher != feed.publisher { podcast.publisher = feed.publisher }
+        if podcast.summary != feed.summary { podcast.summary = feed.summary }
         if podcast.artworkURL != feed.artworkURL { podcast.artworkURL = feed.artworkURL }
         if podcast.language != feed.language { podcast.language = feed.language }
         podcast.lastRefreshed = .now

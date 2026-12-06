@@ -22,26 +22,27 @@ struct PodcastArtwork: View {
 }
 
 struct EpisodeRow: View {
+    enum Style { case compact, inbox, queue }
+
     @Environment(AppStore.self) private var store
     let episode: Episode
-    var inbox: Bool = false
+    var style: Style = .compact
+
     var body: some View {
+        let podcast = store.podcast(for: episode)
         HStack(spacing: 12) {
-            PodcastArtwork(url: store.podcast(for: episode)?.artworkURL, size: 56)
+            PodcastArtwork(url: podcast?.artworkURL, size: 56)
             VStack(alignment: .leading, spacing: 4) {
-                Text(episode.title).font(.headline).lineLimit(2)
-                if inbox {
-                    HStack(spacing: 4) {
-                        Text(TimeText.roundedDuration(episode.duration))
-                        if let size = episode.fileSize, size > 0 {
-                            Text("•")
-                            Text(FileSizeText.format(size))
-                        }
-                    }.font(.subheadline).foregroundStyle(.secondary)
-                } else {
+                if style == .compact {
+                    Text(episode.title).font(.headline).lineLimit(2)
                     Text(TimeText.remaining(episode)).font(.subheadline).foregroundStyle(.secondary)
+                    Text(podcast?.title ?? "Podcast").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                } else {
+                    Text(podcast?.title ?? "Podcast").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(episode.title).font(.headline.bold()).lineLimit(2)
+                    Text(metadata).font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text(store.podcast(for: episode)?.title ?? "Podcast").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 if episode.downloadState == "Downloading" {
                     ProgressView(value: episode.downloadProgress).accessibilityLabel("Downloading")
                 } else if episode.localFilename != nil {
@@ -50,8 +51,19 @@ struct EpisodeRow: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.vertical, inbox ? 0 : 4)
+        .padding(.vertical, style == .compact ? 4 : 8)
         .contentShape(Rectangle())
+    }
+
+    private var metadata: String {
+        let published = episode.published == .distantPast
+            ? "Publish date unknown"
+            : episode.published.formatted(date: .abbreviated, time: .omitted)
+        let duration = TimeText.listDuration(episode)
+        if style == .inbox, let size = episode.fileSize, size > 0 {
+            return "\(published) • \(duration) • \(FileSizeText.format(size))"
+        }
+        return "\(published) • \(duration)"
     }
 }
 
@@ -59,7 +71,12 @@ struct EpisodeActions: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
     var inbox: Bool = false
+    var onGoToPodcast: ((Podcast) -> Void)?
+
     var body: some View {
+        if let onGoToPodcast, let podcast = store.podcast(for: episode) {
+            Button("Go to Podcast", systemImage: "mic") { onGoToPodcast(podcast) }
+        }
         if inbox {
             Button("Download", systemImage: "arrow.down.circle") { store.download(episode) }
                 .disabled(episode.localFilename != nil || episode.downloadState == "Downloading")
