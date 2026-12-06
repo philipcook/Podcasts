@@ -62,6 +62,7 @@ import UIKit
         currentEpisode = episodes.first { $0.placement == .current }
         for episode in episodes where episode.analysisMediaID != nil &&
             episode.analysisState != "Regenerate chapters for updated markers" &&
+            episode.analysisPrompt?.hasPrefix(ChapterAnalysisVersion.importPrefix) != true &&
             episode.analysisPrompt?.hasPrefix(ChapterAnalysisVersion.prefix) != true {
             guard episode.chapters.contains(where: { $0.kind == .intro || $0.kind == .outro }) else { continue }
             let matchingSpeech = episode.savedTranscriptMediaID == episode.analysisMediaID ? episode.savedTranscript : []
@@ -82,10 +83,26 @@ import UIKit
         if context.hasChanges { persist() }
     }
     func podcast(for episode: Episode) -> Podcast? { podcasts.first { $0.id == episode.podcastID } }
+    // Views observe only the version, so reading a cached count never mutates observed state mid-render.
+    private var unplayedCountsVersion = 0
+    @ObservationIgnored private var unplayedCounts: [UUID: Int]?
+
     func unplayedEpisodeCount(for podcast: Podcast) -> Int {
-        episodes.reduce(into: 0) { count, episode in
-            if episode.podcastID == podcast.id && !episode.played { count += 1 }
+        _ = unplayedCountsVersion
+        if let unplayedCounts { return unplayedCounts[podcast.id, default: 0] }
+        let counts = withObservationTracking {
+            episodes.reduce(into: [UUID: Int]()) { counts, episode in
+                if !episode.played { counts[episode.podcastID, default: 0] += 1 }
+            }
+        } onChange: { [weak self] in
+            // Library models are main-actor owned; invalidate synchronously before the next read.
+            MainActor.assumeIsolated {
+                self?.unplayedCounts = nil
+                self?.unplayedCountsVersion &+= 1
+            }
         }
+        unplayedCounts = counts
+        return counts[podcast.id, default: 0]
     }
     func save() throws { try context.save() }
     func persist() {
@@ -270,7 +287,7 @@ import UIKit
             throw error
         }
         URLCache.shared.removeCachedResponse(for: URLRequest(url: url))
-        refreshedArtwork[artworkURL] = image
+        refreshedArtwork[artworkURL] = ArtworkCache.downsample(data, pixelSize: 1024) ?? image
         if previousURL != artworkURL { refreshAccentColor() }
     }
     func refreshFeeds(now: Date = .now,
@@ -641,6 +658,7 @@ import UIKit
         }
         AppLog.downloads.notice("Downloaded \(episode.title, privacy: .public): \(Int(duration))s, \(fileSize ?? 0) bytes")
         playback.downloadCompleted(for: episode)
+        ChapterAutomation.transcriptAvailable(for: episode)
         return true
     }
     func downloadFailed(id: UUID, token: String, error: Error) {
@@ -677,10 +695,11 @@ import UIKit
     func setChapterIncluded(_ included: Bool, group: ChapterGroup, in episode: Episode) {
         let ids = Set(group.memberIDs)
         var chapters = episode.chapters
-        for index in chapters.indices where chapters[index].kind != .content && ids.contains(chapters[index].id) {
+        for index in chapters.indices where ids.contains(chapters[index].id) {
             chapters[index].inclusionOverride = included
         }
         episode.chapters = chapters
+        logger.notice("Chapter selection: \(episode.title, privacy: .public), \(group.displayTitle, privacy: .public), included=\(included)")
         persist()
     }
 
@@ -703,7 +722,10 @@ import UIKit
                 report(error)
             }
         }
-        else { resumeAnalysis() }
+        else {
+            resumeAnalysis()
+            ChapterAutomation.transcriptAvailable(for: episode)
+        }
     }
     func resumeAnalysis() {
         analysis.resume()

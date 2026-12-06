@@ -1,0 +1,134 @@
+import AppIntents
+import Foundation
+
+struct TranscriptResult: TransientAppEntity {
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Transcript"
+
+    @Property(title: "Status")
+    var status: TranscriptStatus
+
+    @Property(title: "Text")
+    var text: String
+
+    @Property(title: "Episode Title")
+    var episodeTitle: String
+
+    @Property(title: "Retry After Seconds")
+    var retryAfterSeconds: Int?
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(stringLiteral: status == .ready ? text : "Transcript pending")
+    }
+
+    init() {
+        status = .ready
+        text = ""
+        episodeTitle = ""
+        retryAfterSeconds = nil
+    }
+
+    init(status: TranscriptStatus, text: String, episodeTitle: String, retryAfterSeconds: Int?) {
+        self.status = status
+        self.text = text
+        self.episodeTitle = episodeTitle
+        self.retryAfterSeconds = retryAfterSeconds
+    }
+}
+
+enum TranscriptStatus: String, AppEnum {
+    case ready, pending
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Transcript Status"
+    static let caseDisplayRepresentations: [TranscriptStatus: DisplayRepresentation] = [
+        .ready: "Ready",
+        .pending: "Pending"
+    ]
+}
+
+@MainActor private func shortcutStore() async throws -> AppStore {
+    // An intent can launch the app in the background; give app initialisation a moment.
+    for _ in 0..<20 {
+        if let store = AppDelegate.store { return store }
+        try await Task.sleep(for: .milliseconds(100))
+    }
+    throw AppFailure.message("\(Branding.name) could not open its library.")
+}
+
+struct GetTranscriptIntent: AppIntent {
+    static let title: LocalizedStringResource = "Get Transcript"
+    static let description = IntentDescription(
+        "Returns an episode's timestamped transcript, one \"mm:ss.mmm text\" line per sentence. If necessary the episode is downloaded and transcribed on this iPhone. When that takes longer than about 25 seconds the Status is Pending: wait Retry After Seconds and run this action again."
+    )
+
+    @Parameter(title: "Episode URL", description: "The episode's audio URL, as sent in the Transcript Available notification. Leave empty for the episode now playing.")
+    var url: URL?
+
+    @Parameter(title: "Transcribe If Necessary", default: true)
+    var generateIfNecessary: Bool
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Get transcript for \(\.$url)") { \.$generateIfNecessary }
+    }
+
+    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<TranscriptResult> {
+        let store = try await shortcutStore()
+        let episode = try store.shortcutEpisode(for: url)
+        AppLog.chapters.notice("Shortcut Get Transcript: \(episode.title, privacy: .public)")
+        if let text = store.shortcutTranscript(for: episode) {
+            return .result(value: TranscriptResult(status: .ready, text: text, episodeTitle: episode.title, retryAfterSeconds: nil))
+        }
+        guard generateIfNecessary else {
+            throw AppFailure.message("\(episode.title) has not been transcribed.")
+        }
+        store.requestShortcutTranscript(episode)
+        // Shortcuts abandons an action after about 30 seconds, so report Pending before then.
+        let deadline = ContinuousClock.now + .seconds(24)
+        while ContinuousClock.now < deadline {
+            try await Task.sleep(for: .seconds(1))
+            if let text = store.shortcutTranscript(for: episode) {
+                return .result(value: TranscriptResult(status: .ready, text: text, episodeTitle: episode.title, retryAfterSeconds: nil))
+            }
+            if let failure = store.shortcutTranscriptFailure(episode) { throw AppFailure.message(failure) }
+        }
+        AppLog.chapters.notice("Shortcut transcript pending: \(episode.title, privacy: .public), \(episode.analysisState, privacy: .public)")
+        return .result(value: TranscriptResult(status: .pending, text: "", episodeTitle: episode.title, retryAfterSeconds: 20))
+    }
+}
+
+struct ImportChaptersIntent: AppIntent {
+    static let title: LocalizedStringResource = "Import Chapters"
+    static let description = IntentDescription(
+        "Replaces an episode's chapters with timestamped lines such as \"04:15 Topic\". Titles starting Advert:, Promotion:, Intro or Outro are markers, which are skipped by default. Times are matched to the episode's transcript."
+    )
+
+    @Parameter(title: "Chapters", inputConnectionBehavior: .connectToPreviousIntentResult)
+    var chapters: String
+
+    @Parameter(title: "Episode URL", description: "The episode's audio URL. Leave empty for the episode now playing.")
+    var url: URL?
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Import \(\.$chapters) into \(\.$url)")
+    }
+
+    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<Int> {
+        let store = try await shortcutStore()
+        let episode = try store.shortcutEpisode(for: url)
+        do {
+            let imported = try store.importShortcutChapters(chapters, into: episode)
+            return .result(value: imported.count)
+        } catch {
+            AppLog.chapters.error("Shortcut import failed: \(episode.title, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            throw error
+        }
+    }
+}
+
+struct PodcastsShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: GetTranscriptIntent(), phrases: ["Get transcript in \(.applicationName)"],
+                    shortTitle: "Get Transcript", systemImageName: "text.quote")
+        AppShortcut(intent: ImportChaptersIntent(), phrases: ["Import chapters in \(.applicationName)"],
+                    shortTitle: "Import Chapters", systemImageName: "list.bullet.rectangle")
+    }
+}

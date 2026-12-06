@@ -122,7 +122,6 @@ struct QueueView: View {
             }
             .listStyle(.insetGrouped)
             .listRowSpacing(8)
-            .environment(\.editMode, .constant(.active))
             .navigationTitle("Queue")
             .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
             .sheet(item: $detail) { episode in

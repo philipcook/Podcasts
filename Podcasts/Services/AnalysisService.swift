@@ -27,6 +27,8 @@ enum AIAvailability {
 enum ChapterAnalysisVersion {
     // Marker instructions and chunk boundaries are compatible with v3 title-generation checkpoints.
     static let prefix = "chapter-markers-v3\n"
+    /// Chapters imported from the Shortcut through the Import Chapters action.
+    static let importPrefix = "chapter-import-v1\n"
 }
 
 struct GeneratedSection {
@@ -670,7 +672,7 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
         retryAfter = nil
         retryWake?.cancel()
         retryWake = nil
-        let unavailable = engine.unavailableReason
+        let unavailable = ChapterAutomation.isEnabled ? nil : engine.unavailableReason
         let pending = store.episodes.filter { episode in
             guard episode.pendingGeneration, let mediaID = episode.localFilename else { return false }
             if let unavailable, episode.savedTranscriptMediaID == mediaID, !episode.savedTranscript.isEmpty {
@@ -691,7 +693,7 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
                 activeID = episode.id
                 do { try await process(episode, store: store) }
                 catch is CancellationError {
-                    episode.analysisState = "Analysis paused"
+                    if !episode.hasImportedChapters { episode.analysisState = "Analysis paused" }
                     store.persist()
                 } catch where ModelAnalysis.Failure(error)?.isBusy == true {
                     // System throttling is temporary: keep the checkpoint and retry later.
@@ -702,7 +704,7 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
                     break
                 } catch {
                     if Task.isCancelled {
-                        episode.analysisState = "Analysis paused"
+                        if !episode.hasImportedChapters { episode.analysisState = "Analysis paused" }
                         store.persist()
                         continue
                     }
@@ -736,6 +738,14 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
         }
         let checkpointPrompt = ChapterAnalysisVersion.prefix
         let speech = try await prepareTranscript(episode, url: url, mediaID: mediaID, language: podcast.language, store: store)
+        if ChapterAutomation.isEnabled {
+            // The Shortcut supplies chapters from the saved transcript through Import Chapters.
+            episode.pendingGeneration = false
+            episode.analysisState = episode.hasImportedChapters ? "Chapters ready" : "Waiting for Shortcut chapters"
+            try store.save()
+            AppLog.chapters.notice("Transcript ready for Shortcut: \(episode.title, privacy: .public)")
+            return
+        }
         if episode.workingMediaID != mediaID || episode.workingPrompt?.hasPrefix(checkpointPrompt) != true {
             episode.workingMediaID = mediaID
             episode.workingPrompt = checkpointPrompt
@@ -825,7 +835,7 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
             warnings.append("Apple Intelligence returned invalid marker boundaries for \(invalid) section\(invalid == 1 ? "" : "s").")
         }
         if !unclassified.isEmpty {
-            warnings.append(preservePrevious ? "Your previous chapters have been kept." : "Unclassified speech will play.")
+            warnings.append(preservePrevious ? "Your previous chapters have been kept." : "Unclassified speech is selected by default.")
         }
         if noneClassified { episode.analysisState = "No sections classified" }
         else if !unclassified.isEmpty { episode.analysisState = "Partially classified" }

@@ -75,6 +75,30 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.buttons["Download"].firstMatch.exists)
     }
 
+    func testTouchAndDragReordersUpNext() {
+        let app = launch()
+        app.tabBars.buttons["Inbox"].tap()
+        let inboxEpisode = app.staticTexts["Episode 3"].firstMatch
+        XCTAssertTrue(inboxEpisode.waitForExistence(timeout: 5))
+        inboxEpisode.press(forDuration: 1.2)
+        app.buttons["Play Last"].firstMatch.tap()
+
+        app.tabBars.buttons["Queue"].tap()
+        let first = app.cells.containing(.staticText, identifier: "Episode 2").firstMatch
+        let last = app.cells.containing(.staticText, identifier: "Episode 3").firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        XCTAssertLessThan(first.frame.midY, last.frame.midY)
+
+        last.staticTexts["Episode 3"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.7,
+            thenDragTo: first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+        )
+
+        let reordered = NSPredicate { _, _ in last.frame.midY < first.frame.midY }
+        expectation(for: reordered, evaluatedWith: app)
+        waitForExpectations(timeout: 5)
+    }
+
     func testLibraryContextMenuMarksAllPlayedAndConfirmsUnsubscribe() {
         let app = launch()
         app.tabBars.buttons["Library"].tap()

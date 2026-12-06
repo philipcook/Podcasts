@@ -26,12 +26,19 @@ identifier or persisted library.
 | Inbox | Unplayed episodes outside Queue, newest first, including archived episodes; episode details, show notes, download and queue actions. |
 | Library | Subscribed-show artwork grid; podcast details with large centred artwork, publisher, expandable description, episode search and All/Unplayed/Played filters; per-podcast download/playback/retention settings. |
 | Search | Apple's public podcast search API and validated direct HTTP(S) RSS subscriptions. |
-| Settings | Subscription import/export, chapter information, **Shake to Debug**, and app version. |
+| Settings | Subscription import/export, chapter information, **Chapters from Shortcut**, **Shake to Debug**, and app version. |
 
 In Queue and Inbox, long-press an episode and choose **Go to Podcast** to open its show page.
+To reorder **Up Next**, touch and hold an episode row, then drag it to its new position.
+Episode list rows use a consistent height that scales with Dynamic Type. Titles are limited
+to two lines with trailing truncation, and the text block is vertically centred.
+Library badges share cached unplayed counts, including archived episodes, and update when
+episodes are added, removed or marked played/unplayed. Podcast episode lists load only when opened.
+Artwork is downsampled off the main thread to its displayed size and cached in memory for scrolling.
 
-A persistent mini-player opens the full player. The player includes seeking, rewind 30 seconds,
-forward 60 seconds, previous chapter, next episode, chapters, transcript, and Up Next.
+A persistent mini-player opens the full player. Playback controls (previous chapter, rewind 30
+seconds, play/pause, forward 60 seconds, and next episode) sit between the seek bar and the bottom
+row with **Chapters**, **Transcript**, and **Up Next**. Chapter generation status is shown in detail views.
 Background audio, Now Playing metadata, interruptions, and remote controls use Apple's media APIs.
 
 ### Episode lifecycle
@@ -61,6 +68,7 @@ Completed downloads automatically queue analysis. **Generate Chapters** download
 Apple Speech saves the timestamped transcript to the episode as soon as transcription finishes.
 Open **Transcript** in the player to read it while chapters are being generated, while Apple
 Intelligence is unavailable, or after a chapter error. Tapping a timestamp requires the matching download.
+Tap the copy icon at the top of **Transcript** to copy the full text with timestamps.
 Long recordings checkpoint transcription every five minutes of audio.
 
 Apple Intelligence first identifies clearly evidenced Intro, Advert, Promotion and Outro ranges
@@ -70,17 +78,50 @@ The app accepts at most one Intro and one Outro, each tied to a recognisable spo
 transcript input. On iOS 26.4 and later the app also counts the instructions, prompt and schema
 against the model's context window and reserves space for the response.
 
-All four marker types are deselected by default. Turn on a marker in **Chapters** to hear it, or tap
-its title to replay it once. Turning off **Skip Ads** for a podcast plays adverts without changing
-chapter selections. Mixed and unclassified speech stays playable.
+All four marker types are deselected by default; editorial and unclassified speech is selected.
+Use the episode page's chapter checkboxes or the player's **Chapters** controls to choose what plays.
+Excluding editorial speech requires a matching transcript and skips only its speech intervals, not gaps.
+Tap a chapter title in the player to replay it once. Turning off **Skip Ads** for a podcast plays adverts
+without changing chapter selections.
 
 Generation checkpoints each completed chunk. If Apple Intelligence declines a span or returns invalid
-marker boundaries, the app tries smaller pieces, splitting up to twice. Any unresolved speech stays
-playable and generation continues. The episode reports refusals and invalid boundaries separately.
+marker boundaries, the app tries smaller pieces, splitting up to twice. Unresolved speech is included
+by default and generation continues. The episode reports refusals and invalid boundaries separately.
 **Retry Unclassified Sections** revisits the unresolved spans using the saved transcript. If no span
 can be classified, the app keeps existing useful chapters for the same download. Rate limits pause chapter generation and keep its checkpoint.
 Redownloading or streaming a different version does not inherit old skip timestamps.
 AI classification is fallible: structural validation does **not** prove that a passage is safe to skip.
+
+### Chapters from a Shortcut
+
+Turn on **Settings › Chapters from Shortcut** to use a cloud model, such as ChatGPT through the
+Shortcuts **Use Model** action, instead of on-device classification. Downloads are still transcribed
+on the iPhone, but the app does not classify them. When a download completes, or **Generate Chapters**
+is tapped for one, the app posts a silent notification titled **Transcript Available** whose text
+is the episode's audio URL. Allow notifications for the app so these can be delivered.
+
+The app provides two Shortcuts actions:
+
+- **Get Transcript** (Episode URL, Transcribe If Necessary): returns a `Transcript` with **Text** (one
+  `mm:ss.mmm text` line per sentence; minutes are not wrapped into hours), **Status** (Ready or
+  Pending) and **Retry After Seconds**. If necessary it downloads and transcribes the episode, waiting
+  about 24 seconds before returning Pending, because Shortcuts stops actions after about 30 seconds.
+- **Import Chapters** (Chapters, Episode URL): replaces the episode's chapters with lines such as
+  `04:15 Topic`, `1:02:03 Outro` or `09:40 Advert: Squarespace`, and returns the number imported.
+  Other lines are ignored. Titles starting `Advert:`/`Sponsor:`, `Promotion:`, or exactly `Intro` or
+  `Outro` become markers that are skipped by default. Each time snaps to the transcript segment that
+  starts in that second (or the nearest one). Import fails if the transcript is not from the current download.
+
+Leaving the Episode URL empty uses the episode that is playing. Suggested Shortcut:
+
+1. Automation: **When I get a notification** from the app with title **Transcript Available**, run
+   immediately. Pass the notification's body to **Get URLs from Input**.
+2. **Repeat** up to 30 times: **Get Transcript** for the URL; if Status is Pending, **Wait** for Retry After
+   Seconds, otherwise stop repeating.
+3. **Use Model** with the chapter prompt followed by the transcript's Text.
+4. **Import Chapters** with the model's response and the same URL.
+
+Imported chapters keep their titles instead of being grouped into numbered segments.
 
 ### Platform constraints
 
@@ -142,7 +183,7 @@ scripts/pull-debug-reports.sh --simulator   # booted simulator
 ```
 
 App logs use the `org.philipcook.Podcasts` subsystem through `AppLog` (Library, Feeds,
-Playback, Downloads, UI) and `ChapterAnalysis`. Key state transitions log at `notice` level so
+Playback, Downloads, Chapters, UI) and `ChapterAnalysis`. Key state transitions log at `notice` level so
 they persist. Stream them live with
 `log stream --predicate 'subsystem == "org.philipcook.Podcasts"'` for the simulator, or Console.app
 for a device. In Debug builds, the `SIMULATE_SHAKE` launch argument opens the report sheet

@@ -27,11 +27,17 @@ enum EpisodeRules {
         return min(position, completionBoundary(duration: duration, skipLast: skipLast))
     }
 
-    static func excludedChapter(at time: Double, chapters: [Chapter], skipAds: Bool, bypassIDs: Set<String>) -> Chapter? {
-        chapters.first {
+    static func excludedChapter(at time: Double, chapters: [Chapter], skipAds: Bool, bypassIDs: Set<String>,
+                                transcript: [TranscriptSegment] = []) -> Chapter? {
+        guard var chapter = chapters.first(where: {
             !bypassIDs.contains($0.id) && time >= $0.start && time < $0.end && !$0.isIncluded &&
             ($0.kind != .advert || skipAds)
+        }) else { return nil }
+        if chapter.kind == .content {
+            guard let speech = transcript.first(where: { time >= $0.start && time < $0.end }) else { return nil }
+            chapter.end = min(chapter.end, speech.end)
         }
+        return chapter
     }
 
     static func previousChapter(at time: Double, chapters: [Chapter]) -> ChapterGroup? {

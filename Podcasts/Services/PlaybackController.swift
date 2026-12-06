@@ -182,7 +182,7 @@ import UIKit
     func skip(_ offset: Double) { seek(position + offset) }
     func seek(to chapter: ChapterGroup, in episode: Episode) {
         guard canUseTimeline(for: episode) else { return }
-        seek(chapter.start, replayGroup: chapter.kind == .content ? nil : chapter)
+        seek(chapter.start, replayGroup: chapter)
     }
     func previousChapter() {
         guard let episode = store?.current, canUseTimeline(for: episode),
@@ -216,7 +216,9 @@ import UIKit
         if canUseTimeline(for: episode),
            let chapter = EpisodeRules.excludedChapter(at: position, chapters: episode.chapters,
                                                       skipAds: store?.podcast(for: episode)?.skipAds ?? true,
-                                                      bypassIDs: replayIDs) {
+                                                      bypassIDs: replayIDs,
+                                                      transcript: episode.savedTranscriptMediaID == episode.analysisMediaID
+                                                        ? episode.savedTranscript : []) {
             AppLog.playback.notice("Auto-skip \(chapter.title, privacy: .public) (\(String(describing: chapter.kind), privacy: .public))")
             seek(chapter.end)
             return

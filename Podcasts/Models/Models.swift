@@ -95,11 +95,16 @@ struct Chapter: Codable, Equatable, Identifiable, Sendable {
     var unclassified: Bool? = nil
     var unclassifiedReason: UnclassifiedReason? = nil
     var topicError: String? = nil
+    /// Chapters imported from the Shortcut keep their own titles instead of numbered segments.
+    var imported: Bool? = nil
 
     var kind: ChapterKind { marker ?? (isAdvertisement ? .advert : .content) }
-    var displayTitle: String { kind.label ?? title }
+    var displayTitle: String {
+        guard let label = kind.label else { return title }
+        return imported == true && !title.isEmpty ? "\(label): \(title)" : label
+    }
 
-    var isIncluded: Bool { kind == .content || inclusionOverride == true }
+    var isIncluded: Bool { inclusionOverride ?? (kind == .content) }
 }
 
 // Navigation groups can span pauses. Only the original speech intervals are used for skipping.
@@ -117,16 +122,18 @@ struct ChapterGroup: Identifiable {
         var result: [ChapterGroup] = []
         var number = 0
         for chapter in chapters {
-            if let i = result.indices.last, result[i].kind == chapter.kind,
+            if chapter.imported != true, let i = result.indices.last, result[i].kind == chapter.kind,
                result[i].isIncluded == chapter.isIncluded,
+               result[i].containsUnclassifiedSpeech == (chapter.unclassified == true),
                chapter.kind == .content || chapter.start - result[i].end <= 3 {
                 result[i].memberIDs.append(chapter.id)
                 result[i].end = max(result[i].end, chapter.end)
                 if chapter.unclassified == true { result[i].containsUnclassifiedSpeech = true }
             } else {
-                if chapter.kind == .content { number += 1 }
+                if chapter.kind == .content && chapter.imported != true { number += 1 }
                 result.append(ChapterGroup(id: chapter.id, memberIDs: [chapter.id], kind: chapter.kind,
-                                           displayTitle: chapter.kind.label ?? "Segment \(number)",
+                                           displayTitle: chapter.imported == true ? chapter.displayTitle
+                                               : chapter.kind.label ?? "Segment \(number)",
                                            start: chapter.start, end: chapter.end, isIncluded: chapter.isIncluded,
                                            containsUnclassifiedSpeech: chapter.unclassified == true))
             }

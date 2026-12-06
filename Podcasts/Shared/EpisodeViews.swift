@@ -3,22 +3,37 @@ import WebKit
 
 struct PodcastArtwork: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.displayScale) private var displayScale
     var url: String?
     var size: CGFloat
+    @State private var loaded: UIImage?
+    @State private var loadedKey: String?
+    @State private var failedKey: String?
+
     var body: some View {
+        let source = url.flatMap(URL.init(string:))
+        let pixelSize = ArtworkCache.pixelSize(for: size, scale: displayScale)
+        let key = source.map { ArtworkCache.key($0, pixelSize: pixelSize) }
         Group {
             if let url, let image = store.refreshedArtwork[url] {
                 Image(uiImage: image).resizable().scaledToFill()
+            } else if let image = (loadedKey == key ? loaded : nil)
+                        ?? source.flatMap({ ArtworkCache.shared.cachedImage(for: $0, pixelSize: pixelSize) }) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else if key != nil && failedKey == key {
+                Image(systemName: "photo.badge.exclamationmark").resizable().scaledToFit().padding(size / 4).foregroundStyle(.secondary)
             } else {
-                AsyncImage(url: url.flatMap(URL.init(string:))) { phase in
-                    switch phase {
-                    case .success(let image): image.resizable().scaledToFill()
-                    case .failure:
-                        Image(systemName: "photo.badge.exclamationmark").resizable().scaledToFit().padding(size / 4).foregroundStyle(.secondary)
-                    default:
-                        Image(systemName: "mic.fill").resizable().scaledToFit().padding(size / 4).foregroundStyle(.tint)
-                    }
-                }
+                Image(systemName: "mic.fill").resizable().scaledToFit().padding(size / 4).foregroundStyle(.tint)
+            }
+        }
+        .task(id: key) {
+            guard let source, let key, loadedKey != key,
+                  ArtworkCache.shared.cachedImage(for: source, pixelSize: pixelSize) == nil else { return }
+            if let image = await ArtworkCache.shared.image(for: source, pixelSize: pixelSize) {
+                loaded = image
+                loadedKey = key
+            } else if !Task.isCancelled {
+                failedKey = key
             }
         }
         .frame(width: size, height: size)
@@ -32,6 +47,7 @@ struct EpisodeRow: View {
     enum Style { case compact, inbox, queue }
 
     @Environment(AppStore.self) private var store
+    @ScaledMetric(relativeTo: .headline) private var textHeight: CGFloat = 104
     let episode: Episode
     var style: Style = .compact
 
@@ -41,26 +57,33 @@ struct EpisodeRow: View {
             PodcastArtwork(url: podcast?.artworkURL, size: 56)
             VStack(alignment: .leading, spacing: 4) {
                 if style == .compact {
-                    Text(episode.title).font(.headline).lineLimit(2)
-                    Text(TimeText.remaining(episode)).font(.subheadline).foregroundStyle(.secondary)
+                    Text(episode.title).font(.headline).lineLimit(2).truncationMode(.tail)
+                    Text(TimeText.remaining(episode)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     Text(podcast?.title ?? "Podcast").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 } else {
                     Text(podcast?.title ?? "Podcast").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                    Text(episode.title).font(.headline.bold()).lineLimit(2)
-                    Text(metadata).font(.subheadline).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(episode.title).font(.headline.bold()).lineLimit(2).truncationMode(.tail)
+                    Text(metadata).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
-                if style == .compact {
-                    if episode.downloadState == "Downloading" {
-                        ProgressView(value: episode.downloadProgress).accessibilityLabel("Downloading")
-                    } else if episode.localFilename != nil {
-                        Label("Downloaded", systemImage: "arrow.down.circle.fill").font(.caption2).foregroundStyle(.secondary)
+                if style == .compact &&
+                    (episode.downloadState == "Downloading" || episode.localFilename != nil || episode.placement == .history) {
+                    HStack {
+                        if episode.downloadState == "Downloading" {
+                            ProgressView(value: episode.downloadProgress).accessibilityLabel("Downloading")
+                        } else if episode.localFilename != nil {
+                            Label("Downloaded", systemImage: "arrow.down.circle.fill").font(.caption2).foregroundStyle(.secondary)
+                        }
+                        if episode.placement == .history {
+                            Text(episode.played ? "Played" : "Archived").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
+                    .lineLimit(1)
                 }
             }
-            Spacer(minLength: 0)
+            .frame(height: textHeight, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, style == .compact ? 4 : 8)
+        .padding(.vertical, 4)
         .contentShape(Rectangle())
     }
 
@@ -112,22 +135,82 @@ struct EpisodeActions: View {
 struct AnalysisStatus: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
+    /// Hides the idle "Not generated" state and the initial "Generate Chapters" action.
+    var compact = false
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if episode.pendingGeneration { ProgressView(episode.analysisState) }
-            else { Text(episode.analysisState).font(.subheadline).foregroundStyle(.secondary) }
+            else if !(compact && episode.analysisState == "Not generated") {
+                Text(episode.analysisState).font(.subheadline).foregroundStyle(.secondary)
+            }
             if let error = episode.analysisError { Text(error).font(.caption).foregroundStyle(.red) }
             if !episode.pendingGeneration {
                 let retryDeclined = episode.analysisState == "Partially classified" || episode.analysisState == "No sections classified"
-                let title = retryDeclined ? "Retry Unclassified Sections" : (episode.chapters.isEmpty ? "Generate Chapters" : "Regenerate Chapters")
-                Button(title, systemImage: "sparkles") {
-                    store.generate(episode)
+                if retryDeclined || !episode.chapters.isEmpty || !compact {
+                    let title = retryDeclined ? "Retry Unclassified Sections" : (episode.chapters.isEmpty ? "Generate Chapters" : "Regenerate Chapters")
+                    Button(title, systemImage: "sparkles") {
+                        store.generate(episode)
+                    }
                 }
             }
             if episode.downloadState == "Downloading" {
                 Button("Cancel Download", role: .destructive) { store.cancelDownload(episode) }
             }
         }
+    }
+}
+
+struct ChapterSelectionRow: View {
+    @Environment(AppStore.self) private var store
+    let episode: Episode
+    let chapter: ChapterGroup
+
+    var body: some View {
+        Toggle(isOn: Binding(
+            get: { chapter.isIncluded },
+            set: { store.setChapterIncluded($0, group: chapter, in: episode) }
+        )) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(chapter.displayTitle)
+                    if chapter.containsUnclassifiedSpeech {
+                        Text("Includes unclassified speech")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 4)
+                Text("\(TimeText.clock(chapter.start)) – \(TimeText.clock(chapter.end))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .toggleStyle(ChapterCheckboxStyle())
+        .disabled(chapter.kind == .content &&
+                  (episode.analysisMediaID == nil || episode.savedTranscriptMediaID != episode.analysisMediaID ||
+                   episode.savedTranscript.isEmpty))
+    }
+}
+
+private struct ChapterCheckboxStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: configuration.isOn ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(configuration.isOn ? Color.accentColor : Color.secondary)
+                configuration.label
+            }
+            .font(.subheadline)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 12)
+            .background(.quaternary, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(configuration.isOn ? "Included" : "Excluded")
+        .accessibilityHint("Double-tap to change whether this chapter plays.")
     }
 }
 
@@ -155,6 +238,29 @@ struct EpisodeDetail: View {
                         .accessibilityLabel("Episode actions")
                 }
                 AnalysisStatus(episode: episode)
+                if !episode.chapters.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("Chapters").font(.headline)
+                            Spacer()
+                            NavigationLink("Manage") {
+                                ChaptersView(episode: episode)
+                            }.font(.subheadline)
+                        }
+                        ForEach(ChapterGroup.groups(for: episode.chapters)) { chapter in
+                            ChapterSelectionRow(episode: episode, chapter: chapter)
+                        }
+                        if store.podcast(for: episode)?.skipAds == false {
+                            Text("Skip Ads is off for this podcast. Deselected adverts will play.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        if episode.analysisMediaID == nil || episode.savedTranscriptMediaID != episode.analysisMediaID ||
+                            episode.savedTranscript.isEmpty {
+                            Text("A matching transcript is required to exclude editorial chapters.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 Divider()
                 Text("Show Notes").font(.headline)
                 ShowNotes(html: episode.notes).frame(minHeight: 300)

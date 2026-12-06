@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct MiniPlayer: View {
     @Environment(AppStore.self) private var store
@@ -34,53 +35,23 @@ struct PlayerView: View {
         var id: String { rawValue }
     }
     var body: some View {
-        @Bindable var playback = store.playback
         NavigationStack {
             if let episode = store.current {
-                ScrollView {
-                    VStack(spacing: 24) {
-                        PodcastArtwork(url: store.podcast(for: episode)?.artworkURL, size: 280)
-                        Button { destination = .episode } label: { Text(episode.title).font(.title2.bold()).multilineTextAlignment(.center) }
-                            .buttonStyle(.plain)
-                        Text(store.podcast(for: episode)?.title ?? "").foregroundStyle(.secondary)
-                        if playback.loading { ProgressView("Loading audio…") }
-                        VStack {
-                            Slider(value: Binding(get: { scrubPosition ?? playback.position }, set: { scrubPosition = $0 }),
-                                   in: 0...max(1, playback.duration)) { editing in
-                                if !editing, let value = scrubPosition { playback.seek(value); scrubPosition = nil }
-                            }.accessibilityLabel("Playback position")
-                            HStack {
-                                Text(TimeText.clock(scrubPosition ?? playback.position))
-                                Spacer()
-                                Text("-" + TimeText.clock(max(0, playback.duration - (scrubPosition ?? playback.position))))
-                            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                VStack(spacing: 0) {
+                    GeometryReader { viewport in
+                        ScrollView {
+                            playerContent(for: episode)
+                                .padding([.top, .horizontal])
+                                .frame(minHeight: viewport.size.height)
                         }
-                        HStack(spacing: 0) {
-                            Button { playback.previousChapter() } label: { Image(systemName: "backward.end.fill").font(.title2) }
-                                .accessibilityLabel("Previous chapter")
-                                .disabled(!playback.canUseTimeline(for: episode) || episode.chapters.isEmpty)
-                                .frame(maxWidth: .infinity)
-                            Button { playback.skip(-30) } label: { Image(systemName: "gobackward.30").font(.largeTitle) }
-                                .accessibilityLabel("Rewind 30 seconds")
-                                .frame(maxWidth: .infinity)
-                            Button { playback.toggle() } label: {
-                                Image(systemName: playback.playing ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 72))
-                            }.accessibilityLabel(playback.playing ? "Pause" : "Play")
-                                .frame(maxWidth: .infinity)
-                            Button { playback.skip(60) } label: { Image(systemName: "goforward.60").font(.largeTitle) }
-                                .accessibilityLabel("Forward 60 seconds")
-                                .frame(maxWidth: .infinity)
-                            Button { playback.next() } label: { Image(systemName: "forward.end.fill").font(.title2) }
-                                .accessibilityLabel("Next episode")
-                                .frame(maxWidth: .infinity)
-                        }.frame(maxWidth: .infinity).buttonStyle(.plain)
-                        HStack(spacing: 24) {
-                            Button { destination = .chapters } label: { Label("Chapters", systemImage: "list.bullet.rectangle") }
-                            Button { destination = .transcript } label: { Label("Transcript", systemImage: "text.bubble") }
-                            Button { destination = .queue } label: { Label("Up Next", systemImage: "list.bullet") }
-                        }.font(.subheadline).buttonStyle(.plain)
-                        AnalysisStatus(episode: episode).frame(maxWidth: .infinity, alignment: .leading)
-                    }.padding()
+                    }
+                    HStack(spacing: 24) {
+                        Button { destination = .chapters } label: { Label("Chapters", systemImage: "list.bullet.rectangle") }
+                        Button { destination = .transcript } label: { Label("Transcript", systemImage: "text.bubble") }
+                        Button { destination = .queue } label: { Label("Up Next", systemImage: "list.bullet") }
+                    }
+                    .font(.subheadline).buttonStyle(.plain)
+                    .padding([.horizontal, .bottom])
                 }
                 .navigationTitle("Now Playing")
                 .navigationBarTitleDisplayMode(.inline)
@@ -112,6 +83,51 @@ struct PlayerView: View {
             }
         }
     }
+
+    private func playerContent(for episode: Episode) -> some View {
+        let playback = store.playback
+        return VStack(spacing: 0) {
+            VStack(spacing: 24) {
+                PodcastArtwork(url: store.podcast(for: episode)?.artworkURL, size: 280)
+                Button { destination = .episode } label: { Text(episode.title).font(.title2.bold()).multilineTextAlignment(.center) }
+                    .buttonStyle(.plain)
+                Text(store.podcast(for: episode)?.title ?? "").foregroundStyle(.secondary)
+                if playback.loading { ProgressView("Loading audio…") }
+                VStack {
+                    Slider(value: Binding(get: { scrubPosition ?? playback.position }, set: { scrubPosition = $0 }),
+                           in: 0...max(1, playback.duration)) { editing in
+                        if !editing, let value = scrubPosition { playback.seek(value); scrubPosition = nil }
+                    }.accessibilityLabel("Playback position")
+                    HStack {
+                        Text(TimeText.clock(scrubPosition ?? playback.position))
+                        Spacer()
+                        Text("-" + TimeText.clock(max(0, playback.duration - (scrubPosition ?? playback.position))))
+                    }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 24)
+            HStack(spacing: 0) {
+                Button { playback.previousChapter() } label: { Image(systemName: "backward.end.fill").font(.title2) }
+                    .accessibilityLabel("Previous chapter")
+                    .disabled(!playback.canUseTimeline(for: episode) || episode.chapters.isEmpty)
+                    .frame(maxWidth: .infinity)
+                Button { playback.skip(-30) } label: { Image(systemName: "gobackward.30").font(.largeTitle) }
+                    .accessibilityLabel("Rewind 30 seconds")
+                    .frame(maxWidth: .infinity)
+                Button { playback.toggle() } label: {
+                    Image(systemName: playback.playing ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 72))
+                }.accessibilityLabel(playback.playing ? "Pause" : "Play")
+                    .frame(maxWidth: .infinity)
+                Button { playback.skip(60) } label: { Image(systemName: "goforward.60").font(.largeTitle) }
+                    .accessibilityLabel("Forward 60 seconds")
+                    .frame(maxWidth: .infinity)
+                Button { playback.next() } label: { Image(systemName: "forward.end.fill").font(.title2) }
+                    .accessibilityLabel("Next episode")
+                    .frame(maxWidth: .infinity)
+            }.frame(maxWidth: .infinity).buttonStyle(.plain)
+            Spacer(minLength: 24)
+        }
+    }
 }
 
 struct ChaptersView: View {
@@ -120,7 +136,7 @@ struct ChaptersView: View {
     var body: some View {
         List {
             Section {
-                Text("AI-generated markers can be inaccurate. Turn on a marker to include it in playback, or tap its title to play it once without changing your selection.")
+                Text("AI-generated chapters can be inaccurate. Select a chapter to include it in playback, or tap its title to play it once without changing your selection.")
                     .font(.footnote).foregroundStyle(.secondary)
                 if !episode.chapters.isEmpty, !store.playback.canUseTimeline(for: episode) {
                     Text("These chapters do not match the current audio. Play the analyzed download or generate chapters for this version before seeking.")
@@ -129,6 +145,11 @@ struct ChaptersView: View {
             }
             if store.podcast(for: episode)?.skipAds == false {
                 Text("Skip Ads is off for this podcast. Deselected adverts will play.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if !episode.chapters.isEmpty && (episode.analysisMediaID == nil ||
+                episode.savedTranscriptMediaID != episode.analysisMediaID || episode.savedTranscript.isEmpty) {
+                Text("A matching transcript is required to exclude editorial chapters.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if episode.chapters.isEmpty || episode.pendingGeneration || episode.analysisError != nil {
@@ -153,13 +174,14 @@ struct ChaptersView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!store.playback.canUseTimeline(for: episode))
-                    if chapter.kind != .content {
-                        Toggle("Include \(chapter.displayTitle)", isOn: Binding(
-                            get: { chapter.isIncluded },
-                            set: { store.setChapterIncluded($0, group: chapter, in: episode) }
-                        ))
-                        .labelsHidden()
-                    }
+                    Toggle("Include \(chapter.displayTitle)", isOn: Binding(
+                        get: { chapter.isIncluded },
+                        set: { store.setChapterIncluded($0, group: chapter, in: episode) }
+                    ))
+                    .labelsHidden()
+                    .disabled(chapter.kind == .content &&
+                              (episode.analysisMediaID == nil || episode.savedTranscriptMediaID != episode.analysisMediaID ||
+                               episode.savedTranscript.isEmpty))
                 }
             }
         }.navigationTitle("Chapters")
@@ -169,17 +191,17 @@ struct ChaptersView: View {
 struct TranscriptView: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
-    private var paragraphs: [TranscriptSegment] {
-        let transcript = episode.savedTranscript
+    static func paragraphs(from transcript: [TranscriptSegment]) -> [TranscriptSegment] {
         return stride(from: 0, to: transcript.count, by: 30).map { index in
             let pieces = transcript[index..<min(index + 30, transcript.count)]
-            return TranscriptSegment(id: index, start: pieces[0].start, end: pieces.last!.end,
+            return TranscriptSegment(id: index, start: pieces[pieces.startIndex].start,
+                                     end: pieces[pieces.index(before: pieces.endIndex)].end,
                                      text: pieces.map(\.text).joined(separator: " "))
         }
     }
     var body: some View {
+        let paragraphs = Self.paragraphs(from: episode.savedTranscript)
         List {
-            let paragraphs = self.paragraphs
             if paragraphs.isEmpty { AnalysisStatus(episode: episode) }
             ForEach(paragraphs) { segment in
                 Button {
@@ -191,6 +213,18 @@ struct TranscriptView: View {
                     }
                 }.buttonStyle(.plain).disabled(!store.playback.canSeekTranscript(for: episode))
             }
-        }.navigationTitle("Transcript")
+        }
+        .navigationTitle("Transcript")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Copy Transcript", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = paragraphs
+                        .map { "\(TimeText.clock($0.start))\n\($0.text)" }
+                        .joined(separator: "\n\n")
+                }
+                .labelStyle(.iconOnly)
+                .disabled(paragraphs.isEmpty)
+            }
+        }
     }
 }

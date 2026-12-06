@@ -10,50 +10,9 @@ struct LibraryView: View {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 24) {
                     ForEach(store.podcasts.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }) { podcast in
-                        let unplayedCount = store.unplayedEpisodeCount(for: podcast)
-                        NavigationLink { PodcastDetail(podcast: podcast) } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                GeometryReader { geometry in
-                                    PodcastArtwork(url: podcast.artworkURL, size: geometry.size.width)
-                                        .overlay(alignment: .topTrailing) {
-                                            if unplayedCount > 0 {
-                                                Text(unplayedCount.formatted())
-                                                    .font(.caption2.weight(.bold))
-                                                    .foregroundStyle(.white)
-                                                    .padding(.horizontal, 8)
-                                                    .padding(.vertical, 5)
-                                                    .background(.red, in: Capsule())
-                                                    .padding(8)
-                                            }
-                                        }
-                                }.aspectRatio(1, contentMode: .fit)
-                                ZStack(alignment: .topLeading) {
-                                    Text("A\nA")
-                                        .font(.headline)
-                                        .opacity(0)
-                                    Text(podcast.title)
-                                        .font(.headline)
-                                        .lineLimit(2)
-                                        .foregroundStyle(.primary)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .topLeading)
-                                Text(podcast.publisher).font(.caption).lineLimit(1).foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("podcast-card-\(podcast.id.uuidString)")
-                        .accessibilityLabel(unplayedCount > 0
-                                            ? "Open \(podcast.title), by \(podcast.publisher), \(unplayedCount) unplayed episodes"
-                                            : "Open \(podcast.title), by \(podcast.publisher)")
-                        .contextMenu {
-                            Button("Mark All as Played", systemImage: "checkmark.circle") {
-                                store.markAllPlayed(for: podcast)
-                            }
-                            Button("Unsubscribe", systemImage: "trash", role: .destructive) {
-                                podcastToUnsubscribe = podcast
-                                confirmingUnsubscribe = true
-                            }
+                        LibraryPodcastCard(podcast: podcast) {
+                            podcastToUnsubscribe = podcast
+                            confirmingUnsubscribe = true
                         }
                     }
                 }.padding()
@@ -65,6 +24,11 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("Library")
+            .navigationDestination(for: UUID.self) { id in
+                if let podcast = store.podcasts.first(where: { $0.id == id }) {
+                    PodcastDetail(podcast: podcast)
+                }
+            }
             .confirmationDialog("Unsubscribe from \(podcastToUnsubscribe?.title ?? "Podcast")?",
                                 isPresented: $confirmingUnsubscribe, presenting: podcastToUnsubscribe) { podcast in
                 Button("Unsubscribe", role: .destructive) {
@@ -77,6 +41,57 @@ struct LibraryView: View {
             } message: { _ in
                 Text("This removes the podcast and its episodes from your library, including downloaded audio.")
             }
+        }
+    }
+}
+
+private struct LibraryPodcastCard: View {
+    @Environment(AppStore.self) private var store
+    let podcast: Podcast
+    var onUnsubscribe: () -> Void
+
+    var body: some View {
+        let unplayedCount = store.unplayedEpisodeCount(for: podcast)
+        NavigationLink(value: podcast.id) {
+            VStack(alignment: .leading, spacing: 6) {
+                GeometryReader { geometry in
+                    PodcastArtwork(url: podcast.artworkURL, size: geometry.size.width)
+                        .overlay(alignment: .topTrailing) {
+                            if unplayedCount > 0 {
+                                Text(unplayedCount.formatted())
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(.red, in: Capsule())
+                                    .padding(8)
+                            }
+                        }
+                }.aspectRatio(1, contentMode: .fit)
+                ZStack(alignment: .topLeading) {
+                    Text("A\nA")
+                        .font(.headline)
+                        .opacity(0)
+                    Text(podcast.title)
+                        .font(.headline)
+                        .lineLimit(2)
+                        .foregroundStyle(.primary)
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                Text(podcast.publisher).font(.caption).lineLimit(1).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("podcast-card-\(podcast.id.uuidString)")
+        .accessibilityLabel(unplayedCount > 0
+                            ? "Open \(podcast.title), by \(podcast.publisher), \(unplayedCount) unplayed episodes"
+                            : "Open \(podcast.title), by \(podcast.publisher)")
+        .contextMenu {
+            Button("Mark All as Played", systemImage: "checkmark.circle") {
+                store.markAllPlayed(for: podcast)
+            }
+            Button("Unsubscribe", systemImage: "trash", role: .destructive, action: onUnsubscribe)
         }
     }
 }
@@ -170,13 +185,7 @@ struct PodcastDetail: View {
                 }
                 ForEach(visibleEpisodes) { episode in
                     NavigationLink { EpisodeDetail(episode: episode) } label: {
-                        VStack(alignment: .leading) {
-                            EpisodeRow(episode: episode)
-                            if episode.placement == .history {
-                                Text(episode.played ? "Played" : "Archived").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-
+                        EpisodeRow(episode: episode)
                     }
                     .contextMenu { EpisodeActions(episode: episode, inbox: episode.placement == .history || episode.placement == .inbox) }
                 }
@@ -317,6 +326,7 @@ struct SettingsView: View {
     @State private var exportDocument = OPMLDocument()
     @State private var opmlMessage: String?
     @AppStorage(DebugReporter.settingKey) private var shakeToDebug = false
+    @AppStorage(ChapterAutomation.settingKey) private var shortcutChapters = false
     var body: some View {
         NavigationStack {
             Form {
@@ -338,10 +348,19 @@ struct SettingsView: View {
                         Text(opmlMessage).font(.footnote).textSelection(.enabled)
                     }
                 }
-                Section("Chapters") {
+                Section {
                     Text("Speech between markers appears as numbered segments.")
                     Text("Apple Intelligence identifies Intro, Advert, Promotion and Outro markers on this iPhone. These are normally excluded from playback. Boundaries may be wrong; use Chapters to inspect or include individual markers.")
                     if let message = AIAvailability.message { Text(message).foregroundStyle(.secondary) }
+                    Toggle("Chapters from Shortcut", isOn: $shortcutChapters)
+                        .onChange(of: shortcutChapters) { _, enabled in
+                            AppLog.chapters.notice("Shortcut chapters \(enabled ? "enabled" : "disabled", privacy: .public)")
+                            if enabled { Task { await ChapterAutomation.requestAuthorization() } }
+                        }
+                } header: {
+                    Text("Chapters")
+                } footer: {
+                    Text("When on, downloads are transcribed on this iPhone but not classified. A silent “\(ChapterAutomation.notificationTitle)” notification, with the episode URL as its text, can run a Shortcuts automation that uses Get Transcript and Import Chapters. Allow notifications for this to work.")
                 }
                 Section {
                     Toggle("Shake to Debug", isOn: $shakeToDebug)

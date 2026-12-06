@@ -2,6 +2,7 @@ import BackgroundTasks
 import SwiftData
 import SwiftUI
 import UIKit
+import UserNotifications
 
 @main struct PodcastsApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -43,12 +44,18 @@ import UIKit
     }
 }
 
-@MainActor final class AppDelegate: NSObject, UIApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     static weak var store: AppStore?
     static var downloadCompletion: (() -> Void)?
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         BackgroundWork.register()
+        UNUserNotificationCenter.current().delegate = self
         return true
+    }
+    // Transcript Available notifications exist to trigger a Shortcuts automation, so keep them out of view.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
+        async -> UNNotificationPresentationOptions {
+        notification.request.content.categoryIdentifier == "chapterAutomation" ? [.list] : [.banner, .list]
     }
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {

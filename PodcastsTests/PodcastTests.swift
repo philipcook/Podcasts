@@ -1,6 +1,8 @@
 import AVFoundation
 import FoundationModels
+import Observation
 import SwiftData
+import UIKit
 import XCTest
 @testable import Podcasts
 
@@ -152,6 +154,52 @@ private actor RefreshLoader {
                         published: Date(timeIntervalSince1970: Double($0) * 86400), notes: "Notes")
         })
     }
+    func testShortcutChapterTextSnapsToTranscriptAndMapsMarkers() throws {
+        let transcript = [
+            TranscriptSegment(id: 0, start: 1.2, end: 29, text: "Sponsor"),
+            TranscriptSegment(id: 1, start: 30.4, end: 75, text: "Welcome"),
+            TranscriptSegment(id: 2, start: 75.5, end: 3700, text: "Story"),
+            TranscriptSegment(id: 3, start: 3725.9, end: 3790, text: "Bye")
+        ]
+        let text = """
+        Here are the chapters:
+        00:00 Advert: McMillan Darts
+        - **00:30** Intro
+        01:15 Listener Messages
+        1:02:05 Outro
+        """
+        let chapters = try ShortcutChapters.chapters(from: text, transcript: transcript, duration: 3800)
+        XCTAssertEqual(chapters.map(\.id), ["0-0", "1-1", "2-2", "3-3"])
+        XCTAssertEqual(chapters.map(\.kind), [.advert, .intro, .content, .outro])
+        XCTAssertEqual(chapters.map(\.start), [0, 30.4, 75.5, 3725.9])
+        XCTAssertEqual(chapters.map(\.end), [30.4, 75.5, 3725.9, 3800])
+        XCTAssertEqual(chapters.map(\.isIncluded), [false, false, true, false])
+        let groups = ChapterGroup.groups(for: chapters)
+        XCTAssertEqual(groups.map(\.displayTitle), ["Advert: McMillan Darts", "Intro", "Listener Messages", "Outro"])
+        XCTAssertEqual(ShortcutChapters.transcriptText(Array(transcript.suffix(1))), "62:05.900 Bye")
+        XCTAssertThrowsError(try ShortcutChapters.chapters(from: "No chapters", transcript: transcript, duration: 3800))
+        XCTAssertThrowsError(try ShortcutChapters.chapters(from: "70:00 Late", transcript: transcript, duration: 3800))
+    }
+    func testShortcutChapterImportRequiresMatchingTranscriptAndPersists() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let episode = try XCTUnwrap(store.episodes.first)
+        XCTAssertIdentical(try store.shortcutEpisode(for: URL(string: episode.enclosureURL)), episode)
+        episode.localFilename = "new.mp3"
+        episode.transcript = [TranscriptSegment(id: 0, start: 0, end: 60, text: "Hello"),
+                              TranscriptSegment(id: 1, start: 60, end: 120, text: "Sponsor")]
+        episode.transcriptMediaID = "old.mp3"
+        XCTAssertNil(store.shortcutTranscript(for: episode))
+        XCTAssertThrowsError(try store.importShortcutChapters("00:00 Topic", into: episode))
+        episode.transcriptMediaID = "new.mp3"
+        XCTAssertEqual(store.shortcutTranscript(for: episode), "00:00.000 Hello\n01:00.000 Sponsor")
+        try store.importShortcutChapters("00:00 Topic\n01:00 Advert: Brand", into: episode)
+        let reloaded = try AppStore(context: ModelContext(store.container))
+        let saved = try XCTUnwrap(reloaded.episodes.first(where: { $0.id == episode.id }))
+        XCTAssertTrue(saved.hasImportedChapters)
+        XCTAssertEqual(saved.analysisState, "Chapters ready")
+        XCTAssertEqual(saved.chapters.map(\.displayTitle), ["Topic", "Advert: Brand"])
+    }
     func testSubscriptionShowsUnplayedEpisodesAndRejectsDuplicate() throws {
         let store = try store()
         try store.subscribe(feed(), catalogID: 123)
@@ -161,6 +209,23 @@ private actor RefreshLoader {
         var alias = feed()
         alias.url = "https://example.com/alias"
         XCTAssertThrowsError(try store.subscribe(alias, catalogID: 123))
+    }
+    func testEditorialChapterSelectionPersistsForGroupMembers() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let episode = try XCTUnwrap(store.episodes.first)
+        episode.chapters = [
+            Chapter(id: "a", title: "First", start: 0, end: 10, isAdvertisement: false),
+            Chapter(id: "b", title: "Second", start: 12, end: 20, isAdvertisement: false),
+            Chapter(id: "c", title: "Unclassified", start: 20, end: 30, isAdvertisement: false, unclassified: true)
+        ]
+        let group = try XCTUnwrap(ChapterGroup.groups(for: episode.chapters).first)
+        store.setChapterIncluded(false, group: group, in: episode)
+        let reloaded = try AppStore(context: ModelContext(store.container))
+        let saved = try XCTUnwrap(reloaded.episodes.first(where: { $0.id == episode.id }))
+        XCTAssertEqual(saved.chapters.map(\.isIncluded), [false, false, true])
+        store.setChapterIncluded(true, group: group, in: episode)
+        XCTAssertTrue(episode.chapters.allSatisfy(\.isIncluded))
     }
     func testUnplayedCountAndUnsubscribeRemovePodcastAndEpisodes() throws {
         let store = try store()
@@ -178,6 +243,62 @@ private actor RefreshLoader {
         let reloaded = try AppStore(context: ModelContext(store.container))
         XCTAssertTrue(reloaded.podcasts.isEmpty)
         XCTAssertTrue(reloaded.episodes.isEmpty)
+    }
+    func testCachedUnplayedCountsFollowMembershipAndRepeatedPlayedChanges() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let podcast = try XCTUnwrap(store.podcasts.first)
+        XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 4)
+
+        var otherFeed = feed()
+        otherFeed.url = "https://example.com/other"
+        try store.subscribe(otherFeed)
+        let otherPodcast = try XCTUnwrap(store.podcasts.first { $0.id != podcast.id })
+        XCTAssertEqual(store.unplayedEpisodeCount(for: otherPodcast), 4)
+        XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 4)
+
+        let episode = try XCTUnwrap(store.episodes.first)
+        for _ in 0..<3 {
+            store.archive(episode, played: true)
+            XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 3)
+            XCTAssertEqual(store.unplayedEpisodeCount(for: otherPodcast), 4)
+            store.markUnplayed(episode)
+            XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 4)
+        }
+        episode.podcastID = otherPodcast.id
+        XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 3)
+        XCTAssertEqual(store.unplayedEpisodeCount(for: otherPodcast), 5)
+
+        store.episodes.removeAll { $0.id == episode.id }
+        XCTAssertEqual(store.unplayedEpisodeCount(for: otherPodcast), 4)
+        store.episodes.append(episode)
+        XCTAssertEqual(store.unplayedEpisodeCount(for: otherPodcast), 5)
+
+        try store.unsubscribe(otherPodcast)
+        XCTAssertEqual(store.unplayedEpisodeCount(for: otherPodcast), 0)
+        XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 3)
+        let reloaded = try AppStore(context: ModelContext(store.container))
+        XCTAssertEqual(reloaded.unplayedEpisodeCount(for: podcast), 3)
+    }
+    func testCachedUnplayedCountsDoNotInvalidateForPlaybackOrDownloadProgress() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let podcast = try XCTUnwrap(store.podcasts.first)
+        let episode = try XCTUnwrap(store.episodes.first)
+        XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 4)
+        let invalidated = expectation(description: "Unplayed counts remain cached")
+        invalidated.isInverted = true
+        withObservationTracking {
+            _ = store.unplayedEpisodeCount(for: podcast)
+        } onChange: {
+            invalidated.fulfill()
+        }
+
+        episode.progress = 120
+        episode.downloadProgress = 0.5
+        episode.placement = .queued
+        XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 4)
+        wait(for: [invalidated], timeout: 0.01)
     }
     func testMarkUnplayedResetsProgressAndPreservesHistory() throws {
         let store = try store()
@@ -616,6 +737,20 @@ private actor RefreshLoader {
 }
 
 final class DisplayAndChapterTests: XCTestCase {
+    func testArtworkIsDownsampledToDisplayedPixelSize() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let data = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 3000, height: 3000), format: format)
+            .jpegData(withCompressionQuality: 0.8) { context in
+                UIColor.red.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 3000, height: 3000))
+            })
+        let pixelSize = ArtworkCache.pixelSize(for: 110, scale: 3)
+        XCTAssertEqual(pixelSize, 384)
+        let image = try XCTUnwrap(ArtworkCache.downsample(data, pixelSize: pixelSize))
+        XCTAssertEqual(image.cgImage?.width, 384)
+        XCTAssertEqual(image.cgImage?.height, 384)
+    }
     func testRoundedDuration() {
         XCTAssertEqual(TimeText.roundedDuration(7919), "2h 12m")
         XCTAssertEqual(TimeText.roundedDuration(2009), "33m")
@@ -714,7 +849,7 @@ final class AnalysisPolicyTests: XCTestCase {
         XCTAssertNil(edges.repairing(repaired))
     }
 
-    func testNavigationCombinesEditorialAndDeclinedSpeechAcrossChunkBoundaries() {
+    func testNavigationSeparatesEditorialAndDeclinedSpeechAcrossChunkBoundaries() {
         let chapters = [
             Chapter(id: "a", title: "Opening story", start: 0, end: 20, isAdvertisement: false),
             Chapter(id: "b", title: "Not classified", start: 24, end: 40, isAdvertisement: false, unclassified: true),
@@ -723,9 +858,10 @@ final class AnalysisPolicyTests: XCTestCase {
             Chapter(id: "e", title: "Interview", start: 51, end: 90, isAdvertisement: false)
         ]
         let groups = ChapterGroup.groups(for: chapters)
-        XCTAssertEqual(groups.map(\.displayTitle), ["Segment 1", "Advert", "Segment 2"])
-        XCTAssertTrue(groups[0].containsUnclassifiedSpeech)
-        XCTAssertEqual(groups[1].memberIDs, ["c", "d"])
+        XCTAssertEqual(groups.map(\.displayTitle), ["Segment 1", "Segment 2", "Advert", "Segment 3"])
+        XCTAssertFalse(groups[0].containsUnclassifiedSpeech)
+        XCTAssertTrue(groups[1].containsUnclassifiedSpeech)
+        XCTAssertEqual(groups[2].memberIDs, ["c", "d"])
         XCTAssertNil(EpisodeRules.excludedChapter(at: 45.25, chapters: chapters, skipAds: true, bypassIDs: []))
         XCTAssertEqual(EpisodeRules.previousChapter(at: 54, chapters: chapters)?.id, "c")
     }
@@ -792,6 +928,27 @@ final class AnalysisPolicyTests: XCTestCase {
             XCTAssertEqual(excluded(at: 15, skipAds: false) == nil, kind == .advert)
         }
     }
+    func testExcludedEditorialChapterSkipsOnlyMatchingSpeech() {
+        var chapter = Chapter(id: "content", title: "Content", start: 0, end: 30, isAdvertisement: false)
+        let transcript = [
+            TranscriptSegment(id: 0, start: 2, end: 5, text: "First"),
+            TranscriptSegment(id: 1, start: 10, end: 15, text: "Second")
+        ]
+        XCTAssertTrue(chapter.isIncluded)
+        chapter.inclusionOverride = false
+        func excluded(at time: Double, bypass: Set<String> = [], speech: [TranscriptSegment]? = nil) -> Chapter? {
+            EpisodeRules.excludedChapter(at: time, chapters: [chapter], skipAds: true,
+                                         bypassIDs: bypass, transcript: speech ?? transcript)
+        }
+        XCTAssertNil(excluded(at: 1))
+        XCTAssertEqual(excluded(at: 3)?.end, 5)
+        XCTAssertNil(excluded(at: 7))
+        XCTAssertEqual(excluded(at: 12)?.end, 15)
+        XCTAssertNil(excluded(at: 12, bypass: [chapter.id]))
+        XCTAssertNil(excluded(at: 12, speech: []))
+        chapter.inclusionOverride = true
+        XCTAssertNil(excluded(at: 12))
+    }
     func testReconciliationProtectsEditorialSpeechFromSmallTimingOverlap() throws {
         let intro = Chapter(id: "intro", title: "Intro", start: 0, end: 10.03, isAdvertisement: false, marker: .intro)
         let content = Chapter(id: "topic", title: "Topic", start: 10, end: 20.03, isAdvertisement: false)
@@ -827,6 +984,29 @@ final class AnalysisPolicyTests: XCTestCase {
         XCTAssertEqual(passages.map(\.text), ["Hello world.", "Next"])
         XCTAssertEqual(passages.map(\.start), [1.25, 2.3])
         XCTAssertEqual(passages.map(\.end), [2.1, 3])
+    }
+}
+
+@MainActor
+final class TranscriptViewTests: XCTestCase {
+    func testEmptyTranscriptHasNoParagraphs() {
+        XCTAssertTrue(TranscriptView.paragraphs(from: []).isEmpty)
+    }
+
+    func testParagraphsPreserveSpeechAndTimestampsAcrossSliceBoundaries() {
+        for count in [1, 30, 31, 60, 61, 95] {
+            let transcript = (0..<count).map {
+                TranscriptSegment(id: $0 + 100, start: Double($0) * 2, end: Double($0) * 2 + 1,
+                                  text: "Speech \($0).")
+            }
+            let paragraphs = TranscriptView.paragraphs(from: transcript)
+            let starts = Array(stride(from: 0, to: count, by: 30))
+            XCTAssertEqual(paragraphs.map(\.id), starts)
+            XCTAssertEqual(paragraphs.map(\.start), starts.map { Double($0) * 2 })
+            XCTAssertEqual(paragraphs.map(\.end), starts.map { Double(min($0 + 30, count) - 1) * 2 + 1 })
+            XCTAssertEqual(paragraphs.map(\.text).joined(separator: " "),
+                           transcript.map(\.text).joined(separator: " "))
+        }
     }
 }
 
