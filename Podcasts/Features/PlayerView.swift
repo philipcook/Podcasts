@@ -43,9 +43,6 @@ struct PlayerView: View {
                         Button { destination = .episode } label: { Text(episode.title).font(.title2.bold()).multilineTextAlignment(.center) }
                             .buttonStyle(.plain)
                         Text(store.podcast(for: episode)?.title ?? "").foregroundStyle(.secondary)
-                        if playback.canSwitchToDownload(episode) {
-                            Button("Switch to Downloaded Audio") { playback.switchToDownload(episode) }
-                        }
                         if playback.loading { ProgressView("Loading audio…") }
                         VStack {
                             Slider(value: Binding(get: { scrubPosition ?? playback.position }, set: { scrubPosition = $0 }),

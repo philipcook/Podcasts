@@ -114,14 +114,10 @@ import UIKit
         guard episode.id == loadedID else { return episode.playbackProgress }
         return EpisodePlaybackProgress(elapsed: position, duration: duration)
     }
-    func canSwitchToDownload(_ episode: Episode) -> Bool {
+    func downloadCompleted(for episode: Episode) {
         guard episode.id == loadedID, let local = store?.audioURL(episode),
-              let asset = player.currentItem?.asset as? AVURLAsset else { return false }
-        return asset.url != local
-    }
-    func switchToDownload(_ episode: Episode) {
-        guard canSwitchToDownload(episode) else { return }
-        let autoplay = playing
+              let asset = player.currentItem?.asset as? AVURLAsset, asset.url != local else { return }
+        let autoplay = playing || (loading && playWhenReady)
         pause()
         load(episode, autoplay: autoplay)
     }

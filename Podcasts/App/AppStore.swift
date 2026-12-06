@@ -556,6 +556,7 @@ import UIKit
             episode.pendingGeneration = previouslyPending
             throw error
         }
+        playback.downloadCompleted(for: episode)
         return true
     }
     func downloadFailed(id: UUID, token: String, error: Error) {
