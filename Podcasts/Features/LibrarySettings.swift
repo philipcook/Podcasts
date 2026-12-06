@@ -2,7 +2,7 @@ import SwiftUI
 
 struct LibraryView: View {
     @Environment(AppStore.self) private var store
-    private let columns = [GridItem(.adaptive(minimum: 140), spacing: 16)]
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -90,6 +90,9 @@ struct PodcastSettings: View {
                 Toggle("Auto Download", isOn: $podcast.autoDownload).onChange(of: podcast.autoDownload) { store.settingsChanged() }
             } footer: { Text("Automatically download active episodes. Completed downloads are queued for transcription and chapter generation.") }
             Section("Playback") {
+                Toggle("Skip Ads", isOn: $podcast.skipAds).onChange(of: podcast.skipAds) { store.settingsChanged() }
+                Text("AI-identified sponsor and ad breaks are skipped only when playing the exact downloaded audio analyzed. Open Chapters to inspect or replay skipped sections.")
+                    .font(.caption).foregroundStyle(.secondary)
                 LabeledContent("Skip First (seconds)") {
                     TextField("0", text: $firstText).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
                         .accessibilityLabel("Skip First")
@@ -170,7 +173,7 @@ struct SettingsView: View {
                 Section("Chapter Prompt") {
                     TextEditor(text: $prompt).frame(minHeight: 200).accessibilityLabel("Chapter Prompt")
                         .onChange(of: prompt) { saved = false }
-                    Text("\(prompt.count) / 1,200 characters").font(.caption).foregroundStyle(.secondary)
+                    Text("\(prompt.count) / 5,000 characters").font(.caption).foregroundStyle(.secondary)
                     Button("Save Prompt") {
                         do {
                             try ChapterPrompt.validate(prompt)
@@ -184,7 +187,7 @@ struct SettingsView: View {
                 }
                 Section {
                     Text("The initial text is a starter prompt. Replace it with your preferred prompt. Existing chapters change only when regenerated.")
-                    Text("Apple Speech transcribes downloaded audio. Apple Intelligence generates topic and sponsor/ad chapters on this iPhone. Generated boundaries may be wrong; inspect chapters or disable ad skipping in the player.")
+                    Text("Apple Speech transcribes downloaded audio. Apple Intelligence generates topic and sponsor/ad chapters on this iPhone. Generated boundaries may be wrong; inspect chapters or disable ad skipping in podcast settings.")
                     if let message = AIAvailability.message { Text(message).foregroundStyle(.secondary) }
                 }
                 Section("About") { Text(Branding.name) }

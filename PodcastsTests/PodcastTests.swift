@@ -10,46 +10,92 @@ final class FeedTests: XCTestCase {
         <channel><title>Test &amp; Show</title><itunes:author>Publisher</itunes:author>
         <itunes:image href="/show.jpg"/><language>en-GB</language>
         <item><title>Older</title><guid>old</guid><pubDate>Fri, 04 Dec 2026 09:00:00 +0000</pubDate>
-        <enclosure url="https://example.com/old.mp3" type="audio/mpeg"/><itunes:image href="https://example.com/episode.jpg"/></item>
+        <enclosure url="https://example.com/old.mp3" type="audio/mpeg" length="-1"/><itunes:image href="https://example.com/episode.jpg"/></item>
         <item><title>Latest</title><guid>latest</guid><pubDate>Sat, 05 Dec 2026 09:00:00 +0000</pubDate>
         <itunes:duration>1:02:03</itunes:duration><description>Short</description>
         <content:encoded><![CDATA[<p>Full notes &amp; links</p>]]></content:encoded>
-        <enclosure url="/latest.mp3" type="audio/mpeg"/></item></channel></rss>
+        <enclosure url="/latest.mp3" type="audio/mpeg" length="143000000"/></item></channel></rss>
         """.utf8), url: URL(string: "https://example.com/rss.xml")!)
         XCTAssertEqual(feed.title, "Test & Show")
         XCTAssertEqual(feed.artworkURL, "https://example.com/show.jpg")
         XCTAssertEqual(feed.publisher, "Publisher")
         XCTAssertEqual(feed.episodes.map(\.key), ["latest", "old"])
         XCTAssertEqual(feed.episodes.first?.duration, 3723)
+        XCTAssertEqual(feed.episodes.first?.fileSize, 143_000_000)
+        XCTAssertNil(feed.episodes.last?.fileSize)
         XCTAssertEqual(feed.episodes.first?.enclosureURL, "https://example.com/latest.mp3")
         XCTAssertEqual(feed.episodes.first?.notes, "<p>Full notes &amp; links</p>")
     }
-    func testRejectsNonPodcastAndInsecureAudio() {
+    func testRejectsNonPodcastAndUnsupportedAudio() {
         for xml in [
             "<html><title>Not RSS</title></html>",
             "<rss><channel><title>No Audio</title><item><title>Video</title><enclosure url=\"https://example.com/a.mp4\" type=\"video/mp4\"/></item></channel></rss>",
-            "<rss><channel><title>Insecure</title><item><title>Audio</title><enclosure url=\"http://example.com/a.mp3\" type=\"audio/mpeg\"/></item></channel></rss>",
             "<rss><channel>"
         ] {
             XCTAssertThrowsError(try RSSReader.parse(Data(xml.utf8), url: URL(string: "https://example.com/rss")!))
         }
     }
-    func testCanonicalURLPreservesQueryAndRejectsCredentials() throws {
+    func testRSSParsesHTTPFeedAndAudio() throws {
+        let feed = try RSSReader.parse(Data("""
+        <rss><channel><title>HTTP Show</title>
+        <item><title>Episode</title><enclosure url="/episode.mp3" type="audio/mpeg"/></item>
+        </channel></rss>
+        """.utf8), url: URL(string: "http://example.com/rss.xml")!)
+        XCTAssertEqual(feed.url, "http://example.com/rss.xml")
+        XCTAssertEqual(feed.episodes.first?.enclosureURL, "http://example.com/episode.mp3")
+    }
+    func testCanonicalURLPreservesSchemeAndQueryAndRejectsCredentials() throws {
         XCTAssertEqual(try FeedService.canonicalURL(" HTTPS://Example.COM:443/feed?token=abc#fragment ").absoluteString,
                        "https://example.com/feed?token=abc")
+        XCTAssertEqual(try FeedService.canonicalURL(" HTTP://Example.COM:80/feed#fragment ").absoluteString,
+                       "http://example.com/feed")
         XCTAssertThrowsError(try FeedService.canonicalURL("https://user:password@example.com/rss"))
-        XCTAssertThrowsError(try FeedService.canonicalURL("http://example.com/rss"))
+        XCTAssertThrowsError(try FeedService.canonicalURL("ftp://example.com/rss"))
+        XCTAssertTrue(FeedService.allowsRedirect(from: URL(string: "http://example.com/feed"),
+                                                 to: URL(string: "https://example.com/feed")))
+        XCTAssertFalse(FeedService.allowsRedirect(from: URL(string: "https://example.com/feed"),
+                                                  to: URL(string: "http://example.com/feed")))
         XCTAssertNil(RSSReader.parseDuration("bad:12"))
         XCTAssertNil(RSSReader.parseDuration("-1"))
     }
 }
 
+private actor RefreshLoader {
+    private let feed: PodcastFeed
+    private let fail: Bool
+    private let delay: Duration
+    private(set) var calls = 0
+
+    init(feed: PodcastFeed, fail: Bool = false, delay: Duration = .zero) {
+        self.feed = feed
+        self.fail = fail
+        self.delay = delay
+    }
+
+    func load(_ url: String) async throws -> PodcastFeed {
+        calls += 1
+        try await Task.sleep(for: delay)
+        if fail { throw AppFailure.message("Feed unavailable") }
+        return feed
+    }
+}
+
 @MainActor final class LibraryTests: XCTestCase {
+    private var defaultsDomains: [String] = []
+
+    override func tearDown() {
+        for domain in defaultsDomains { UserDefaults.standard.removePersistentDomain(forName: domain) }
+        defaultsDomains = []
+        super.tearDown()
+    }
+
     private func store() throws -> AppStore {
+        let domain = "PodcastsTests.refresh.\(UUID().uuidString)"
+        defaultsDomains.append(domain)
         let container = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self),
                                            migrationPlan: LibraryMigration.self,
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        return try AppStore(context: container.mainContext)
+        return try AppStore(context: container.mainContext, refreshDefaults: UserDefaults(suiteName: domain)!)
     }
     private func feed() -> PodcastFeed {
         PodcastFeed(url: "https://example.com/rss", title: "Show", publisher: "Publisher", language: "en",
@@ -67,6 +113,174 @@ final class FeedTests: XCTestCase {
         var alias = feed()
         alias.url = "https://example.com/alias"
         XCTAssertThrowsError(try store.subscribe(alias, catalogID: 123))
+    }
+    func testRefreshIsHourlyIncludingAcrossStoreRecreation() async throws {
+        let store = try store()
+        let feed = feed()
+        try store.subscribe(feed)
+        let loader = RefreshLoader(feed: feed)
+        let start = Date()
+        await store.refreshFeeds(now: start) { try await loader.load($0) }
+        let firstCount = await loader.calls
+        XCTAssertEqual(firstCount, 1)
+        XCTAssertEqual(store.nextRefreshDate, start.addingTimeInterval(3600))
+        let reloaded = try AppStore(context: ModelContext(store.container),
+                                   refreshDefaults: UserDefaults(suiteName: defaultsDomains[0])!)
+        reloaded.refresh()
+        XCTAssertFalse(reloaded.refreshing)
+        await reloaded.refreshFeeds(now: start.addingTimeInterval(3599)) { try await loader.load($0) }
+        let throttledCount = await loader.calls
+        XCTAssertEqual(throttledCount, 1)
+        await reloaded.refreshFeeds(now: start.addingTimeInterval(3600)) { try await loader.load($0) }
+        let hourlyCount = await loader.calls
+        XCTAssertEqual(hourlyCount, 2)
+    }
+    func testFailedRefreshIsAlsoThrottledAndClearsBusyState() async throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let loader = RefreshLoader(feed: feed(), fail: true)
+        let start = Date()
+        await store.refreshFeeds(now: start) { try await loader.load($0) }
+        XCTAssertFalse(store.refreshing)
+        XCTAssertNotNil(store.errorMessage)
+        await store.refreshFeeds(now: start.addingTimeInterval(1800)) { try await loader.load($0) }
+        let count = await loader.calls
+        XCTAssertEqual(count, 1)
+    }
+    func testRefreshUpdatesMetadataWithoutReplacingCurrentMediaOrPlaybackState() async throws {
+        let store = try store()
+        let original = feed()
+        try store.subscribe(original)
+        let current = try XCTUnwrap(store.inbox.first)
+        current.placement = .current
+        current.progress = 42
+        let archived = try XCTUnwrap(store.episodes.first { $0.identity.hasSuffix("|0") })
+        archived.played = true
+        archived.progress = 60
+        var updated = original
+        updated.episodes[0].enclosureURL = "https://example.com/replaced.mp3"
+        updated.episodes[3].title = "Updated title"
+        updated.episodes[3].fileSize = 5000
+        let loader = RefreshLoader(feed: updated)
+        await store.refreshFeeds { try await loader.load($0) }
+        XCTAssertEqual(current.enclosureURL, original.episodes[0].enclosureURL)
+        XCTAssertEqual(current.placement, .current)
+        XCTAssertEqual(current.progress, 42)
+        XCTAssertEqual(archived.placement, .history)
+        XCTAssertTrue(archived.played)
+        XCTAssertEqual(archived.progress, 60)
+        XCTAssertEqual(archived.title, "Updated title")
+        XCTAssertEqual(archived.fileSize, 5000)
+    }
+    func testConcurrentRefreshCallersWaitForTheSameJob() async throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let loader = RefreshLoader(feed: feed(), delay: .milliseconds(40))
+        let first = Task { await store.refreshFeeds { try await loader.load($0) } }
+        while !store.refreshing { await Task.yield() }
+        await store.refreshFeeds { try await loader.load($0) }
+        XCTAssertFalse(store.refreshing)
+        await first.value
+        let count = await loader.calls
+        XCTAssertEqual(count, 1)
+    }
+    func testCancellationStopsRefreshWithoutErrorOrImmediateRetry() async throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let loader = RefreshLoader(feed: feed(), delay: .seconds(60))
+        let work = Task { await store.refreshFeeds { try await loader.load($0) } }
+        while await loader.calls == 0 { await Task.yield() }
+        work.cancel()
+        await work.value
+        XCTAssertFalse(store.refreshing)
+        XCTAssertNil(store.errorMessage)
+        await store.refreshFeeds { try await loader.load($0) }
+        let count = await loader.calls
+        XCTAssertEqual(count, 1)
+    }
+    func testLargeRefreshYieldsToUIAndPreservesUserChangesAndPersistsEpisodes() async throws {
+        let store = try store()
+        let originalFeed = feed()
+        try store.subscribe(originalFeed)
+        let existing = try XCTUnwrap(store.inbox.first)
+        existing.progress = 42
+        var updated = originalFeed
+        updated.episodes += (4..<1004).map {
+            FeedEpisode(key: "\($0)", title: "Episode \($0)", enclosureURL: "https://example.com/\($0).mp3",
+                        published: Date(timeIntervalSince1970: Double($0) * 86400), notes: "New notes")
+        }
+        // Repeated GUIDs must not create duplicate models, including within a batch.
+        updated.episodes.append(updated.episodes[50])
+        let loader = RefreshLoader(feed: updated)
+        var uiTurns = 0
+        let work = Task { await store.refreshFeeds { try await loader.load($0) } }
+        while !store.refreshing { await Task.yield() }
+        while store.refreshing {
+            try await Task.sleep(for: .milliseconds(1))
+            uiTurns += 1
+            if uiTurns == 1 { store.enqueue(existing, first: true) }
+        }
+        await work.value
+        XCTAssertGreaterThan(uiTurns, 5)
+        XCTAssertEqual(store.episodes.count, 1004)
+        XCTAssertEqual(store.queue.map(\.id), [existing.id])
+        XCTAssertEqual(existing.progress, 42)
+        XCTAssertNil(store.errorMessage)
+        let reloaded = try AppStore(context: ModelContext(store.container))
+        XCTAssertEqual(reloaded.episodes.count, 1004)
+        XCTAssertEqual(reloaded.queue.map(\.id), [existing.id])
+    }
+    func testReimportingOPMLSkipsExistingFeedsAndPreservesTheirState() async throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let existing = try XCTUnwrap(store.podcasts.first)
+        existing.title = "My Show Name"
+        existing.skipAds = false
+        let originalEpisodes = store.episodes.count
+        try store.save()
+
+        var missingFeed = feed()
+        missingFeed.url = "http://example.com/missing"
+        missingFeed.title = "New Show"
+        let opml = Data("""
+        <opml><body>
+          <outline text="Show" type="rss" xmlUrl="HTTPS://EXAMPLE.COM:443/rss#old"/>
+          <outline text="Show again" type="rss" xmlUrl="https://example.com/rss"/>
+          <outline text="New show" type="rss" xmlUrl="http://example.com/missing"/>
+          <outline text="New show again" type="rss" xmlUrl="http://example.com/missing"/>
+        </body></opml>
+        """.utf8)
+        var loadedURLs: [String] = []
+        let result = try await store.importOPML(opml) { url in
+            loadedURLs.append(url)
+            return missingFeed
+        }
+
+        XCTAssertEqual(result.imported, 1)
+        XCTAssertEqual(result.skipped, 3)
+        XCTAssertTrue(result.failures.isEmpty)
+        XCTAssertEqual(loadedURLs, ["http://example.com/missing"])
+        XCTAssertEqual(store.podcasts.count, 2)
+        let preserved = try XCTUnwrap(store.podcasts.first { $0.id == existing.id })
+        XCTAssertEqual(preserved.title, "My Show Name")
+        XCTAssertFalse(preserved.skipAds)
+        XCTAssertEqual(store.episodes.count, originalEpisodes + missingFeed.episodes.count)
+    }
+    func testPodcastAdSettingsAndEpisodeSizePersistIndependently() throws {
+        let store = try store()
+        var firstFeed = feed()
+        firstFeed.episodes[0].fileSize = 4_000_000
+        try store.subscribe(firstFeed)
+        var secondFeed = feed()
+        secondFeed.url = "https://example.com/other"
+        try store.subscribe(secondFeed)
+        store.podcasts[0].skipAds = false
+        store.podcasts[1].skipAds = true
+        try store.save()
+        let reloaded = try AppStore(context: ModelContext(store.context.container))
+        XCTAssertEqual(reloaded.podcasts.first { $0.feedURL == firstFeed.url }?.skipAds, false)
+        XCTAssertEqual(reloaded.podcasts.first { $0.feedURL == secondFeed.url }?.skipAds, true)
+        XCTAssertEqual(reloaded.episodes.first { $0.identity == store.episodes[0].identity }?.fileSize, 4_000_000)
     }
     func testQueueActionsDeduplicateReorderAndPersist() throws {
         let store = try store()
@@ -203,6 +417,31 @@ final class FeedTests: XCTestCase {
         XCTAssertEqual(reloaded.inbox.first?.transcript, episode.transcript)
         XCTAssertEqual(reloaded.inbox.first?.chapters, episode.chapters)
         XCTAssertEqual(reloaded.inbox.first?.pendingGeneration, true)
+    }
+}
+
+final class DisplayAndChapterTests: XCTestCase {
+    func testRoundedDuration() {
+        XCTAssertEqual(TimeText.roundedDuration(7919), "2h 12m")
+        XCTAssertEqual(TimeText.roundedDuration(2009), "33m")
+        XCTAssertEqual(TimeText.roundedDuration(2010), "34m")
+        XCTAssertEqual(TimeText.roundedDuration(3599), "1h")
+        XCTAssertEqual(TimeText.roundedDuration(nil), "Duration unknown")
+        XCTAssertEqual(TimeText.roundedDuration(.infinity), "Duration unknown")
+        XCTAssertEqual(FileSizeText.format(143_400_000), "143 MB")
+        XCTAssertEqual(FileSizeText.format(4_600_000), "5 MB")
+    }
+
+    func testPreviousChapterUsesPreviousBoundary() {
+        let chapters = [
+            Chapter(id: "0", title: "First", start: 0, end: 30, isAdvertisement: false),
+            Chapter(id: "1", title: "Ad", start: 30, end: 60, isAdvertisement: true),
+            Chapter(id: "2", title: "Last", start: 60, end: 90, isAdvertisement: false)
+        ]
+        XCTAssertEqual(EpisodeRules.previousChapter(at: 75, chapters: chapters)?.id, "1")
+        XCTAssertEqual(EpisodeRules.previousChapter(at: 60, chapters: chapters)?.id, "1")
+        XCTAssertEqual(EpisodeRules.previousChapter(at: 10, chapters: chapters)?.id, "0")
+        XCTAssertNil(EpisodeRules.previousChapter(at: 10, chapters: []))
     }
 }
 

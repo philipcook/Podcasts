@@ -96,7 +96,6 @@ struct QueueView: View {
                             .accessibilityAction(named: "Move later") { store.move(episode, by: 1) }
                     }
                     .onMove { store.reorder(from: $0, to: $1) }
-                    if store.queue.isEmpty { Text("Add episodes with Play Next or Play Last.").foregroundStyle(.secondary) }
                 }
             }
             .environment(\.editMode, .constant(.active))
@@ -113,8 +112,9 @@ struct InboxView: View {
     var body: some View {
         NavigationStack {
             List(store.inbox) { episode in
-                NavigationLink { EpisodeDetail(episode: episode) } label: { EpisodeRow(episode: episode) }
+                NavigationLink { EpisodeDetail(episode: episode) } label: { EpisodeRow(episode: episode, inbox: true) }
                     .contextMenu { EpisodeActions(episode: episode, inbox: true) }
+                    .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
             }
             .overlay {
                 if store.inbox.isEmpty {

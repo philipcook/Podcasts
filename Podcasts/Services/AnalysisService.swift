@@ -35,8 +35,8 @@ enum ChapterPrompt {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AppFailure.message("Enter a chapter prompt in Settings before generating chapters.")
         }
-        guard text.count <= 1200 else {
-            throw AppFailure.message("Keep the chapter prompt within 1,200 characters to leave room for the transcript.")
+        guard text.count <= 5000 else {
+            throw AppFailure.message("Keep the chapter prompt within 5,000 characters to leave room for the transcript.")
         }
     }
 }

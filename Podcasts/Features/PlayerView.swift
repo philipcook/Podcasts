@@ -55,25 +55,30 @@ struct PlayerView: View {
                                 Text("-" + TimeText.clock(max(0, playback.duration - (scrubPosition ?? playback.position))))
                             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
-                        HStack(spacing: 30) {
+                        HStack(spacing: 0) {
+                            Button { playback.previousChapter() } label: { Image(systemName: "backward.end.fill").font(.title2) }
+                                .accessibilityLabel("Previous chapter")
+                                .disabled(!playback.canUseTimeline(for: episode) || episode.chapters.isEmpty)
+                                .frame(maxWidth: .infinity)
                             Button { playback.skip(-30) } label: { Image(systemName: "gobackward.30").font(.largeTitle) }
                                 .accessibilityLabel("Rewind 30 seconds")
+                                .frame(maxWidth: .infinity)
                             Button { playback.toggle() } label: {
                                 Image(systemName: playback.playing ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 72))
                             }.accessibilityLabel(playback.playing ? "Pause" : "Play")
+                                .frame(maxWidth: .infinity)
                             Button { playback.skip(60) } label: { Image(systemName: "goforward.60").font(.largeTitle) }
                                 .accessibilityLabel("Forward 60 seconds")
+                                .frame(maxWidth: .infinity)
                             Button { playback.next() } label: { Image(systemName: "forward.end.fill").font(.title2) }
                                 .accessibilityLabel("Next episode")
-                        }.buttonStyle(.plain)
+                                .frame(maxWidth: .infinity)
+                        }.frame(maxWidth: .infinity).buttonStyle(.plain)
                         HStack(spacing: 24) {
                             Button { destination = .chapters } label: { Label("Chapters", systemImage: "list.bullet.rectangle") }
                             Button { destination = .transcript } label: { Label("Transcript", systemImage: "text.bubble") }
                             Button { destination = .queue } label: { Label("Up Next", systemImage: "list.bullet") }
                         }.font(.subheadline).buttonStyle(.plain)
-                        Toggle("Skip Ads", isOn: $playback.skipAds)
-                        Text("AI-identified sponsor and ad breaks are skipped only when playing the exact downloaded audio analyzed. Open Chapters to inspect or replay skipped sections.")
-                            .font(.caption).foregroundStyle(.secondary)
                         AnalysisStatus(episode: episode).frame(maxWidth: .infinity, alignment: .leading)
                     }.padding()
                 }

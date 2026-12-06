@@ -8,9 +8,6 @@ import UIKit
     private(set) var position: Double = 0
     private(set) var duration: Double = 0
     private(set) var loading = false
-    var skipAds: Bool = UserDefaults.standard.object(forKey: "skipAds") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(skipAds, forKey: "skipAds") }
-    }
     @ObservationIgnored private weak var store: AppStore?
     @ObservationIgnored private let player = AVPlayer()
     @ObservationIgnored private var timeObserver: Any?
@@ -40,6 +37,7 @@ import UIKit
         loadTask?.cancel()
     }
     func restore() {
+        guard loadedID == nil else { return }
         if let episode = store?.current { load(episode, autoplay: false) }
     }
     func load(_ episode: Episode, autoplay: Bool) {
@@ -152,6 +150,11 @@ import UIKit
         }
     }
     func skip(_ offset: Double) { seek(position + offset) }
+    func previousChapter() {
+        guard let episode = store?.current, canUseTimeline(for: episode),
+              let chapter = EpisodeRules.previousChapter(at: position, chapters: episode.chapters) else { return }
+        seek(chapter.start, replayAd: chapter.isAdvertisement ? chapter : nil)
+    }
     func next() { store?.completeCurrent() }
     func canUseTimeline(for episode: Episode) -> Bool {
         usesAnalyzedAudio && loadedID == episode.id
@@ -179,7 +182,7 @@ import UIKit
             return
         }
         if let ad = EpisodeRules.ad(at: position, chapters: episode.chapters,
-                                    enabled: skipAds && usesAnalyzedAudio, bypassID: bypassAdID) {
+                                    enabled: (store?.podcast(for: episode)?.skipAds ?? true) && usesAnalyzedAudio, bypassID: bypassAdID) {
             seek(ad.end)
             return
         }

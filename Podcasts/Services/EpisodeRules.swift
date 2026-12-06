@@ -33,4 +33,10 @@ enum EpisodeRules {
             $0.isAdvertisement && $0.id != bypassID && time >= $0.start && time < $0.end
         }
     }
+
+    static func previousChapter(at time: Double, chapters: [Chapter]) -> Chapter? {
+        let ordered = chapters.sorted { $0.start < $1.start }
+        guard let current = ordered.lastIndex(where: { $0.start <= time }) else { return ordered.first }
+        return ordered[max(0, current - 1)]
+    }
 }

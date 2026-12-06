@@ -6,6 +6,7 @@ struct FeedEpisode: Sendable {
     var enclosureURL: String
     var published: Date
     var duration: Double?
+    var fileSize: Int64? = nil
     var notes: String
 }
 
@@ -27,29 +28,46 @@ struct CatalogPodcast: Decodable, Identifiable, Sendable {
     var id: Int { collectionId }
 }
 
-final class SecureRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class PodcastRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(task.countOfBytesReceived < 8_000_000 &&
-                          task.currentRequest?.url?.scheme == "https" &&
-                          request.url?.scheme == "https" ? request : nil)
+                          FeedService.allowsRedirect(from: task.currentRequest?.url, to: request.url) ? request : nil)
     }
 }
 
 enum FeedService {
+    static func isSupportedURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme),
+              let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil else { return false }
+        return true
+    }
+
+    static func allowsRedirect(from source: URL?, to destination: URL?) -> Bool {
+        guard let source, let destination,
+              isSupportedURL(source), isSupportedURL(destination) else { return false }
+        return source.scheme?.lowercased() != "https" || destination.scheme?.lowercased() == "https"
+    }
+
     static func canonicalURL(_ input: String) throws -> URL {
+        let error = AppFailure.message("Enter a valid HTTP or HTTPS podcast feed URL.")
         guard var components = URLComponents(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
-              components.scheme?.lowercased() == "https",
+              let scheme = components.scheme?.lowercased(),
+              ["http", "https"].contains(scheme),
               let host = components.host, !host.isEmpty,
               components.user == nil, components.password == nil else {
-            throw AppFailure.message("Enter a valid HTTPS podcast feed URL. Insecure HTTP feeds are not supported.")
+            throw error
         }
-        components.scheme = "https"
+        components.scheme = scheme
         components.host = host.lowercased()
         components.fragment = nil
-        if components.port == 443 { components.port = nil }
+        if (scheme == "https" && components.port == 443) || (scheme == "http" && components.port == 80) {
+            components.port = nil
+        }
         if components.path.isEmpty { components.path = "/" }
         guard let url = components.url else { throw AppFailure.message("The feed URL is invalid.") }
         return url
@@ -64,14 +82,14 @@ enum FeedService {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 60
-        let session = URLSession(configuration: configuration, delegate: SecureRedirects(), delegateQueue: nil)
+        let session = URLSession(configuration: configuration, delegate: PodcastRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: url)
         request.setValue("application/rss+xml, application/xml, application/json, text/xml", forHTTPHeaderField: "Accept")
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-              let finalURL = response.url, finalURL.scheme == "https" else {
-            throw AppFailure.message("The server did not return a successful HTTPS response.")
+              let finalURL = response.url, isSupportedURL(finalURL) else {
+            throw AppFailure.message("The server did not return a successful HTTP or HTTPS response.")
         }
         guard response.expectedContentLength <= maximumBytes else {
             throw AppFailure.message("The server response is too large.")
@@ -86,11 +104,17 @@ enum FeedService {
     }
 
     static func load(_ input: String) async throws -> PodcastFeed {
-        let url = try canonicalURL(input)
-        let (data, finalURL) = try await fetchData(url)
-        return try await Task.detached {
-            try RSSReader.parse(data, url: finalURL)
-        }.value
+        let work = Task.detached(priority: .utility) {
+            let url = try canonicalURL(input)
+            let (data, finalURL) = try await fetchData(url)
+            try Task.checkCancellation()
+            return try RSSReader.parse(data, url: finalURL)
+        }
+        return try await withTaskCancellationHandler {
+            try await work.value
+        } onCancel: {
+            work.cancel()
+        }
     }
 
     static func search(_ query: String) async throws -> [CatalogPodcast] {
@@ -125,14 +149,17 @@ final class RSSReader: NSObject, XMLParserDelegate {
         let parser = XMLParser(data: data)
         parser.shouldResolveExternalEntities = false
         parser.delegate = reader
-        guard parser.parse(), reader.parseError == nil, reader.sawRSS, reader.sawChannel else {
+        let parsed = parser.parse()
+        try Task.checkCancellation()
+        guard parsed, reader.parseError == nil, reader.sawRSS, reader.sawChannel else {
             throw reader.parseError ?? parser.parserError ?? AppFailure.message("This URL is not a valid RSS podcast feed.")
         }
         let title = reader.channel["title"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !title.isEmpty else { throw AppFailure.message("The feed has no podcast title.") }
-        let episodes = reader.items.compactMap { fields -> FeedEpisode? in
+        let episodes = try reader.items.compactMap { fields -> FeedEpisode? in
+            try Task.checkCancellation()
             guard let rawURL = fields["enclosure"], let audio = URL(string: rawURL, relativeTo: url)?.absoluteURL,
-                  audio.scheme == "https" else { return nil }
+                  FeedService.isSupportedURL(audio) else { return nil }
             let mime = fields["mime"] ?? ""
             guard mime.hasPrefix("audio/") ||
                     ["mp3", "m4a", "aac", "wav", "aiff", "flac", "ogg"].contains(audio.pathExtension.lowercased()) else { return nil }
@@ -142,10 +169,11 @@ final class RSSReader: NSObject, XMLParserDelegate {
             return FeedEpisode(key: key, title: title, enclosureURL: audio.absoluteString,
                                published: parseDate(fields["pubdate"]) ?? .distantPast,
                                duration: parseDuration(fields["itunes:duration"]),
+                               fileSize: fields["length"].flatMap(Int64.init).flatMap { $0 > 0 ? $0 : nil },
                                notes: fields["content:encoded"] ?? fields["description"] ?? "")
         }.sorted { $0.published > $1.published }
         guard !episodes.isEmpty else {
-            throw AppFailure.message("This feed has no supported HTTPS audio episodes.")
+            throw AppFailure.message("This feed has no supported HTTP or HTTPS audio episodes.")
         }
         let artwork = reader.channel["artwork"] ?? reader.channel["url"]
         return PodcastFeed(url: try FeedService.canonicalURL(url.absoluteString).absoluteString,
@@ -157,6 +185,7 @@ final class RSSReader: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
                 qualifiedName qName: String?, attributes attributeDict: [String: String]) {
+        guard !Task.isCancelled else { parser.abortParsing(); return }
         let name = elementName.lowercased()
         if stack.isEmpty { sawRSS = name == "rss" }
         if name == "channel", stack.last == "rss" { sawChannel = true }
@@ -166,6 +195,7 @@ final class RSSReader: NSObject, XMLParserDelegate {
         if name == "enclosure", item != nil {
             item?["enclosure"] = attributeDict["url"]
             item?["mime"] = attributeDict["type"]?.lowercased()
+            item?["length"] = attributeDict["length"]
         }
         if name == "itunes:image", item == nil { channel["artwork"] = attributeDict["href"] }
     }

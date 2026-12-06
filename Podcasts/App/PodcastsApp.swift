@@ -91,7 +91,7 @@ import UIKit
         do {
             if AppDelegate.store?.podcasts.isEmpty == false {
                 let refresh = BGAppRefreshTaskRequest(identifier: refreshID)
-                refresh.earliestBeginDate = Date(timeIntervalSinceNow: 3600)
+                refresh.earliestBeginDate = max(.now, AppDelegate.store?.nextRefreshDate ?? .now)
                 try BGTaskScheduler.shared.submit(refresh)
             }
             if AppDelegate.store?.episodes.contains(where: { $0.pendingGeneration }) == true {
@@ -117,6 +117,7 @@ import UIKit
             let episode = Episode(podcastID: podcast.id, identity: "fixture-\(index)", title: "Episode \(index + 1)",
                                   enclosureURL: "https://example.com/\(index).mp3", published: Date(timeIntervalSince1970: Double(index) * 86400),
                                   duration: 1800, notes: "<p>Episode show notes.</p>")
+            episode.fileSize = 4_000_000
             episode.placement = index == 0 ? .current : index == 1 ? .queued : .inbox
             store.context.insert(episode)
             store.episodes.append(episode)

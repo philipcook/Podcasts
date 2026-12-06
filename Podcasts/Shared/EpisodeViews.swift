@@ -24,12 +24,23 @@ struct PodcastArtwork: View {
 struct EpisodeRow: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
+    var inbox: Bool = false
     var body: some View {
         HStack(spacing: 12) {
             PodcastArtwork(url: store.podcast(for: episode)?.artworkURL, size: 56)
             VStack(alignment: .leading, spacing: 4) {
                 Text(episode.title).font(.headline).lineLimit(2)
-                Text(TimeText.remaining(episode)).font(.subheadline).foregroundStyle(.secondary)
+                if inbox {
+                    HStack(spacing: 4) {
+                        Text(TimeText.roundedDuration(episode.duration))
+                        if let size = episode.fileSize, size > 0 {
+                            Text("•")
+                            Text(FileSizeText.format(size))
+                        }
+                    }.font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    Text(TimeText.remaining(episode)).font(.subheadline).foregroundStyle(.secondary)
+                }
                 Text(store.podcast(for: episode)?.title ?? "Podcast").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 if episode.downloadState == "Downloading" {
                     ProgressView(value: episode.downloadProgress).accessibilityLabel("Downloading")
@@ -39,7 +50,7 @@ struct EpisodeRow: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, inbox ? 0 : 4)
         .contentShape(Rectangle())
     }
 }

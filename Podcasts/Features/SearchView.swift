@@ -36,7 +36,7 @@ struct SearchView: View {
                 } else if results.isEmpty && !loading {
                     ContentUnavailableView(hasSearched ? "No Podcasts Found" : "Find Podcasts",
                                            systemImage: "magnifyingglass",
-                                           description: Text("Search Apple's podcast listings or enter a direct HTTPS RSS feed URL."))
+                                           description: Text("Search Apple's podcast listings or enter a direct HTTP or HTTPS RSS feed URL."))
                 } else {
                     List(results) { podcast in
                         Button { selected = podcast } label: {

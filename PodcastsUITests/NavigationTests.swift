@@ -15,6 +15,8 @@ final class NavigationTests: XCTestCase {
             XCTAssertTrue(app.tabBars.buttons[name].exists)
         }
         app.tabBars.buttons["Inbox"].tap()
+        XCTAssertTrue(app.staticTexts["30m"].exists)
+        XCTAssertTrue(app.staticTexts["4 MB"].exists)
         app.staticTexts["Episode 3"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Show Notes"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Example Podcast"].firstMatch.exists)
@@ -25,11 +27,14 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.buttons["Podcast Settings"].waitForExistence(timeout: 5))
         app.buttons["Podcast Settings"].tap()
         XCTAssertTrue(app.switches["Auto Download"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["Skip Ads"].exists)
         XCTAssertTrue(app.staticTexts["Episode Limit"].exists)
         app.buttons["Done"].tap()
-        app.buttons["Open player"].tap()
+        app.tabBars.buttons["Queue"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Episode 1")).firstMatch.tap()
         XCTAssertTrue(app.buttons["Chapters"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.switches["Skip Ads"].exists)
+        XCTAssertFalse(app.switches["Skip Ads"].exists)
+        XCTAssertTrue(app.buttons["Previous chapter"].exists)
     }
     func testQueueContextMenuAndMoveToInbox() {
         let app = launch()

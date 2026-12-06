@@ -27,11 +27,17 @@ enum Inactivity: Int, CaseIterable, Identifiable {
     var artworkURL: String?
     var language: String
     var autoDownload: Bool
+    var skipAdsOverride: Bool?
     var skipFirst: Double
     var skipLast: Double
     var inactiveDays: Int
     var episodeLimit: Int
     var lastRefreshed: Date?
+
+    var skipAds: Bool {
+        get { skipAdsOverride ?? (UserDefaults.standard.object(forKey: "skipAds") as? Bool ?? true) }
+        set { skipAdsOverride = newValue }
+    }
 
     init(feedURL: String, title: String, publisher: String, artworkURL: String? = nil,
          catalogID: Int? = nil, language: String = "en") {
@@ -73,6 +79,7 @@ struct Chapter: Codable, Equatable, Identifiable, Sendable {
     var enclosureURL: String
     var published: Date
     var duration: Double?
+    var fileSize: Int64?
     var notes: String
     var placementRaw: String
     var queueOrder: Int
@@ -159,8 +166,28 @@ enum TimeText {
             ? String(format: "%d:%02d:%02d", value / 3600, value / 60 % 60, value % 60)
             : String(format: "%d:%02d", value / 60, value % 60)
     }
+
     static func remaining(_ episode: Episode) -> String {
         guard let duration = episode.duration else { return "Duration unknown" }
         return "\(clock(max(0, duration - episode.progress))) remaining"
+    }
+    static func roundedDuration(_ seconds: Double?) -> String {
+        guard let seconds, seconds.isFinite, seconds >= 0,
+              (seconds / 60).rounded() < Double(Int.max) else {
+            return "Duration unknown"
+        }
+        let minutes = Int((seconds / 60).rounded())
+        let hours = minutes / 60
+        let remainder = minutes % 60
+        return hours > 0 ? (remainder > 0 ? "\(hours)h \(remainder)m" : "\(hours)h") : "\(minutes)m"
+    }
+}
+
+enum FileSizeText {
+    static func format(_ bytes: Int64) -> String {
+        if bytes >= 1_000_000 {
+            return "\((Double(bytes) / 1_000_000).formatted(.number.precision(.fractionLength(0)))) MB"
+        }
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 }

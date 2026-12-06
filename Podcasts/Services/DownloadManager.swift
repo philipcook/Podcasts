@@ -54,13 +54,16 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
                     episode.pendingGeneration = false
                     episode.analysisError = "Download was interrupted. Download or generate chapters again to retry."
                 }
+                let activeDescriptions = Set(store.episodes.compactMap { episode in
+                    episode.downloadToken.map { episode.id.uuidString + "|" + $0 }
+                })
                 for task in tasks {
                     guard let description = task.taskDescription else { task.cancel(); continue }
-                    if !store.episodes.contains(where: { $0.id.uuidString + "|" + ($0.downloadToken ?? "") == description }) {
+                    if !activeDescriptions.contains(description) {
                         task.cancel()
                     }
                 }
-                store.persist()
+                if store.context.hasChanges { store.persist() }
                 store.resumeAnalysis()
             }
         }
@@ -82,8 +85,9 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
         guard let id = episodeID(downloadTask), let token = downloadTask.taskDescription?.split(separator: "|").last else { return }
         do {
             guard let response = downloadTask.response as? HTTPURLResponse,
-                  (200...299).contains(response.statusCode), response.url?.scheme == "https" else {
-                throw AppFailure.message("The audio server did not return a successful HTTPS response.")
+                  (200...299).contains(response.statusCode),
+                  let responseURL = response.url, FeedService.isSupportedURL(responseURL) else {
+                throw AppFailure.message("The audio server did not return a successful HTTP or HTTPS response.")
             }
             let ext = downloadTask.originalRequest?.url?.pathExtension ?? ""
             let filename = "\(token).\(ext.isEmpty ? "mp3" : ext)"
@@ -96,8 +100,9 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
                     guard try await asset.load(.isPlayable) else { throw AppFailure.message("The download is not playable audio.") }
                     let duration = try await asset.load(.duration).seconds
                     guard duration.isFinite, duration > 0 else { throw AppFailure.message("The downloaded audio has no valid duration.") }
+                    let size = try destination.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(Int64.init)
                     guard let store = self?.store,
-                          try store.acceptDownload(id: id, token: String(token), filename: filename, duration: duration) else {
+                          try store.acceptDownload(id: id, token: String(token), filename: filename, duration: duration, fileSize: size) else {
                         try FileManager.default.removeItem(at: destination)
                         return
                     }
@@ -129,7 +134,7 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(request.url?.scheme == "https" ? request : nil)
+        completionHandler(FeedService.allowsRedirect(from: task.currentRequest?.url, to: request.url) ? request : nil)
     }
 
     private func episodeID(_ task: URLSessionTask) -> UUID? {

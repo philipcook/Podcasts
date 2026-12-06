@@ -23,19 +23,23 @@ identifier or persisted library.
 | Tab | Behavior |
 | --- | --- |
 | Queue | Separate Now Playing and reorderable Up Next; podcast artwork, episode title, remaining time, show name, and episode context actions. |
-| Inbox | Newest episodes first; episode details, show notes, download and queue actions. |
+| Inbox | Newest episodes first with rounded duration and available file size; episode details, show notes, download and queue actions. |
 | Library | Subscribed-show artwork grid, episode history, and per-podcast download/playback/retention settings. |
-| Search | Apple's public podcast search API and validated direct HTTPS RSS subscriptions. |
+| Search | Apple's public podcast search API and validated direct HTTP(S) RSS subscriptions. |
 | Settings | Editable, persisted chapter-generation prompt. |
 
 A persistent mini-player opens the full player. The player includes seeking, rewind 30 seconds,
-forward 60 seconds, next episode, chapters, transcript, Up Next, and an ad-skip toggle.
+forward 60 seconds, previous chapter, next episode, chapters, transcript, and Up Next.
 Background audio, Now Playing metadata, interruptions, and remote controls use Apple's media APIs.
 
 ### Episode lifecycle
 
 - Subscribing seeds only the latest existing episode into Inbox; older feed episodes remain in Library.
 - Newly discovered episodes enter Inbox. Refresh preserves queue, archive, played, and progress state.
+- Feed sync runs at most once per hour, including manual refresh, reopening, and background tasks.
+  Attempts are remembered across launches, even if a feed fails. Concurrent refreshes share one job.
+  Network/feed parsing and audio-file checks run off the UI thread; library updates are applied
+  in small batches so navigation and playback remain available while refreshing.
 - Play replaces Now Playing and moves the previous episode to the front of Up Next.
 - Play Next/Last move an episode without duplicates and do not interrupt current playback.
 - Archive removes an episode from active lists and deletes its download, retaining metadata/progress.
@@ -43,8 +47,10 @@ Background audio, Now Playing metadata, interruptions, and remote controls use A
   delete local audio, and advance automatically.
 - Inactivity uses last playback activity, or arrival if never played. Episode limits keep the newest
   active Inbox/Up Next episodes. Now Playing is excluded from both rules, including while paused.
-- Defaults: Auto Download off; Skip First/Last zero; Inactive Episodes Never; Episode Limit No Limit.
+- Defaults: Auto Download off; Skip Ads on; Skip First/Last zero; Inactive Episodes Never; Episode Limit No Limit. Existing podcasts retain the previous global Skip Ads setting until individually changed.
 - Auto Download covers eligible active episodes, not the historical back catalog.
+- OPML import is additive and idempotent: it adds missing feeds, skips duplicates, and leaves
+  existing subscriptions unchanged.
 
 ### Transcription, chapters, and ads
 
@@ -66,7 +72,7 @@ chapters and transcript.
 Ad skipping is enabled by default only for the exact downloaded media analyzed. Redownloading
 or streaming a potentially different dynamic-ad version does not inherit old ad timestamps.
 AI classification is fallible: structural validation does **not** establish that content is an ad.
-Inspect the Chapters screen, disable Skip Ads, or tap an ad chapter to replay it without
+Inspect the Chapters screen, disable Skip Ads in podcast settings, or tap an ad chapter to replay it without
 immediate automatic skipping.
 
 ### Platform constraints
@@ -76,7 +82,9 @@ immediate automatic skipping.
   or exact archive deadlines. Background analysis requests power-connected execution.
 - Unsupported languages, missing speech assets, unavailable models, invalid feeds, storage errors,
   and failed generation have visible error/retry states.
-- Direct feeds and audio enclosures must use HTTPS. App Transport Security is not broadly disabled.
+- Direct feeds and audio enclosures may use HTTP or HTTPS. App Transport Security is relaxed to
+  support HTTP-only podcast servers; prefer HTTPS because HTTP traffic can be observed or modified
+  in transit. Feed and download code accepts only HTTP(S) URLs and blocks HTTPS-to-HTTP redirects.
 - Show notes use a script-disabled, nonpersistent web view with a restrictive content policy.
   HTTPS links open externally; embedded remote resources do not load.
 - Local storage only: no account/sync, CarPlay, Watch app, video, bookmarks, or speed controls.
