@@ -1,0 +1,171 @@
+import SwiftUI
+
+struct LibraryView: View {
+    @Environment(AppStore.self) private var store
+    private let columns = [GridItem(.adaptive(minimum: 140), spacing: 16)]
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 24) {
+                    ForEach(store.podcasts.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }) { podcast in
+                        NavigationLink { PodcastDetail(podcast: podcast) } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                GeometryReader { geometry in
+                                    PodcastArtwork(url: podcast.artworkURL, size: geometry.size.width)
+                                }.aspectRatio(1, contentMode: .fit)
+                                Text(podcast.title).font(.headline).lineLimit(2).foregroundStyle(.primary)
+                                Text(podcast.publisher).font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("podcast-card-\(podcast.id.uuidString)")
+                        .accessibilityLabel("Open \(podcast.title), by \(podcast.publisher)")
+                    }
+                }.padding()
+            }
+            .overlay {
+                if store.podcasts.isEmpty {
+                    ContentUnavailableView("No Subscriptions", systemImage: "books.vertical",
+                                           description: Text("Find a podcast in Search to build your library."))
+                }
+            }
+            .navigationTitle("Library")
+        }
+    }
+}
+
+struct PodcastDetail: View {
+    @Environment(AppStore.self) private var store
+    let podcast: Podcast
+    @State private var settings = false
+    var body: some View {
+        List {
+            Section {
+                HStack {
+                    PodcastArtwork(url: podcast.artworkURL, size: 80)
+                    VStack(alignment: .leading) {
+                        Text(podcast.title).font(.headline)
+                        Text(podcast.publisher).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Section("Episodes") {
+                ForEach(store.episodes.filter { $0.podcastID == podcast.id }.sorted { $0.published > $1.published }) { episode in
+                    NavigationLink { EpisodeDetail(episode: episode) } label: {
+                        VStack(alignment: .leading) {
+                            EpisodeRow(episode: episode)
+                            if episode.placement == .history {
+                                Text(episode.played ? "Played" : "Archived / not in Inbox").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .contextMenu { EpisodeActions(episode: episode, inbox: episode.placement == .history || episode.placement == .inbox) }
+                }
+            }
+        }
+        .navigationTitle(podcast.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button("Podcast Settings", systemImage: "gearshape") { settings = true }
+                .accessibilityLabel("Podcast Settings")
+        }
+        .sheet(isPresented: $settings) {
+            NavigationStack {
+                PodcastSettings(podcast: podcast)
+                    .toolbar { Button("Done") { settings = false } }
+            }
+        }
+    }
+}
+
+struct PodcastSettings: View {
+    @Environment(AppStore.self) private var store
+    @Bindable var podcast: Podcast
+    @State private var firstText = ""
+    @State private var lastText = ""
+    @State private var skipError: String?
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Auto Download", isOn: $podcast.autoDownload).onChange(of: podcast.autoDownload) { store.settingsChanged() }
+            } footer: { Text("Automatically download active episodes. Completed downloads are queued for transcription and chapter generation.") }
+            Section("Playback") {
+                LabeledContent("Skip First (seconds)") {
+                    TextField("0", text: $firstText).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                        .accessibilityLabel("Skip First")
+                }
+                LabeledContent("Skip Last (seconds)") {
+                    TextField("0", text: $lastText).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                        .accessibilityLabel("Skip Last")
+                }
+                Button("Save Skip Times") { saveSkipTimes() }
+                if let skipError { Text(skipError).foregroundStyle(.red) }
+            }
+            Section {
+                Picker("Inactive Episodes", selection: $podcast.inactiveDays) {
+                    ForEach(Inactivity.allCases) { Text($0.label).tag($0.rawValue) }
+                }.onChange(of: podcast.inactiveDays) { store.settingsChanged() }
+                Picker("Episode Limit", selection: $podcast.episodeLimit) {
+                    Text("No Limit").tag(0)
+                    Text("1 most recent").tag(1)
+                    Text("2 most recent").tag(2)
+                }.onChange(of: podcast.episodeLimit) { store.settingsChanged() }
+            } footer: {
+                Text("Applies to Inbox and Up Next. Now Playing is excluded, even while paused. Inactivity is measured since last playback, or arrival if never played. Archiving removes downloads but keeps episode history.")
+            }
+        }
+        .navigationTitle("Podcast Settings")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            firstText = podcast.skipFirst.formatted(.number.grouping(.never))
+            lastText = podcast.skipLast.formatted(.number.grouping(.never))
+        }
+    }
+    private func saveSkipTimes() {
+        let separator = Locale.current.decimalSeparator ?? "."
+        guard let first = Double(firstText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: separator, with: ".")),
+              let last = Double(lastText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: separator, with: ".")),
+              first.isFinite, last.isFinite, first >= 0, last >= 0 else {
+            skipError = "Enter nonnegative numbers of seconds."
+            return
+        }
+        podcast.skipFirst = first
+        podcast.skipLast = last
+        skipError = nil
+        store.settingsChanged()
+    }
+}
+
+struct SettingsView: View {
+    @Environment(AppStore.self) private var store
+    @State private var prompt = ChapterPrompt.current
+    @State private var promptError: String?
+    @State private var saved = false
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Chapter Prompt") {
+                    TextEditor(text: $prompt).frame(minHeight: 200).accessibilityLabel("Chapter Prompt")
+                        .onChange(of: prompt) { saved = false }
+                    Text("\(prompt.count) / 1,200 characters").font(.caption).foregroundStyle(.secondary)
+                    Button("Save Prompt") {
+                        do {
+                            try ChapterPrompt.validate(prompt)
+                            UserDefaults.standard.set(prompt, forKey: ChapterPrompt.key)
+                            promptError = nil
+                            saved = true
+                        } catch { promptError = error.localizedDescription }
+                    }
+                    if saved { Label("Prompt saved", systemImage: "checkmark").foregroundStyle(.green) }
+                    if let promptError { Text(promptError).foregroundStyle(.red) }
+                }
+                Section {
+                    Text("The initial text is a starter prompt. Replace it with your preferred prompt. Existing chapters change only when regenerated.")
+                    Text("Apple Speech transcribes downloaded audio. Apple Intelligence generates topic and sponsor/ad chapters on this iPhone. Generated boundaries may be wrong; inspect chapters or disable ad skipping in the player.")
+                    if let message = AIAvailability.message { Text(message).foregroundStyle(.secondary) }
+                }
+                Section("About") { Text(Branding.name) }
+            }.navigationTitle("Settings")
+        }
+    }
+}

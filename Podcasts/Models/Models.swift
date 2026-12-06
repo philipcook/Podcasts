@@ -1,0 +1,166 @@
+import Foundation
+import SwiftData
+
+enum Placement: String, Codable {
+    case history, inbox, queued, current
+}
+
+enum Inactivity: Int, CaseIterable, Identifiable {
+    case never = 0, oneDay = 1, twoDays = 2, oneWeek = 7
+    var id: Int { rawValue }
+    var label: String {
+        switch self {
+        case .never: "Never"
+        case .oneDay: "After 1 Day"
+        case .twoDays: "After 2 Days"
+        case .oneWeek: "After 1 Week"
+        }
+    }
+}
+
+@Model final class Podcast {
+    @Attribute(.unique) var id: UUID
+    @Attribute(.unique) var feedURL: String
+    var catalogID: Int?
+    var title: String
+    var publisher: String
+    var artworkURL: String?
+    var language: String
+    var autoDownload: Bool
+    var skipFirst: Double
+    var skipLast: Double
+    var inactiveDays: Int
+    var episodeLimit: Int
+    var lastRefreshed: Date?
+
+    init(feedURL: String, title: String, publisher: String, artworkURL: String? = nil,
+         catalogID: Int? = nil, language: String = "en") {
+        id = UUID()
+        self.feedURL = feedURL
+        self.title = title
+        self.publisher = publisher
+        self.artworkURL = artworkURL
+        self.catalogID = catalogID
+        self.language = language
+        autoDownload = false
+        skipFirst = 0
+        skipLast = 0
+        inactiveDays = 0
+        episodeLimit = 0
+    }
+}
+
+struct TranscriptSegment: Codable, Equatable, Identifiable, Sendable {
+    var id: Int
+    var start: Double
+    var end: Double
+    var text: String
+}
+
+struct Chapter: Codable, Equatable, Identifiable, Sendable {
+    var id: String
+    var title: String
+    var start: Double
+    var end: Double
+    var isAdvertisement: Bool
+}
+
+@Model final class Episode {
+    @Attribute(.unique) var id: UUID
+    @Attribute(.unique) var identity: String
+    var podcastID: UUID
+    var title: String
+    var enclosureURL: String
+    var published: Date
+    var duration: Double?
+    var notes: String
+    var placementRaw: String
+    var queueOrder: Int
+    var progress: Double
+    var played: Bool
+    var arrived: Date
+    var lastActivity: Date?
+    var localFilename: String?
+    var downloadState: String
+    var downloadProgress: Double
+    var downloadToken: String?
+    var analysisState: String
+    var analysisError: String?
+    var pendingGeneration: Bool
+    var transcript: [TranscriptSegment]
+    var chapters: [Chapter]
+    var analysisMediaID: String?
+    var analysisPrompt: String?
+    var workingMediaID: String?
+    var workingPrompt: String?
+    var workingTranscript: [TranscriptSegment]
+    var workingChapters: [Chapter]
+    var completedChunks: Int
+
+    var placement: Placement {
+        get { Placement(rawValue: placementRaw) ?? .history }
+        set { placementRaw = newValue.rawValue }
+    }
+
+    init(podcastID: UUID, identity: String, title: String, enclosureURL: String,
+         published: Date, duration: Double? = nil, notes: String = "", now: Date = .now) {
+        id = UUID()
+        self.podcastID = podcastID
+        self.identity = identity
+        self.title = title
+        self.enclosureURL = enclosureURL
+        self.published = published
+        self.duration = duration
+        self.notes = notes
+        placementRaw = Placement.history.rawValue
+        queueOrder = 0
+        progress = 0
+        played = false
+        arrived = now
+        downloadState = "Not downloaded"
+        downloadProgress = 0
+        analysisState = "Not generated"
+        pendingGeneration = false
+        transcript = []
+        chapters = []
+        workingTranscript = []
+        workingChapters = []
+        completedChunks = 0
+    }
+}
+
+enum LibrarySchema: VersionedSchema {
+    static var versionIdentifier = Schema.Version(1, 0, 0)
+    static var models: [any PersistentModel.Type] { [Podcast.self, Episode.self] }
+}
+
+enum LibraryMigration: SchemaMigrationPlan {
+    static var schemas: [any VersionedSchema.Type] { [LibrarySchema.self] }
+    static var stages: [MigrationStage] { [] }
+}
+
+enum AppFailure: LocalizedError {
+    case message(String)
+    var errorDescription: String? {
+        switch self { case .message(let text): text }
+    }
+}
+
+enum Branding {
+    static var name: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Podcasts"
+    }
+}
+
+enum TimeText {
+    static func clock(_ seconds: Double) -> String {
+        let value = Int(max(0, seconds.isFinite ? seconds : 0))
+        return value >= 3600
+            ? String(format: "%d:%02d:%02d", value / 3600, value / 60 % 60, value % 60)
+            : String(format: "%d:%02d", value / 60, value % 60)
+    }
+    static func remaining(_ episode: Episode) -> String {
+        guard let duration = episode.duration else { return "Duration unknown" }
+        return "\(clock(max(0, duration - episode.progress))) remaining"
+    }
+}

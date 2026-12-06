@@ -1,0 +1,213 @@
+import Foundation
+
+struct FeedEpisode: Sendable {
+    var key: String
+    var title: String
+    var enclosureURL: String
+    var published: Date
+    var duration: Double?
+    var notes: String
+}
+
+struct PodcastFeed: Sendable {
+    var url: String
+    var title: String
+    var publisher: String
+    var artworkURL: String?
+    var language: String
+    var episodes: [FeedEpisode]
+}
+
+struct CatalogPodcast: Decodable, Identifiable, Sendable {
+    var collectionId: Int
+    var collectionName: String
+    var artistName: String?
+    var artworkUrl600: String?
+    var feedUrl: String?
+    var id: Int { collectionId }
+}
+
+final class SecureRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(task.countOfBytesReceived < 8_000_000 &&
+                          task.currentRequest?.url?.scheme == "https" &&
+                          request.url?.scheme == "https" ? request : nil)
+    }
+}
+
+enum FeedService {
+    static func canonicalURL(_ input: String) throws -> URL {
+        guard var components = URLComponents(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
+              components.scheme?.lowercased() == "https",
+              let host = components.host, !host.isEmpty,
+              components.user == nil, components.password == nil else {
+            throw AppFailure.message("Enter a valid HTTPS podcast feed URL. Insecure HTTP feeds are not supported.")
+        }
+        components.scheme = "https"
+        components.host = host.lowercased()
+        components.fragment = nil
+        if components.port == 443 { components.port = nil }
+        if components.path.isEmpty { components.path = "/" }
+        guard let url = components.url else { throw AppFailure.message("The feed URL is invalid.") }
+        return url
+    }
+
+    static func isURLQuery(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.contains("://") || text.lowercased().hasPrefix("www.")
+    }
+
+    static func fetchData(_ url: URL, maximumBytes: Int = 8_000_000) async throws -> (Data, URL) {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 60
+        let session = URLSession(configuration: configuration, delegate: SecureRedirects(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        var request = URLRequest(url: url)
+        request.setValue("application/rss+xml, application/xml, application/json, text/xml", forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let finalURL = response.url, finalURL.scheme == "https" else {
+            throw AppFailure.message("The server did not return a successful HTTPS response.")
+        }
+        guard response.expectedContentLength <= maximumBytes else {
+            throw AppFailure.message("The server response is too large.")
+        }
+        var data = Data()
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            guard data.count < maximumBytes else { throw AppFailure.message("The server response is too large.") }
+            data.append(byte)
+        }
+        return (data, finalURL)
+    }
+
+    static func load(_ input: String) async throws -> PodcastFeed {
+        let url = try canonicalURL(input)
+        let (data, finalURL) = try await fetchData(url)
+        return try await Task.detached {
+            try RSSReader.parse(data, url: finalURL)
+        }.value
+    }
+
+    static func search(_ query: String) async throws -> [CatalogPodcast] {
+        struct Response: Decodable { var results: [CatalogPodcast] }
+        var components = URLComponents(string: "https://itunes.apple.com/search")!
+        components.queryItems = [
+            URLQueryItem(name: "term", value: query),
+            URLQueryItem(name: "media", value: "podcast"),
+            URLQueryItem(name: "entity", value: "podcast"),
+            URLQueryItem(name: "limit", value: "30"),
+            URLQueryItem(name: "country", value: Locale.current.region?.identifier ?? "US")
+        ]
+        guard let url = components.url else { throw AppFailure.message("The search term is invalid.") }
+        let (data, _) = try await fetchData(url)
+        return try JSONDecoder().decode(Response.self, from: data).results
+    }
+}
+
+final class RSSReader: NSObject, XMLParserDelegate {
+    private var stack: [String] = []
+    private var buffers: [String] = []
+    private var channel: [String: String] = [:]
+    private var item: [String: String]?
+    private var items: [[String: String]] = []
+    private var sawRSS = false
+    private var sawChannel = false
+    private var parseError: Error?
+
+    static func parse(_ data: Data, url: URL) throws -> PodcastFeed {
+        guard data.count <= 8_000_000 else { throw AppFailure.message("The feed is too large.") }
+        let reader = RSSReader()
+        let parser = XMLParser(data: data)
+        parser.shouldResolveExternalEntities = false
+        parser.delegate = reader
+        guard parser.parse(), reader.parseError == nil, reader.sawRSS, reader.sawChannel else {
+            throw reader.parseError ?? parser.parserError ?? AppFailure.message("This URL is not a valid RSS podcast feed.")
+        }
+        let title = reader.channel["title"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !title.isEmpty else { throw AppFailure.message("The feed has no podcast title.") }
+        let episodes = reader.items.compactMap { fields -> FeedEpisode? in
+            guard let rawURL = fields["enclosure"], let audio = URL(string: rawURL, relativeTo: url)?.absoluteURL,
+                  audio.scheme == "https" else { return nil }
+            let mime = fields["mime"] ?? ""
+            guard mime.hasPrefix("audio/") ||
+                    ["mp3", "m4a", "aac", "wav", "aiff", "flac", "ogg"].contains(audio.pathExtension.lowercased()) else { return nil }
+            let key = fields["guid"].flatMap { $0.isEmpty ? nil : $0 } ?? audio.absoluteString
+            let title = fields["title"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !title.isEmpty else { return nil }
+            return FeedEpisode(key: key, title: title, enclosureURL: audio.absoluteString,
+                               published: parseDate(fields["pubdate"]) ?? .distantPast,
+                               duration: parseDuration(fields["itunes:duration"]),
+                               notes: fields["content:encoded"] ?? fields["description"] ?? "")
+        }.sorted { $0.published > $1.published }
+        guard !episodes.isEmpty else {
+            throw AppFailure.message("This feed has no supported HTTPS audio episodes.")
+        }
+        let artwork = reader.channel["artwork"] ?? reader.channel["url"]
+        return PodcastFeed(url: try FeedService.canonicalURL(url.absoluteString).absoluteString,
+                           title: title, publisher: reader.channel["itunes:author"] ?? reader.channel["managingeditor"] ?? "",
+                           artworkURL: artwork.flatMap { URL(string: $0, relativeTo: url)?.absoluteURL }
+                            .flatMap { $0.scheme == "https" ? $0.absoluteString : nil },
+                           language: reader.channel["language"] ?? "en", episodes: episodes)
+    }
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+                qualifiedName qName: String?, attributes attributeDict: [String: String]) {
+        let name = elementName.lowercased()
+        if stack.isEmpty { sawRSS = name == "rss" }
+        if name == "channel", stack.last == "rss" { sawChannel = true }
+        if name == "item", stack.last == "channel" { item = [:] }
+        stack.append(name)
+        buffers.append("")
+        if name == "enclosure", item != nil {
+            item?["enclosure"] = attributeDict["url"]
+            item?["mime"] = attributeDict["type"]?.lowercased()
+        }
+        if name == "itunes:image", item == nil { channel["artwork"] = attributeDict["href"] }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        guard !buffers.isEmpty else { return }
+        buffers[buffers.count - 1] += string
+    }
+    func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+        if let text = String(data: CDATABlock, encoding: .utf8) { self.parser(parser, foundCharacters: text) }
+    }
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        guard let name = stack.popLast(), let text = buffers.popLast() else { return }
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name == "item" {
+            if let item { items.append(item) }
+            item = nil
+        } else if item != nil, stack.last == "item", name != "enclosure" {
+            item?[name] = value
+        } else if item == nil, stack.last == "channel" || (name == "url" && stack.last == "image") {
+            channel[name] = value
+        }
+        if !buffers.isEmpty { buffers[buffers.count - 1] += text }
+    }
+    func parser(_ parser: XMLParser, parseErrorOccurred parseError: Error) { self.parseError = parseError }
+
+    static func parseDuration(_ raw: String?) -> Double? {
+        guard let raw else { return nil }
+        let parts = raw.split(separator: ":").compactMap { Double($0) }
+        guard parts.count == raw.split(separator: ":").count, (1...3).contains(parts.count),
+              parts.allSatisfy({ $0.isFinite && $0 >= 0 }) else { return nil }
+        let seconds = parts.reduce(0) { $0 * 60 + $1 }
+        return seconds > 0 ? seconds : nil
+    }
+    static func parseDate(_ raw: String?) -> Date? {
+        guard let raw else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        for format in ["EEE, dd MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm:ss Z", "dd MMM yyyy HH:mm:ss Z"] {
+            formatter.dateFormat = format
+            if let value = formatter.date(from: raw) { return value }
+        }
+        return ISO8601DateFormatter().date(from: raw)
+    }
+}

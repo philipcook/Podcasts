@@ -1,0 +1,127 @@
+import BackgroundTasks
+import SwiftData
+import SwiftUI
+import UIKit
+
+@main struct PodcastsApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @State private var store: AppStore?
+    private let startupError: String?
+    private let uiTesting: Bool
+
+    init() {
+        #if DEBUG
+        let testing = ProcessInfo.processInfo.arguments.contains("UI_TESTING")
+        #else
+        let testing = false
+        #endif
+        uiTesting = testing
+        do {
+            let configuration = ModelConfiguration(isStoredInMemoryOnly: testing)
+            let container = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self), migrationPlan: LibraryMigration.self,
+                                               configurations: configuration)
+            let library = try AppStore(context: container.mainContext)
+            #if DEBUG
+            if testing { try UITestFixtures.seed(library) }
+            #endif
+            _store = State(initialValue: library)
+            AppDelegate.store = library
+            startupError = nil
+        } catch {
+            startupError = error.localizedDescription
+        }
+    }
+    var body: some Scene {
+        WindowGroup {
+            if let store {
+                RootView(uiTesting: uiTesting).environment(store)
+            } else {
+                ContentUnavailableView("Unable to Open \(Branding.name)", systemImage: "externaldrive.badge.exclamationmark",
+                                       description: Text(startupError ?? "The local library could not be opened."))
+            }
+        }
+    }
+}
+
+@MainActor final class AppDelegate: NSObject, UIApplicationDelegate {
+    static weak var store: AppStore?
+    static var downloadCompletion: (() -> Void)?
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        BackgroundWork.register()
+        return true
+    }
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        guard identifier == DownloadManager.identifier else { completionHandler(); return }
+        Self.downloadCompletion = completionHandler
+        Self.store?.downloads.reconnect()
+    }
+}
+
+@MainActor enum BackgroundWork {
+    static let refreshID = "org.philipcook.Podcasts.refresh"
+    static let analysisID = "org.philipcook.Podcasts.analysis"
+    static func register() {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: refreshID, using: nil) { task in
+            let work = Task { @MainActor in
+                guard let store = AppDelegate.store else { task.setTaskCompleted(success: false); return }
+                await store.refreshFeeds()
+                task.setTaskCompleted(success: !Task.isCancelled)
+                schedule()
+            }
+            task.expirationHandler = { work.cancel() }
+        }
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: analysisID, using: nil) { task in
+            let work = Task { @MainActor in
+                guard let store = AppDelegate.store else { task.setTaskCompleted(success: false); return }
+                await store.analysis.waitForPending()
+                task.setTaskCompleted(success: !Task.isCancelled)
+                schedule()
+            }
+            task.expirationHandler = {
+                work.cancel()
+                Task { @MainActor in AppDelegate.store?.analysis.pause() }
+            }
+        }
+    }
+    static func schedule() {
+        #if targetEnvironment(simulator)
+        return
+        #else
+        do {
+            if AppDelegate.store?.podcasts.isEmpty == false {
+                let refresh = BGAppRefreshTaskRequest(identifier: refreshID)
+                refresh.earliestBeginDate = Date(timeIntervalSinceNow: 3600)
+                try BGTaskScheduler.shared.submit(refresh)
+            }
+            if AppDelegate.store?.episodes.contains(where: { $0.pendingGeneration }) == true {
+                let analysis = BGProcessingTaskRequest(identifier: analysisID)
+                analysis.requiresExternalPower = true
+                analysis.requiresNetworkConnectivity = false
+                try BGTaskScheduler.shared.submit(analysis)
+            }
+        } catch {
+            AppDelegate.store?.report(AppFailure.message("Background scheduling: \(error.localizedDescription)"))
+        }
+        #endif
+    }
+}
+
+#if DEBUG
+@MainActor enum UITestFixtures {
+    static func seed(_ store: AppStore) throws {
+        let podcast = Podcast(feedURL: "https://example.com/podcast.xml", title: "Example Podcast", publisher: "Example Publisher")
+        store.context.insert(podcast)
+        store.podcasts.append(podcast)
+        for index in 0..<3 {
+            let episode = Episode(podcastID: podcast.id, identity: "fixture-\(index)", title: "Episode \(index + 1)",
+                                  enclosureURL: "https://example.com/\(index).mp3", published: Date(timeIntervalSince1970: Double(index) * 86400),
+                                  duration: 1800, notes: "<p>Episode show notes.</p>")
+            episode.placement = index == 0 ? .current : index == 1 ? .queued : .inbox
+            store.context.insert(episode)
+            store.episodes.append(episode)
+        }
+        try store.save()
+    }
+}
+#endif
