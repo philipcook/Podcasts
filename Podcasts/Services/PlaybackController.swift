@@ -36,7 +36,6 @@ import UIKit
         notifications.forEach(NotificationCenter.default.removeObserver)
         loadTask?.cancel()
     }
-    private var loadFailed = false
     func restore() {
         guard loadedID == nil else { return }
         if let episode = store?.current { load(episode, autoplay: false) }
@@ -44,7 +43,6 @@ import UIKit
     func load(_ episode: Episode, autoplay: Bool) {
         loadTask?.cancel()
         loadedID = episode.id
-        loadFailed = false
         loading = true
         bypassChapterID = nil
         position = episode.progress
@@ -102,26 +100,14 @@ import UIKit
                 guard loadedID == episodeID else { return }
                 loading = false
                 playing = false
-                loadFailed = true
                 store?.report(error)
             }
         }
     }
     func toggle() { playing ? pause() : resume() }
-    func canSwitchToDownload(_ episode: Episode) -> Bool {
-        guard episode.id == loadedID, let local = store?.audioURL(episode),
-              let asset = player.currentItem?.asset as? AVURLAsset else { return false }
-        return asset.url != local
-    }
-    func switchToDownload(_ episode: Episode) {
-        guard canSwitchToDownload(episode) else { return }
-        let autoplay = playing
-        pause()
-        load(episode, autoplay: autoplay)
-    }
     func resume() {
         guard !loading else { return }
-        if (loadedID == nil || player.currentItem?.status == .failed || loadFailed), let current = store?.current { load(current, autoplay: true); return }
+        if loadedID == nil, let current = store?.current { load(current, autoplay: true); return }
         guard loadedID != nil else { return }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
@@ -190,9 +176,11 @@ import UIKit
         guard !loading, !seekInProgress, let episode = store?.current, episode.id == loadedID,
               seconds.isFinite else { return }
         position = max(0, seconds)
+        episode.progress = position
         if let bypassChapterID, let chapter = episode.chapters.first(where: { $0.id == bypassChapterID }),
            position >= chapter.end { self.bypassChapterID = nil }
         guard playing else { return }
+        episode.lastActivity = .now
         let boundary = EpisodeRules.completionBoundary(duration: duration, skipLast: store?.podcast(for: episode)?.skipLast ?? 0)
         if duration > 0, position >= boundary {
             next()
@@ -209,7 +197,6 @@ import UIKit
     }
     private func saveProgress() {
         guard let current = store?.current, current.id == loadedID else { return }
-        if playing || current.progress != position { current.lastActivity = .now }
         current.progress = position
         lastSaved = position
         store?.persist()

@@ -33,13 +33,7 @@ import UIKit
             .addingTimeInterval(3600)
     }
 
-    private var currentEpisode: Episode?
-    @ObservationIgnored private var episodesByID: [UUID: Episode] = [:]
-    var current: Episode? {
-        if let currentEpisode, currentEpisode.placement == .current { return currentEpisode }
-        return episodes.first { $0.placement == .current }
-    }
-    func episode(withID id: UUID) -> Episode? { episodesByID[id] ?? episodes.first { $0.id == id } }
+    var current: Episode? { episodes.first { $0.placement == .current } }
     var queue: [Episode] {
         episodes.filter { $0.placement == .queued }.sorted {
             if $0.queueOrder != $1.queueOrder { return $0.queueOrder < $1.queueOrder }
@@ -55,8 +49,6 @@ import UIKit
         context.autosaveEnabled = false
         podcasts = try context.fetch(FetchDescriptor<Podcast>())
         episodes = try context.fetch(FetchDescriptor<Episode>())
-        episodesByID = Dictionary(uniqueKeysWithValues: episodes.map { ($0.id, $0) })
-        currentEpisode = episodes.first { $0.placement == .current }
     }
     func podcast(for episode: Episode) -> Podcast? { podcasts.first { $0.id == episode.podcastID } }
     func save() throws { try context.save() }
@@ -171,15 +163,23 @@ import UIKit
         let identity = podcast.id.uuidString + "|" + item.key
         if let episode = index[identity] {
             if episode.enclosureURL != item.enclosureURL {
-                guard episode.placement != .current else { return }
+                if episode.placement == .current {
+                    // Keep the current media stable until the next refresh after playback.
+                    return
+                }
+
+                removeAudio(episode)
                 episode.enclosureURL = item.enclosureURL
-                if episode.localFilename == nil { episode.fileSize = nil }
+                episode.fileSize = nil
+                episode.analysisMediaID = nil
+                episode.transcript = []
+                episode.chapters = []
             }
             if episode.title != item.title { episode.title = item.title }
             if episode.notes != item.notes { episode.notes = item.notes }
             if episode.published != item.published { episode.published = item.published }
             if episode.duration == nil, let duration = item.duration { episode.duration = duration }
-            if episode.localFilename == nil, let size = item.fileSize, episode.fileSize != size { episode.fileSize = size }
+            if let size = item.fileSize, episode.fileSize != size { episode.fileSize = size }
         } else {
             let episode = Episode(podcastID: podcast.id, identity: identity, title: item.title,
                                   enclosureURL: item.enclosureURL, published: item.published,
@@ -188,12 +188,11 @@ import UIKit
             episode.placement = !initial || item.key == latest ? .inbox : .history
             context.insert(episode)
             episodes.append(episode)
-            episodesByID[episode.id] = episode
             index[identity] = episode
         }
     }
     func refresh() {
-        _ = beginRefresh(now: .now, loadFeed: nil)
+        _ = beginRefresh(now: .now, loadFeed: { try await FeedService.load($0) })
     }
     func refreshArtwork(for podcast: Podcast) async throws {
         let previousURL = podcast.artworkURL
@@ -221,7 +220,7 @@ import UIKit
         if previousURL != artworkURL { refreshAccentColor() }
     }
     func refreshFeeds(now: Date = .now,
-                      loadFeed: (@Sendable (String) async throws -> PodcastFeed)? = nil) async {
+                      loadFeed: @escaping @Sendable (String) async throws -> PodcastFeed = { try await FeedService.load($0) }) async {
         guard !Task.isCancelled, let task = beginRefresh(now: now, loadFeed: loadFeed) else { return }
         await withTaskCancellationHandler {
             await task.value
@@ -230,7 +229,7 @@ import UIKit
         }
     }
     private func beginRefresh(now: Date,
-                              loadFeed: (@Sendable (String) async throws -> PodcastFeed)?) -> Task<Void, Never>? {
+                              loadFeed: @escaping @Sendable (String) async throws -> PodcastFeed) -> Task<Void, Never>? {
         if let refreshTask { return refreshTask }
         guard !podcasts.isEmpty, nextRefreshDate.map({ now >= $0 }) ?? true else { return nil }
         // Persist attempts, including failures, so reopening cannot repeatedly retry a slow feed.
@@ -246,7 +245,7 @@ import UIKit
         refreshTask = task
         return task
     }
-    private func performRefresh(loadFeed: (@Sendable (String) async throws -> PodcastFeed)?) async {
+    private func performRefresh(loadFeed: @Sendable (String) async throws -> PodcastFeed) async {
         var index: [String: Episode] = [:]
         for (offset, episode) in episodes.enumerated() {
             index[episode.identity] = episode
@@ -256,50 +255,27 @@ import UIKit
                 catch { report(error); return }
             }
         }
-        let ordered = podcasts.sorted { $0.id.uuidString < $1.id.uuidString }
-        let cursorKey = "library.nextRefreshPodcast"
-        let start = ordered.firstIndex { $0.id.uuidString == refreshDefaults.string(forKey: cursorKey) } ?? 0
-        let pending = Array(ordered[start...] + ordered[..<start])
-        await withTaskGroup(of: (Int, Result<PodcastFeed?, Error>).self) { group in
-            var submitted = 0
-            @MainActor func scheduleNext() {
-                guard submitted < pending.count, !Task.isCancelled else { return }
-                let index = submitted
-                let url = pending[index].feedURL
-                let validators = refreshDefaults.dictionary(forKey: "feed.validators." + pending[index].id.uuidString) as? [String: String] ?? [:]
-                submitted += 1
-                refreshDefaults.set(pending[submitted % pending.count].id.uuidString, forKey: cursorKey)
-                group.addTask {
-                    do {
-                        if let loadFeed { return (index, .success(try await loadFeed(url))) }
-                        return (index, .success(try await FeedService.refresh(url, validators: validators)))
+        for podcast in podcasts {
+            do {
+                try Task.checkCancellation()
+                let feed = try await loadFeed(podcast.feedURL)
+                try Task.checkCancellation()
+                updatePodcast(feed, podcast: podcast)
+                var batchStart = ContinuousClock.now
+                for (offset, item) in feed.episodes.enumerated() {
+                    merge(item, into: podcast, initial: false, latest: nil, index: &index)
+                    if (offset + 1).isMultiple(of: 50) || ContinuousClock.now - batchStart >= .milliseconds(8) {
+                        if context.hasChanges { try save() }
+                        // A timed suspension gives the main run loop time to render and handle input.
+                        try await Task.sleep(for: .milliseconds(1))
+                        batchStart = .now
                     }
-                    catch { return (index, .failure(error)) }
                 }
-            }
-            for _ in 0..<min(3, pending.count) { scheduleNext() }
-            while let (offset, result) = await group.next() {
-                guard !Task.isCancelled else { group.cancelAll(); return }
-                let podcast = pending[offset]
-                do {
-                    guard let feed = try result.get() else { scheduleNext(); continue }
-                    updatePodcast(feed, podcast: podcast)
-                    var batchStart = ContinuousClock.now
-                    for (offset, item) in feed.episodes.enumerated() {
-                        merge(item, into: podcast, initial: false, latest: nil, index: &index)
-                        if (offset + 1).isMultiple(of: 50) || ContinuousClock.now - batchStart >= .milliseconds(8) {
-                            if context.hasChanges { try save() }
-                            // A timed suspension gives the main run loop time to render and handle input.
-                            try await Task.sleep(for: .milliseconds(1))
-                            batchStart = .now
-                        }
-                    }
-                    try save()
-                    refreshDefaults.set(feed.validators, forKey: "feed.validators." + podcast.id.uuidString)
-                } catch {
-                    if !Task.isCancelled { report(AppFailure.message("\(podcast.title): \(error.localizedDescription)")) }
-                }
-                scheduleNext()
+                try save()
+            } catch is CancellationError { return }
+            catch {
+                if Task.isCancelled { return }
+                report(AppFailure.message("\(podcast.title): \(error.localizedDescription)"))
             }
         }
         await maintainLibraryAndWait()
@@ -317,8 +293,6 @@ import UIKit
             let rest = queue.filter { $0.id != old.id && $0.id != episode.id }
             assignOrder([old] + rest)
         }
-        if episode.played { episode.progress = 0 }
-        currentEpisode = episode
         episode.placement = .current
         episode.played = false
         episode.lastActivity = .now
@@ -330,7 +304,6 @@ import UIKit
         guard episode.placement != .current else { return }
         var rest = queue.filter { $0.id != episode.id }
         episode.placement = .queued
-        if episode.played { episode.progress = 0 }
         episode.played = false
         if first { rest.insert(episode, at: 0) } else { rest.append(episode) }
         assignOrder(rest)
@@ -341,7 +314,6 @@ import UIKit
     func moveToInbox(_ episode: Episode) {
         if episode.placement == .current { playback.stop() }
         episode.placement = .inbox
-        if episode.played { episode.progress = 0 }
         episode.played = false
         persist()
         enforceRetention()
@@ -576,16 +548,7 @@ import UIKit
         episode.pendingGeneration = true
         episode.analysisError = nil
         persist()
-        if episode.localFilename == nil {
-            do { try downloads.start(episode) }
-            catch {
-                episode.pendingGeneration = false
-                episode.analysisState = "Download failed"
-                episode.analysisError = error.localizedDescription
-                persist()
-                report(error)
-            }
-        }
+        if episode.localFilename == nil { download(episode) }
         else { resumeAnalysis() }
     }
     func resumeAnalysis() {
@@ -603,11 +566,7 @@ import UIKit
         episode.downloadState = "Not downloaded"
         episode.downloadProgress = 0
         if let url = audioURL(episode) {
-            do {
-                try FileManager.default.removeItem(at: url)
-                episode.localFilename = nil
-                try? FileManager.default.removeItem(at: url.appendingPathExtension("speech"))
-            }
+            do { try FileManager.default.removeItem(at: url); episode.localFilename = nil }
             catch {
                 // Retain the path so a failed deletion is visible and can be retried.
                 episode.downloadState = "Could not delete download"
