@@ -71,6 +71,45 @@ import SwiftUI
         try save()
         autoDownload()
     }
+    func importOPML(_ data: Data) async throws -> OPMLImportSummary {
+        let feedURLs = try OPMLService.feedURLs(from: data)
+        var seen = Set<String>()
+        var subscribedURLs = Set(podcasts.map(\.feedURL))
+        var imported = 0
+        var skipped = 0
+        var failures: [String] = []
+
+        for rawURL in feedURLs {
+            let url: URL
+            do {
+                url = try FeedService.canonicalURL(rawURL)
+            } catch {
+                failures.append("\(rawURL): \(error.localizedDescription)")
+                continue
+            }
+
+            let canonicalURL = url.absoluteString
+            guard seen.insert(canonicalURL).inserted else {
+                skipped += 1
+                continue
+            }
+            guard !subscribedURLs.contains(canonicalURL) else {
+                skipped += 1
+                continue
+            }
+
+            do {
+                let feed = try await FeedService.load(canonicalURL)
+                try subscribe(feed)
+                subscribedURLs.insert(feed.url)
+                imported += 1
+            } catch {
+                failures.append("\(canonicalURL): \(error.localizedDescription)")
+            }
+        }
+
+        return OPMLImportSummary(imported: imported, skipped: skipped, failures: failures)
+    }
     private func merge(_ feed: PodcastFeed, into podcast: Podcast, initial: Bool) {
         podcast.title = feed.title
         podcast.publisher = feed.publisher
@@ -86,6 +125,7 @@ import SwiftUI
                         // Keep the current media stable until the next refresh after playback.
                         continue
                     }
+
                     removeAudio(episode)
                     episode.enclosureURL = item.enclosureURL
                     episode.analysisMediaID = nil
@@ -302,5 +342,26 @@ import SwiftUI
             }
         }
         persist()
+    }
+}
+
+struct OPMLImportSummary {
+    let imported: Int
+    let skipped: Int
+    let failures: [String]
+
+    var message: String {
+        var lines = ["Imported \(imported) feed\(imported == 1 ? "" : "s")."]
+        if skipped > 0 {
+            lines.append("Skipped \(skipped) duplicate or already subscribed feed entr\(skipped == 1 ? "y" : "ies").")
+        }
+        if !failures.isEmpty {
+            lines.append("Could not import \(failures.count) feed\(failures.count == 1 ? "" : "s"):")
+            lines.append(contentsOf: failures.prefix(3))
+            if failures.count > 3 {
+                lines.append("and \(failures.count - 3) more.")
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 }

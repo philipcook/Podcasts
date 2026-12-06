@@ -141,9 +141,32 @@ struct SettingsView: View {
     @State private var prompt = ChapterPrompt.current
     @State private var promptError: String?
     @State private var saved = false
+    @State private var importingOPML = false
+    @State private var showingImporter = false
+    @State private var showingExporter = false
+    @State private var exportDocument = OPMLDocument()
+    @State private var opmlMessage: String?
     var body: some View {
         NavigationStack {
             Form {
+                Section("Subscriptions") {
+                    Button("Import OPML", systemImage: "square.and.arrow.down") {
+                        showingImporter = true
+                    }
+                    .disabled(importingOPML)
+                    Button("Export OPML", systemImage: "square.and.arrow.up") {
+                        let subscriptions = store.podcasts
+                            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+                            .map { (title: $0.title, feedURL: $0.feedURL) }
+                        exportDocument = OPMLDocument(data: OPMLService.export(subscriptions: subscriptions))
+                        showingExporter = true
+                    }
+                    .disabled(store.podcasts.isEmpty || importingOPML)
+                    if importingOPML { ProgressView("Importing feeds…") }
+                    if let opmlMessage {
+                        Text(opmlMessage).font(.footnote).textSelection(.enabled)
+                    }
+                }
                 Section("Chapter Prompt") {
                     TextEditor(text: $prompt).frame(minHeight: 200).accessibilityLabel("Chapter Prompt")
                         .onChange(of: prompt) { saved = false }
@@ -165,7 +188,54 @@ struct SettingsView: View {
                     if let message = AIAvailability.message { Text(message).foregroundStyle(.secondary) }
                 }
                 Section("About") { Text(Branding.name) }
-            }.navigationTitle("Settings")
+            }
+            .navigationTitle("Settings")
+            .fileImporter(isPresented: $showingImporter,
+                          allowedContentTypes: [OPMLDocument.contentType, .xml]) { result in
+                importOPMLFile(result)
+            }
+            .fileExporter(isPresented: $showingExporter, document: exportDocument,
+                          contentType: OPMLDocument.contentType, defaultFilename: "subscriptions") { result in
+                if case .failure(let error) = result {
+                    opmlMessage = "Export failed: \(error.localizedDescription)"
+                } else {
+                    opmlMessage = "Subscriptions exported."
+                }
+            }
+        }
+    }
+
+    private func importOPMLFile(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else {
+            if case .failure(let error) = result {
+                if (error as? CocoaError)?.code != .userCancelled {
+                    opmlMessage = "Import failed: \(error.localizedDescription)"
+                }
+            }
+            return
+        }
+
+        importingOPML = true
+        opmlMessage = nil
+        let hasAccess = url.startAccessingSecurityScopedResource()
+        Task {
+            defer {
+                if hasAccess { url.stopAccessingSecurityScopedResource() }
+                importingOPML = false
+            }
+            do {
+                let data = try await Task.detached(priority: .userInitiated) {
+                    let values = try url.resourceValues(forKeys: [.fileSizeKey])
+                    guard let size = values.fileSize, size <= OPMLService.maximumFileSize else {
+                        throw AppFailure.message("The OPML file is too large.")
+                    }
+                    return try Data(contentsOf: url)
+                }.value
+                let summary = try await store.importOPML(data)
+                opmlMessage = summary.message
+            } catch {
+                opmlMessage = "Import failed: \(error.localizedDescription)"
+            }
         }
     }
 }
