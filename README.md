@@ -23,10 +23,10 @@ identifier or persisted library.
 | Tab | Behavior |
 | --- | --- |
 | Queue | Separate Now Playing and reorderable Up Next; rows show the podcast, episode title, publish date, and time left. The Now Playing row fills as playback progresses. |
-| Inbox | Newest episodes first with the podcast, episode title, publish date, time left, and available file size; episode details, show notes, download and queue actions. |
+| Inbox | Unplayed episodes outside Queue, newest first, including archived episodes; episode details, show notes, download and queue actions. |
 | Library | Subscribed-show artwork grid; podcast details with large centred artwork, publisher, expandable description, episode search and All/Unplayed/Played filters; per-podcast download/playback/retention settings. |
 | Search | Apple's public podcast search API and validated direct HTTP(S) RSS subscriptions. |
-| Settings | Editable, persisted chapter-generation prompt. |
+| Settings | Subscription import/export, chapter information, **Shake to Debug**, and app version. |
 
 In Queue and Inbox, long-press an episode and choose **Go to Podcast** to open its show page.
 
@@ -36,19 +36,20 @@ Background audio, Now Playing metadata, interruptions, and remote controls use A
 
 ### Episode lifecycle
 
-- Subscribing seeds only the latest existing episode into Inbox; older feed episodes remain in Library.
-- Newly discovered episodes enter Inbox. Refresh preserves queue, archive, played, and progress state.
+- Subscribing activates the latest existing episode; older unplayed feed episodes also appear in Inbox.
+- Newly discovered and archived unplayed episodes appear in Inbox unless they are in Queue or Now Playing. Refresh preserves queue, archive, played, and progress state.
 - Feed sync runs at most once per hour, including manual refresh, reopening, and background tasks.
   Attempts are remembered across launches, even if a feed fails. Concurrent refreshes share one job.
   Network/feed parsing and audio-file checks run off the UI thread; library updates are applied
   in small batches so navigation and playback remain available while refreshing.
 - Play replaces Now Playing and moves the previous episode to the front of Up Next.
 - Play Next/Last move an episode without duplicates and do not interrupt current playback.
-- Archive removes an episode from active lists and deletes its download, retaining metadata/progress.
+- Archive removes an episode from the active queue and deletes its download, retaining metadata/progress. Unplayed archived episodes remain visible in Inbox.
 - Mark as Played additionally sets its played status. Completion and Next Episode mark played,
   delete local audio, and advance automatically.
 - Inactivity uses last playback activity, or arrival if never played. Episode limits keep the newest
-  active Inbox/Up Next episodes. Now Playing is excluded from both rules, including while paused.
+  active Inbox/Up Next episodes. Archived unplayed episodes remain visible in Inbox but are not active
+  for retention or automatic downloads. Now Playing is excluded from both rules, including while paused.
 - Defaults: Auto Download off; Skip Ads on; Skip First/Last zero; Inactive Episodes Never; Episode Limit No Limit. Existing podcasts retain the previous global Skip Ads setting until individually changed.
 - Auto Download covers eligible active episodes, not the historical back catalog.
 - OPML import is additive and idempotent: it adds missing feeds, skips duplicates, and leaves
@@ -57,30 +58,27 @@ Background audio, Now Playing metadata, interruptions, and remote controls use A
 ### Transcription, chapters, and ads
 
 Completed downloads automatically queue analysis. **Generate Chapters** downloads audio if needed.
-Apple Speech's `SpeechTranscriber` and `SpeechAnalyzer` produce time-indexed transcription;
-Apple's on-device Foundation Models language model produces topic chapters and Intro, Advert,
-Promotion and Outro markers. The classifier is instructed to keep mixed or uncertain passages as editorial content.
-Audio and transcripts are not sent to third-party AI services.
+Apple Speech saves the timestamped transcript to the episode as soon as transcription finishes.
+Open **Transcript** in the player to read it while chapters are being generated, while Apple
+Intelligence is unavailable, or after a chapter error. Tapping a timestamp requires the matching download.
+Long recordings checkpoint transcription every five minutes of audio.
 
-The editable **Chapter Prompt** in Settings customizes editorial topics and titles, not the marker rules.
-Blank prompts and prompts over 5,000 characters are rejected visibly. Prompt changes apply to
-new generation; existing chapters change when regenerated.
+Apple Intelligence first identifies clearly evidenced Intro, Advert, Promotion and Outro ranges
+using real transcript segment IDs. Swift validates the ranges and keeps the rest as editorial speech.
+The app accepts at most one Intro and one Outro, each tied to a recognisable spoken opening or sign-off near the corresponding end of the episode. Speech between markers appears as Segment 1, Segment 2 and so on, including in previously analysed episodes. The app numbers these locally. There is no model request for editorial titles. Adjacent marker fragments can share one row and toggle, while playback skips only the validated intervals.
+ Each request uses a fresh session and bounded
+transcript input. On iOS 26.4 and later the app also counts the instructions, prompt and schema
+against the model's context window and reserves space for the response.
 
-Long transcripts are split into bounded passages/chunks with neighboring context and fresh
-model sessions. Each chunk uses the last accepted chapter as a hint to keep a topic's title
-consistent across boundaries. Context overflow retries smaller chunks. Output references real speech segment
-IDs, not invented times, and must cover each chunk without gaps or conflicting overlaps.
-Long recordings checkpoint transcription every five minutes of audio. Completed transcript and chapter work is checkpointed. Failed regeneration preserves previous published
-chapters and transcript.
+All four marker types are deselected by default. Turn on a marker in **Chapters** to hear it, or tap
+its title to replay it once. Turning off **Skip Ads** for a podcast plays adverts without changing
+chapter selections. Mixed and unclassified speech stays playable.
 
-Markers are excluded from playback by default on the exact downloaded audio analyzed, unless
-Skip Ads is already off for that podcast. In Chapters, turn on a marker to include it in playback,
-or tap its title to replay it once. Regeneration replaces the markers and their selections.
-
-If Apple Intelligence refuses a section, usually because of a sensitive topic, the app retries
-smaller pieces. Any section it still refuses becomes a “Not classified” content chapter that is
-never skipped, and the episode shows a warning. Rate limits and busy states are not failures.
-Analysis keeps its progress and resumes automatically about a minute later.
+Generation checkpoints each completed chunk. If Apple Intelligence declines a span or returns invalid
+marker boundaries, the app tries smaller pieces, splitting up to twice. Any unresolved speech stays
+playable and generation continues. The episode reports refusals and invalid boundaries separately.
+**Retry Unclassified Sections** revisits the unresolved spans using the saved transcript. If no span
+can be classified, the app keeps existing useful chapters for the same download. Rate limits pause chapter generation and keep its checkpoint.
 Redownloading or streaming a different version does not inherit old skip timestamps.
 AI classification is fallible: structural validation does **not** prove that a passage is safe to skip.
 
@@ -127,3 +125,25 @@ physical iPhone with Apple Intelligence enabled:
    errors, unavailable model/language states, and retention with a paused current episode.
 
 Physical-device AI quality and system-managed background behavior require separate device validation.
+
+### Debug reports and logs
+
+Turn on **Settings › Shake to Debug**, then shake the iPhone when something looks wrong. Add a
+note and tap **Save**. The app saves `report.md` (your note plus app, playback and queue state),
+`screenshot.png` (the screen before the sheet opened) and `log.txt` (this launch's app log) to
+`Documents/Debug Reports/<date time>/`. Reports appear in Files › On My iPhone › Podcasts and in
+Finder's iPhone › Files tab.
+
+Copy reports to `~/Downloads/Podcasts Debug Reports` (override with `DEST`):
+
+```sh
+scripts/pull-debug-reports.sh               # connected iPhone (or DEVICE=<udid|name>)
+scripts/pull-debug-reports.sh --simulator   # booted simulator
+```
+
+App logs use the `org.philipcook.Podcasts` subsystem through `AppLog` (Library, Feeds,
+Playback, Downloads, UI) and `ChapterAnalysis`. Key state transitions log at `notice` level so
+they persist. Stream them live with
+`log stream --predicate 'subsystem == "org.philipcook.Podcasts"'` for the simulator, or Console.app
+for a device. In Debug builds, the `SIMULATE_SHAKE` launch argument opens the report sheet
+without a physical shake.

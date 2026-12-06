@@ -12,14 +12,14 @@ import UIKit
     var episodes: [Episode] = []
     var errorMessage: String?
     var refreshing = false
-    var showPlayer = false
-    var selectedTab = 0
+    var showPlayer = false { didSet { if showPlayer != oldValue { AppLog.ui.notice("Player sheet \(self.showPlayer ? "opened" : "closed", privacy: .public)") } } }
+    var selectedTab = 0 { didSet { if selectedTab != oldValue { AppLog.ui.notice("Selected tab \(self.selectedTab)") } } }
     var accentColor = Color(uiColor: .systemBlue)
     var refreshedArtwork: [String: UIImage] = [:]
     @ObservationIgnored lazy var downloads = DownloadManager(store: self)
     @ObservationIgnored lazy var playback = PlaybackController(store: self)
     @ObservationIgnored lazy var analysis = AnalysisCoordinator(store: self)
-    @ObservationIgnored private let logger = Logger(subsystem: "Podcasts", category: "Library")
+    @ObservationIgnored private let logger = AppLog.library
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var maintenanceTask: Task<Void, Never>?
     @ObservationIgnored private var accentArtworkTask: Task<Void, Never>?
@@ -46,7 +46,10 @@ import UIKit
             return $0.identity < $1.identity
         }
     }
-    var inbox: [Episode] { episodes.filter { $0.placement == .inbox }.sorted { $0.published > $1.published } }
+    var inbox: [Episode] {
+        episodes.filter { !$0.played && $0.placement != .queued && $0.placement != .current }
+            .sorted { $0.published > $1.published }
+    }
 
     init(context: ModelContext, refreshDefaults: UserDefaults = .standard) throws {
         self.context = context
@@ -57,6 +60,26 @@ import UIKit
         episodes = try context.fetch(FetchDescriptor<Episode>())
         episodesByID = Dictionary(uniqueKeysWithValues: episodes.map { ($0.id, $0) })
         currentEpisode = episodes.first { $0.placement == .current }
+        for episode in episodes where episode.analysisMediaID != nil &&
+            episode.analysisState != "Regenerate chapters for updated markers" &&
+            episode.analysisPrompt?.hasPrefix(ChapterAnalysisVersion.prefix) != true {
+            guard episode.chapters.contains(where: { $0.kind == .intro || $0.kind == .outro }) else { continue }
+            let matchingSpeech = episode.savedTranscriptMediaID == episode.analysisMediaID ? episode.savedTranscript : []
+            let edges = EpisodeBookends(speech: matchingSpeech, show: podcast(for: episode)?.title ?? "",
+                                        duration: episode.duration ?? 0)
+            if let repaired = edges.repairing(episode.chapters) {
+                episode.chapters = repaired
+                if !episode.pendingGeneration { episode.analysisState = "Regenerate chapters for updated markers" }
+            }
+        }
+        for episode in episodes {
+            if episode.analysisState == "Chapters ready with basic titles" { episode.analysisState = "Chapters ready" }
+            if let message = episode.analysisError, let suffix = message.range(of: "Some editorial chapters have basic titles.") {
+                let remaining = message[..<suffix.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+                episode.analysisError = remaining.isEmpty ? nil : remaining
+            }
+        }
+        if context.hasChanges { persist() }
     }
     func podcast(for episode: Episode) -> Podcast? { podcasts.first { $0.id == episode.podcastID } }
     func unplayedEpisodeCount(for podcast: Podcast) -> Int {
@@ -76,6 +99,7 @@ import UIKit
     func launch() {
         guard !launched else { return }
         launched = true
+        logger.notice("Launch: \(self.podcasts.count) podcasts, \(self.episodes.count) episodes")
         downloads.reconnect()
         maintainLibrary()
         Task {
@@ -87,6 +111,7 @@ import UIKit
         BackgroundWork.schedule()
     }
     func foreground() {
+        logger.notice("Foreground")
         maintainLibrary()
         resumeAnalysis()
         refreshAccentColor()
@@ -103,10 +128,12 @@ import UIKit
         podcasts.append(podcast)
         merge(feed, into: podcast, initial: true)
         try save()
+        logger.notice("Subscribed \(feed.title, privacy: .public) <\(feed.url, privacy: .public)>")
         autoDownload()
     }
     func unsubscribe(_ podcast: Podcast) throws {
         guard podcasts.contains(where: { $0.id == podcast.id }) else { return }
+        logger.notice("Unsubscribed \(podcast.title, privacy: .public)")
         let removedEpisodes = episodes.filter { $0.podcastID == podcast.id }
         for episode in removedEpisodes {
             removeAudio(episode)
@@ -258,7 +285,11 @@ import UIKit
     private func beginRefresh(now: Date,
                               loadFeed: (@Sendable (String) async throws -> PodcastFeed)?) -> Task<Void, Never>? {
         if let refreshTask { return refreshTask }
-        guard !podcasts.isEmpty, nextRefreshDate.map({ now >= $0 }) ?? true else { return nil }
+        guard !podcasts.isEmpty, nextRefreshDate.map({ now >= $0 }) ?? true else {
+            AppLog.feeds.notice("Refresh skipped; next allowed \(self.nextRefreshDate?.formatted(.iso8601) ?? "never", privacy: .public)")
+            return nil
+        }
+        AppLog.feeds.notice("Refresh started for \(self.podcasts.count) podcasts")
         // Persist attempts, including failures, so reopening cannot repeatedly retry a slow feed.
         refreshDefaults.set(now, forKey: Self.refreshAttemptKey)
         refreshing = true
@@ -271,6 +302,46 @@ import UIKit
         }
         refreshTask = task
         return task
+    }
+    private struct RefreshJob: Sendable {
+        let podcastID: UUID
+        let feedURL: String
+        let validators: [String: String]
+    }
+    nonisolated private static func load(_ job: RefreshJob,
+                                         using fetch: @escaping @Sendable (String, [String: String]) async throws -> PodcastFeed?)
+        async -> (RefreshJob, Result<PodcastFeed?, Error>) {
+        do {
+            return (job, .success(try await fetch(job.feedURL, job.validators)))
+        } catch {
+            return (job, .failure(error))
+        }
+    }
+    private func apply(_ result: Result<PodcastFeed?, Error>, to podcast: Podcast,
+                       index: inout [String: Episode]) async {
+        do {
+            guard let feed = try result.get() else {
+                AppLog.feeds.notice("Feed unchanged: \(podcast.title, privacy: .public)")
+                return
+            }
+            AppLog.feeds.notice("Feed loaded: \(podcast.title, privacy: .public), \(feed.episodes.count) items")
+            updatePodcast(feed, podcast: podcast)
+            var batchStart = ContinuousClock.now
+            for (offset, item) in feed.episodes.enumerated() {
+                merge(item, into: podcast, initial: false, latest: nil, index: &index)
+                if (offset + 1).isMultiple(of: 50) || ContinuousClock.now - batchStart >= .milliseconds(8) {
+                    if context.hasChanges { try save() }
+                    // A timed suspension gives the main run loop time to render and handle input.
+                    try await Task.sleep(for: .milliseconds(1))
+                    batchStart = .now
+                }
+            }
+            try save()
+            refreshDefaults.set(feed.validators, forKey: "feed.validators." + podcast.id.uuidString)
+        } catch {
+            AppLog.feeds.error("Feed failed: \(podcast.title, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            if !Task.isCancelled { report(AppFailure.message("\(podcast.title): \(error.localizedDescription)")) }
+        }
     }
     private func performRefresh(loadFeed: (@Sendable (String) async throws -> PodcastFeed)?) async {
         var index: [String: Episode] = [:]
@@ -285,54 +356,45 @@ import UIKit
         let ordered = podcasts.sorted { $0.id.uuidString < $1.id.uuidString }
         let cursorKey = "library.nextRefreshPodcast"
         let start = ordered.firstIndex { $0.id.uuidString == refreshDefaults.string(forKey: cursorKey) } ?? 0
-        let pending = Array(ordered[start...] + ordered[..<start])
-        await withTaskGroup(of: (Int, Result<PodcastFeed?, Error>).self) { group in
+        let jobs = (ordered[start...] + ordered[..<start]).map {
+            RefreshJob(podcastID: $0.id, feedURL: $0.feedURL,
+                       validators: refreshDefaults.dictionary(forKey: "feed.validators." + $0.id.uuidString) as? [String: String] ?? [:])
+        }
+        // Tests and production share one fetch path so injected loaders exercise the same task-group code.
+        let fetch: @Sendable (String, [String: String]) async throws -> PodcastFeed? = loadFeed.map { load in
+            { url, _ in try await load(url) }
+        } ?? { url, validators in try await FeedService.refresh(url, validators: validators) }
+        // Each child returns the job it loaded, and results are matched by podcast ID and feed URL.
+        // A nested scheduling function that captured a mutable counter was miscompiled under -O,
+        // which applied every feed to the first pending podcast.
+        await withTaskGroup(of: (RefreshJob, Result<PodcastFeed?, Error>).self) { group in
             var submitted = 0
-            @MainActor func scheduleNext() {
-                guard submitted < pending.count, !Task.isCancelled else { return }
-                let index = submitted
-                let url = pending[index].feedURL
-                let validators = refreshDefaults.dictionary(forKey: "feed.validators." + pending[index].id.uuidString) as? [String: String] ?? [:]
+            while submitted < min(3, jobs.count) {
+                let job = jobs[submitted]
                 submitted += 1
-                refreshDefaults.set(pending[submitted % pending.count].id.uuidString, forKey: cursorKey)
-                group.addTask {
-                    do {
-                        if let loadFeed { return (index, .success(try await loadFeed(url))) }
-                        return (index, .success(try await FeedService.refresh(url, validators: validators)))
-                    }
-                    catch { return (index, .failure(error)) }
-                }
+                refreshDefaults.set(jobs[submitted % jobs.count].podcastID.uuidString, forKey: cursorKey)
+                group.addTask { await Self.load(job, using: fetch) }
             }
-            for _ in 0..<min(3, pending.count) { scheduleNext() }
-            while let (offset, result) = await group.next() {
+            while let (job, result) = await group.next() {
                 guard !Task.isCancelled else { group.cancelAll(); return }
-                let podcast = pending[offset]
-                do {
-                    guard let feed = try result.get() else { scheduleNext(); continue }
-                    updatePodcast(feed, podcast: podcast)
-                    var batchStart = ContinuousClock.now
-                    for (offset, item) in feed.episodes.enumerated() {
-                        merge(item, into: podcast, initial: false, latest: nil, index: &index)
-                        if (offset + 1).isMultiple(of: 50) || ContinuousClock.now - batchStart >= .milliseconds(8) {
-                            if context.hasChanges { try save() }
-                            // A timed suspension gives the main run loop time to render and handle input.
-                            try await Task.sleep(for: .milliseconds(1))
-                            batchStart = .now
-                        }
-                    }
-                    try save()
-                    refreshDefaults.set(feed.validators, forKey: "feed.validators." + podcast.id.uuidString)
-                } catch {
-                    if !Task.isCancelled { report(AppFailure.message("\(podcast.title): \(error.localizedDescription)")) }
+                // Skip podcasts unsubscribed or changed while their feed was loading.
+                if let podcast = podcasts.first(where: { $0.id == job.podcastID }), podcast.feedURL == job.feedURL {
+                    await apply(result, to: podcast, index: &index)
                 }
-                scheduleNext()
+                guard submitted < jobs.count, !Task.isCancelled else { continue }
+                let next = jobs[submitted]
+                submitted += 1
+                refreshDefaults.set(jobs[submitted % jobs.count].podcastID.uuidString, forKey: cursorKey)
+                group.addTask { await Self.load(next, using: fetch) }
             }
         }
         await maintainLibraryAndWait()
         await autoDownloadIncrementally()
+        AppLog.feeds.notice("Refresh finished\(Task.isCancelled ? " (cancelled)" : "", privacy: .public)")
     }
 
     func play(_ episode: Episode) {
+        logger.notice("Play \(episode.title, privacy: .public) [\(episode.id.uuidString, privacy: .public)]")
         if current?.id == episode.id {
             playback.resume()
             return
@@ -354,6 +416,7 @@ import UIKit
     }
     func enqueue(_ episode: Episode, first: Bool) {
         guard episode.placement != .current else { return }
+        logger.notice("Queue \(first ? "next" : "last", privacy: .public): \(episode.title, privacy: .public)")
         var rest = queue.filter { $0.id != episode.id }
         episode.placement = .queued
         if episode.played { episode.progress = 0 }
@@ -365,6 +428,7 @@ import UIKit
         autoDownload()
     }
     func moveToInbox(_ episode: Episode) {
+        logger.notice("Move to Inbox: \(episode.title, privacy: .public)")
         if episode.placement == .current { playback.stop() }
         episode.placement = .inbox
         if episode.played { episode.progress = 0 }
@@ -374,7 +438,24 @@ import UIKit
         autoDownload()
     }
     func archive(_ episode: Episode, played: Bool = false) {
+        logger.notice("Archive\(played ? " as played" : "", privacy: .public): \(episode.title, privacy: .public)")
         archiveWithoutSaving(episode, played: played)
+        persist()
+        refreshAccentColor()
+    }
+
+    func markUnplayed(_ episode: Episode) {
+        episode.played = false
+        episode.progress = 0
+        persist()
+    }
+
+    func markAllPlayed(for podcast: Podcast) {
+        let unplayed = episodes.filter { $0.podcastID == podcast.id && !$0.played }
+        guard !unplayed.isEmpty else { return }
+        for episode in unplayed {
+            archiveWithoutSaving(episode, played: true)
+        }
         persist()
         refreshAccentColor()
     }
@@ -481,6 +562,7 @@ import UIKit
     func completeCurrent() {
         guard let current else { return }
         let next = queue.first
+        logger.notice("Completed \(current.title, privacy: .public); next: \(next?.title ?? "none", privacy: .public)")
         archive(current, played: true)
         if let next { play(next) }
     }
@@ -526,6 +608,7 @@ import UIKit
         do { try downloads.start(episode) } catch { report(error) }
     }
     func cancelDownload(_ episode: Episode) {
+        AppLog.downloads.notice("Cancel download: \(episode.title, privacy: .public)")
         let token = episode.downloadToken
         episode.downloadState = "Not downloaded"
         episode.pendingGeneration = false
@@ -556,12 +639,14 @@ import UIKit
             episode.pendingGeneration = previouslyPending
             throw error
         }
+        AppLog.downloads.notice("Downloaded \(episode.title, privacy: .public): \(Int(duration))s, \(fileSize ?? 0) bytes")
         playback.downloadCompleted(for: episode)
         return true
     }
     func downloadFailed(id: UUID, token: String, error: Error) {
         guard let episode = episodes.first(where: { $0.id == id }),
               episode.downloadState == "Downloading", episode.downloadToken == token else { return }
+        AppLog.downloads.error("Download failed: \(episode.title, privacy: .public): \(error.localizedDescription, privacy: .public)")
         episode.downloadState = "Download failed"
         episode.pendingGeneration = false
         episode.analysisError = error.localizedDescription
@@ -589,14 +674,19 @@ import UIKit
             }
         }
     }
-    func setChapterIncluded(_ included: Bool, id: Chapter.ID, in episode: Episode) {
-        guard let index = episode.chapters.firstIndex(where: { $0.id == id && $0.kind != .content }) else { return }
-        episode.chapters[index].inclusionOverride = included
+    func setChapterIncluded(_ included: Bool, group: ChapterGroup, in episode: Episode) {
+        let ids = Set(group.memberIDs)
+        var chapters = episode.chapters
+        for index in chapters.indices where chapters[index].kind != .content && ids.contains(chapters[index].id) {
+            chapters[index].inclusionOverride = included
+        }
+        episode.chapters = chapters
         persist()
     }
 
     func generate(_ episode: Episode) {
-        if episode.analysisState == "Chapters ready" {
+        logger.notice("Generate chapters: \(episode.title, privacy: .public)")
+        if episode.analysisState == "Chapters ready" || episode.analysisState == "Chapters ready with basic titles" {
             episode.workingChapters = []
             episode.completedChunks = 0
         }

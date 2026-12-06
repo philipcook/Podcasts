@@ -99,7 +99,11 @@ struct EpisodeActions: View {
         if !inbox {
             Button("Move to Inbox", systemImage: "tray") { store.moveToInbox(episode) }
         }
-        Button("Mark as Played", systemImage: "checkmark.circle") { store.archive(episode, played: true) }
+        if episode.played {
+            Button("Mark as Unplayed", systemImage: "circle") { store.markUnplayed(episode) }
+        } else {
+            Button("Mark as Played", systemImage: "checkmark.circle") { store.archive(episode, played: true) }
+        }
         Button("Generate Chapters", systemImage: "sparkles") { store.generate(episode) }
             .disabled(episode.pendingGeneration)
     }
@@ -114,7 +118,9 @@ struct AnalysisStatus: View {
             else { Text(episode.analysisState).font(.subheadline).foregroundStyle(.secondary) }
             if let error = episode.analysisError { Text(error).font(.caption).foregroundStyle(.red) }
             if !episode.pendingGeneration {
-                Button(episode.chapters.isEmpty ? "Generate Chapters" : "Regenerate Chapters", systemImage: "sparkles") {
+                let retryDeclined = episode.analysisState == "Partially classified" || episode.analysisState == "No sections classified"
+                let title = retryDeclined ? "Retry Unclassified Sections" : (episode.chapters.isEmpty ? "Generate Chapters" : "Regenerate Chapters")
+                Button(title, systemImage: "sparkles") {
                     store.generate(episode)
                 }
             }

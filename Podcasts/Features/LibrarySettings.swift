@@ -2,6 +2,8 @@ import SwiftUI
 
 struct LibraryView: View {
     @Environment(AppStore.self) private var store
+    @State private var podcastToUnsubscribe: Podcast?
+    @State private var confirmingUnsubscribe = false
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
     var body: some View {
         NavigationStack {
@@ -44,6 +46,15 @@ struct LibraryView: View {
                         .accessibilityLabel(unplayedCount > 0
                                             ? "Open \(podcast.title), by \(podcast.publisher), \(unplayedCount) unplayed episodes"
                                             : "Open \(podcast.title), by \(podcast.publisher)")
+                        .contextMenu {
+                            Button("Mark All as Played", systemImage: "checkmark.circle") {
+                                store.markAllPlayed(for: podcast)
+                            }
+                            Button("Unsubscribe", systemImage: "trash", role: .destructive) {
+                                podcastToUnsubscribe = podcast
+                                confirmingUnsubscribe = true
+                            }
+                        }
                     }
                 }.padding()
             }
@@ -54,6 +65,18 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("Library")
+            .confirmationDialog("Unsubscribe from \(podcastToUnsubscribe?.title ?? "Podcast")?",
+                                isPresented: $confirmingUnsubscribe, presenting: podcastToUnsubscribe) { podcast in
+                Button("Unsubscribe", role: .destructive) {
+                    do {
+                        try store.unsubscribe(podcast)
+                    } catch {
+                        store.report(error)
+                    }
+                }
+            } message: { _ in
+                Text("This removes the podcast and its episodes from your library, including downloaded audio.")
+            }
         }
     }
 }
@@ -150,7 +173,7 @@ struct PodcastDetail: View {
                         VStack(alignment: .leading) {
                             EpisodeRow(episode: episode)
                             if episode.placement == .history {
-                                Text(episode.played ? "Played" : "Archived / not in Inbox").font(.caption).foregroundStyle(.secondary)
+                                Text(episode.played ? "Played" : "Archived").font(.caption).foregroundStyle(.secondary)
                             }
                         }
 
@@ -220,7 +243,7 @@ struct PodcastSettings: View {
             } footer: { Text("Automatically download active episodes. Completed downloads are queued for transcription and chapter generation.") }
             Section("Playback") {
                 Toggle("Skip Ads", isOn: $podcast.skipAds).onChange(of: podcast.skipAds) { store.settingsChanged() }
-                Text("Sets the default for advert markers that haven't been changed in Chapters. Markers are skipped only on the exact download analyzed.")
+                Text("Automatically skip deselected adverts on the matching download. Turn this off to hear adverts without changing your chapter selections.")
                     .font(.caption).foregroundStyle(.secondary)
                 LabeledContent("Skip First (seconds)") {
                     TextField("0", text: $firstText).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
@@ -288,14 +311,12 @@ struct PodcastSettings: View {
 
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
-    @State private var prompt = ChapterPrompt.current
-    @State private var promptError: String?
-    @State private var saved = false
     @State private var importingOPML = false
     @State private var showingImporter = false
     @State private var showingExporter = false
     @State private var exportDocument = OPMLDocument()
     @State private var opmlMessage: String?
+    @AppStorage(DebugReporter.settingKey) private var shakeToDebug = false
     var body: some View {
         NavigationStack {
             Form {
@@ -317,27 +338,25 @@ struct SettingsView: View {
                         Text(opmlMessage).font(.footnote).textSelection(.enabled)
                     }
                 }
-                Section("Chapter Prompt") {
-                    TextEditor(text: $prompt).frame(minHeight: 200).accessibilityLabel("Chapter Prompt")
-                        .onChange(of: prompt) { saved = false }
-                    Text("\(prompt.count) / 5,000 characters").font(.caption).foregroundStyle(.secondary)
-                    Button("Save Prompt") {
-                        do {
-                            try ChapterPrompt.validate(prompt)
-                            UserDefaults.standard.set(prompt, forKey: ChapterPrompt.key)
-                            promptError = nil
-                            saved = true
-                        } catch { promptError = error.localizedDescription }
-                    }
-                    if saved { Label("Prompt saved", systemImage: "checkmark").foregroundStyle(.green) }
-                    if let promptError { Text(promptError).foregroundStyle(.red) }
-                }
-                Section {
-                    Text("Use the prompt to customize editorial topics and titles. The app keeps its own marker classification rules. Existing chapters change only when regenerated.")
+                Section("Chapters") {
+                    Text("Speech between markers appears as numbered segments.")
                     Text("Apple Intelligence identifies Intro, Advert, Promotion and Outro markers on this iPhone. These are normally excluded from playback. Boundaries may be wrong; use Chapters to inspect or include individual markers.")
                     if let message = AIAvailability.message { Text(message).foregroundStyle(.secondary) }
                 }
-                Section("About") { Text(Branding.name) }
+                Section {
+                    Toggle("Shake to Debug", isOn: $shakeToDebug)
+                } header: {
+                    Text("Debugging")
+                } footer: {
+                    Text("Shake your iPhone to save a debug report with a note, screenshot, app state and recent log. Reports are in Files › On My iPhone › \(Branding.name) › \(DebugReporter.folderName).")
+                }
+                Section("About") {
+                    Text(Branding.name)
+                    if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                       let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+                        LabeledContent("Version", value: "\(version) (\(build))")
+                    }
+                }
             }
             .navigationTitle("Settings")
             .fileImporter(isPresented: $showingImporter,

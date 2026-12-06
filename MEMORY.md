@@ -31,18 +31,23 @@ This file records durable repository-specific architecture and workflow facts fo
 - Long-pressing or using the refresh accessibility action on podcast artwork in the detail page forces artwork refresh. Missing artwork must be handled without disrupting the detail view or feed refresh.
 - The app derives a runtime accent colour from the currently or most recently played podcast artwork. The exact extraction may be service/infrastructure work, but `AppStore.accentColor` is the shared UI tint source.
 - The player keeps its controls horizontal and centred, exposes previous-chapter and existing timeline actions, and does not add a global Skip Ads toggle. Skip Ads belongs in per-podcast settings.
-- The chapter prompt is editable in Settings, limited to 5,000 characters, and acts as a starter prompt. Blank and oversized prompts are rejected visibly; prompt changes affect only future/regenerated results.
+- Chapter classification uses fixed marker instructions in `AnalysisService`. The earlier editable starter prompt and separate editorial-title generation pass have been removed.
 - Feed sync attempts are coalesced and remembered across launches, run at most once per hour, and must not make app launch or navigation sluggish. Manual refresh shares the same hourly/rate-limit and coalescing rules.
 - OPML re-import is additive: it adds missing feeds and never overwrites an existing subscription's settings or duplicates a feed.
 
 ## Analysis reliability decisions
 
-- Transcription and Foundation Models analysis run on-device. Audio/transcripts must not be sent to a third-party service.
-- Long transcripts are divided into bounded passages with context, context overflow retries smaller chunks, and completed chunk work is checkpointed. Previous-chapter context helps titles remain consistent across chunk boundaries.
-- Chapters must reference real transcript segment IDs and cover the analyzed passage with no gaps or conflicting overlaps. Invalid, omitted, or conflicting output is rejected visibly rather than published.
-- Chapter/ad generation failures should preserve previously published chapters and transcript where possible and expose the specific failure reason through the existing analysis state/error UI.
-- Generated sponsor/ad classifications are fallible. Ads are skipped only for the exact downloaded media that was analyzed; redownloaded or streamed media may differ and must not inherit old ad timestamps. UI copy should warn users to inspect chapters or replay ad sections.
-- AI chapter quality and timestamp accuracy require physical-device validation with known audio and independent ad annotations; unit/UI tests do not prove model accuracy.
+- `AnalysisCoordinator.prepareTranscript` saves timestamped speech and its download identity on the episode before checking model availability. The player can display it immediately. Retrying chapters against that download reuses the transcript.
+- Each model request starts a fresh session. `MarkerRanges` contains only `first`, `last` (inclusive BODY segment IDs) and `kind` for each proposed marker. An empty list is valid. Neighbouring text gives context without selectable IDs. Swift validates ordered, non-overlapping ranges and fills the remaining speech as editorial.
+- `EpisodeBookends` limits Intro and Outro to one eligible speech segment each. It checks for a spoken show opening or sign-off near the corresponding episode boundary. `AppStore` also uses it to repair implausible Intro/Outro markers in older results. Build 5 retains the `chapter-markers-v3\n` checkpoint prefix for compatible work.
+- `ChapterGroup` creates the player's numbered **Segment** rows across chunk boundaries. Editorial and unclassified speech can share a row. Adjacent fragments of the same marker can share a toggle. `PlaybackController` checks the download identity and `EpisodeRules` evaluates the underlying intervals, so the gap between grouped fragments remains playable.
+- Invalid marker boundaries and model refusals each allow up to two levels of splitting. Unresolved spans are checkpointed as playable with an `unclassifiedReason`. The episode reports **Partially classified** or **No sections classified**. **Retry Unclassified Sections** revisits those spans. If every span is unresolved, existing useful chapters for the same download are retained. Context overflow splits the input separately, while a rate limit pauses work at the checkpoint.
+
+### Shetland pony episode investigation, 6 December 2026
+
+- The attached iPhone's saved data for Matt Chorley's *How do you get a Shetland pony into a radio studio?* contained 814 speech segments and 637 chapter entries over 45:29. Of those entries, 508 were labelled Intro and 87 Outro, including editorial speech well into the episode. Six spans were declined. This episode is a useful check for false skips and excessive chapter counts.
+- The later **Generating chapters 1 of 31** alert was a boundary-validation error after transcription. In the earlier code a second invalid response after splitting could abort the episode. The first chunk's prompt also exposed the episode's closing candidate, ID 813. The alert did not identify which endpoints the model returned or establish a usage limit.
+- Build 5 restricts the prompt to eligible IDs and isolates invalid output. For a repeat failure, inspect the `ChapterAnalysis` log for the chunk, partition, BODY IDs and proposed ranges. The Release app and Debug test targets compiled. The regression tests and a signed build 5 rerun against this episode were outstanding at the end of the session. On the phone, check that processing passes chunk one, unresolved speech plays and confirmed skips stop before editorial speech resumes.
 
 ## Tests and verification
 

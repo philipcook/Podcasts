@@ -27,14 +27,15 @@ enum EpisodeRules {
         return min(position, completionBoundary(duration: duration, skipLast: skipLast))
     }
 
-    static func excludedChapter(at time: Double, chapters: [Chapter], skipAds: Bool, bypassID: String?) -> Chapter? {
+    static func excludedChapter(at time: Double, chapters: [Chapter], skipAds: Bool, bypassIDs: Set<String>) -> Chapter? {
         chapters.first {
-            $0.id != bypassID && time >= $0.start && time < $0.end && !$0.isIncluded(skipAds: skipAds)
+            !bypassIDs.contains($0.id) && time >= $0.start && time < $0.end && !$0.isIncluded &&
+            ($0.kind != .advert || skipAds)
         }
     }
 
-    static func previousChapter(at time: Double, chapters: [Chapter]) -> Chapter? {
-        let ordered = chapters.sorted { $0.start < $1.start }
+    static func previousChapter(at time: Double, chapters: [Chapter]) -> ChapterGroup? {
+        let ordered = ChapterGroup.groups(for: chapters)
         guard let current = ordered.lastIndex(where: { $0.start <= time }) else { return ordered.first }
         return ordered[max(0, current - 1)]
     }

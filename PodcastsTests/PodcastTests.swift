@@ -152,11 +152,11 @@ private actor RefreshLoader {
                         published: Date(timeIntervalSince1970: Double($0) * 86400), notes: "Notes")
         })
     }
-    func testSubscriptionSeedsOnlyLatestAndRejectsDuplicate() throws {
+    func testSubscriptionShowsUnplayedEpisodesAndRejectsDuplicate() throws {
         let store = try store()
         try store.subscribe(feed(), catalogID: 123)
         XCTAssertEqual(store.episodes.count, 4)
-        XCTAssertEqual(store.inbox.map(\.title), ["Episode 3"])
+        XCTAssertEqual(store.inbox.map(\.title), ["Episode 3", "Episode 2", "Episode 1", "Episode 0"])
         XCTAssertThrowsError(try store.subscribe(feed(), catalogID: 123))
         var alias = feed()
         alias.url = "https://example.com/alias"
@@ -179,6 +179,72 @@ private actor RefreshLoader {
         XCTAssertTrue(reloaded.podcasts.isEmpty)
         XCTAssertTrue(reloaded.episodes.isEmpty)
     }
+    func testMarkUnplayedResetsProgressAndPreservesHistory() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let episode = try XCTUnwrap(store.episodes.first)
+        store.archive(episode, played: true)
+        episode.progress = 120
+
+        store.markUnplayed(episode)
+
+        XCTAssertFalse(episode.played)
+        XCTAssertEqual(episode.progress, 0)
+        XCTAssertEqual(episode.placement, .history)
+        XCTAssertTrue(store.inbox.contains { $0.id == episode.id })
+        let reloaded = try AppStore(context: ModelContext(store.container))
+        let saved = try XCTUnwrap(reloaded.episode(withID: episode.id))
+        XCTAssertFalse(saved.played)
+        XCTAssertEqual(saved.progress, 0)
+        XCTAssertEqual(saved.placement, .history)
+        XCTAssertTrue(reloaded.inbox.contains { $0.id == episode.id })
+    }
+    func testInboxExcludesPlayedQueuedAndCurrentEpisodes() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let rows = store.episodes.sorted { $0.published > $1.published }
+        rows[0].placement = .queued
+        rows[1].placement = .current
+        rows[2].played = true
+
+        XCTAssertEqual(store.inbox.map(\.id), [rows[3].id])
+
+        rows[2].played = false
+        XCTAssertEqual(store.inbox.map(\.id), [rows[2].id, rows[3].id])
+
+        rows[0].played = true
+        store.markUnplayed(rows[0])
+        XCTAssertEqual(rows[0].placement, .queued)
+        XCTAssertEqual(store.inbox.map(\.id), [rows[2].id, rows[3].id])
+    }
+    func testMarkAllPlayedArchivesOnlyUnplayedEpisodesOfSelectedPodcast() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let podcast = try XCTUnwrap(store.podcasts.first)
+        let alreadyPlayed = try XCTUnwrap(store.episodes.first)
+        alreadyPlayed.played = true
+        alreadyPlayed.placement = .history
+        alreadyPlayed.progress = 120
+        let current = try XCTUnwrap(store.episodes.last)
+        current.placement = .current
+        var otherFeed = feed()
+        otherFeed.url = "https://example.com/other"
+        try store.subscribe(otherFeed)
+        let otherPodcast = try XCTUnwrap(store.podcasts.first { $0.id != podcast.id })
+
+        store.markAllPlayed(for: podcast)
+
+        XCTAssertNil(store.current)
+        XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 0)
+        XCTAssertEqual(store.unplayedEpisodeCount(for: otherPodcast), 4)
+        XCTAssertEqual(alreadyPlayed.progress, 120)
+        XCTAssertTrue(store.episodes.filter { $0.podcastID == podcast.id }.allSatisfy {
+            $0.played && $0.placement == .history
+        })
+        let reloaded = try AppStore(context: ModelContext(store.container))
+        XCTAssertEqual(reloaded.unplayedEpisodeCount(for: podcast), 0)
+        XCTAssertEqual(reloaded.unplayedEpisodeCount(for: otherPodcast), 4)
+    }
     func testPodcastDescriptionPersistsAndUpdatesOnRefresh() async throws {
         let store = try store()
         var original = feed()
@@ -192,6 +258,29 @@ private actor RefreshLoader {
         await store.refreshFeeds { try await loader.load($0) }
         let refreshed = try AppStore(context: ModelContext(store.container))
         XCTAssertEqual(refreshed.podcasts.first?.summary, original.summary)
+    }
+    func testConcurrentRefreshAppliesEachFeedToItsOwnPodcast() async throws {
+        let store = try store()
+        @Sendable func show(_ number: Int, episodes: Int) -> PodcastFeed {
+            PodcastFeed(url: "https://example.com/\(number).rss", title: "Show \(number)", publisher: "Publisher",
+                        language: "en", episodes: (0..<episodes).map {
+                FeedEpisode(key: "\(number)-\($0)", title: "Show \(number) episode \($0)",
+                            enclosureURL: "https://example.com/\(number)/\($0).mp3",
+                            published: Date(timeIntervalSince1970: Double($0) * 86400), notes: "")
+            })
+        }
+        for number in 0..<6 { try store.subscribe(show(number, episodes: 1)) }
+        await store.refreshFeeds { url in
+            let number = Int(url.split(separator: "/").last!.split(separator: ".").first!)!
+            try await Task.sleep(for: .milliseconds((6 - number) * 5))
+            return show(number, episodes: 3)
+        }
+        for podcast in store.podcasts {
+            let number = Int(podcast.feedURL.split(separator: "/").last!.split(separator: ".").first!)!
+            XCTAssertEqual(podcast.title, "Show \(number)")
+            let titles = Set(store.episodes.filter { $0.podcastID == podcast.id }.map(\.title))
+            XCTAssertEqual(titles, Set((0..<3).map { "Show \(number) episode \($0)" }))
+        }
     }
     func testRefreshIsHourlyIncludingAcrossStoreRecreation() async throws {
         let store = try store()
@@ -404,12 +493,15 @@ private actor RefreshLoader {
         rows[3].arrived = .distantPast
         podcast.episodeLimit = 1
         store.enforceRetention(now: now)
-        XCTAssertEqual(store.inbox.map(\.id), [rows[0].id])
+        XCTAssertEqual(store.inbox.map(\.id), [rows[0].id, rows[1].id, rows[2].id])
+        XCTAssertEqual(rows[1].placement, .history)
+        XCTAssertEqual(rows[2].placement, .history)
         XCTAssertEqual(store.current?.id, rows[3].id)
         podcast.inactiveDays = 1
         rows[0].lastActivity = now.addingTimeInterval(-86400)
         store.enforceRetention(now: now)
-        XCTAssertTrue(store.inbox.isEmpty)
+        XCTAssertEqual(store.inbox.map(\.id), [rows[0].id, rows[1].id, rows[2].id])
+        XCTAssertEqual(rows[0].placement, .history)
         XCTAssertEqual(store.current?.id, rows[3].id)
     }
     func testArchiveDeletesDownloadButPreservesProgressAndChapters() throws {
@@ -476,6 +568,30 @@ private actor RefreshLoader {
         XCTAssertEqual(episode.downloadState, "Download failed")
         XCTAssertEqual(episode.analysisError, "Server failed")
     }
+    func testMigrationExposesPreviouslyCheckpointedSpeechWithoutRebindingOldChapters() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let config = ModelConfiguration(url: directory.appendingPathComponent("Library.store"))
+        do {
+            let old = try ModelContainer(for: Schema(versionedSchema: LibrarySchemaV1.self), configurations: config)
+            let episode = LibrarySchemaV1.Episode(podcastID: UUID(), identity: "fixture", title: "Fixture",
+                                                   enclosureURL: "https://example.com/audio", published: .now)
+            old.mainContext.insert(episode)
+            episode.analysisMediaID = "old.mp3"
+            episode.localFilename = "new.mp3"
+            episode.workingMediaID = episode.localFilename
+            episode.workingTranscript = [TranscriptSegment(id: 0, start: 0, end: 2, text: "Saved speech")]
+            try old.mainContext.save()
+        }
+        let new = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self),
+                                     migrationPlan: LibraryMigration.self, configurations: config)
+        let episode = try XCTUnwrap(new.mainContext.fetch(FetchDescriptor<Episode>()).first)
+        XCTAssertEqual(episode.savedTranscript.first?.text, "Saved speech")
+        XCTAssertEqual(episode.savedTranscriptMediaID, "new.mp3")
+        XCTAssertEqual(episode.analysisMediaID, "old.mp3")
+    }
+
     func testChaptersAndTranscriptSurviveDiskReopen() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -580,16 +696,72 @@ final class AnalysisPolicyTests: XCTestCase {
         XCTAssertFalse(chunks[1].context.isEmpty)
         XCTAssertThrowsError(try ChapterValidation.chunks([TranscriptSegment(id: 0, start: 0, end: 1, text: String(repeating: "x", count: 3000))]))
     }
+    func testChunkWideIntroAndOutroPredictionsKeepInterviewPlayable() throws {
+        let speech = [
+            TranscriptSegment(id: 12, start: 73, end: 78, text: "Hello, this is Urgent Questions."),
+            TranscriptSegment(id: 24, start: 614, end: 621, text: "We were talking about the interview."),
+            TranscriptSegment(id: 39, start: 2723, end: 2729, text: "But for now, that was Urgent Questions.")
+        ]
+        let edges = EpisodeBookends(speech: speech, show: "Urgent Questions", duration: 2730)
+        let chapters = try ChapterValidation.classify([.init(first: 12, last: 24, kind: .intro),
+                                                       .init(first: 39, last: 39, kind: .outro)],
+                                                      body: speech, duration: 2730, bookends: edges)
+        XCTAssertEqual(chapters.map(\.kind), [.intro, .content, .outro])
+        var old = chapters
+        old[1].marker = .outro
+        let repaired = try XCTUnwrap(edges.repairing(old))
+        XCTAssertEqual(repaired.map(\.kind), [.intro, .content, .outro])
+        XCTAssertNil(edges.repairing(repaired))
+    }
+
+    func testNavigationCombinesEditorialAndDeclinedSpeechAcrossChunkBoundaries() {
+        let chapters = [
+            Chapter(id: "a", title: "Opening story", start: 0, end: 20, isAdvertisement: false),
+            Chapter(id: "b", title: "Not classified", start: 24, end: 40, isAdvertisement: false, unclassified: true),
+            Chapter(id: "c", title: "Sponsor", start: 40, end: 45, isAdvertisement: true),
+            Chapter(id: "d", title: "Sponsor", start: 45.5, end: 50, isAdvertisement: true),
+            Chapter(id: "e", title: "Interview", start: 51, end: 90, isAdvertisement: false)
+        ]
+        let groups = ChapterGroup.groups(for: chapters)
+        XCTAssertEqual(groups.map(\.displayTitle), ["Segment 1", "Advert", "Segment 2"])
+        XCTAssertTrue(groups[0].containsUnclassifiedSpeech)
+        XCTAssertEqual(groups[1].memberIDs, ["c", "d"])
+        XCTAssertNil(EpisodeRules.excludedChapter(at: 45.25, chapters: chapters, skipAds: true, bypassIDs: []))
+        XCTAssertEqual(EpisodeRules.previousChapter(at: 54, chapters: chapters)?.id, "c")
+    }
+
+    func testSparseMarkersPreserveEditorialAndUntranscribedGaps() throws {
+        var transcript = body
+        transcript[3].start += 1
+        let markers = [MarkerRanges.Marker(first: 2, last: 3, kind: .advert)]
+        let chapters = try ChapterValidation.classify(markers, body: transcript, duration: 60)
+        XCTAssertEqual(chapters.map(\.kind), [.content, .advert, .advert, .content])
+        XCTAssertEqual(chapters.map(\.isIncluded), [true, false, false, true])
+        XCTAssertNil(EpisodeRules.excludedChapter(at: 30.5, chapters: chapters, skipAds: true, bypassIDs: []))
+        XCTAssertThrowsError(try ChapterValidation.classify(markers + markers, body: transcript, duration: 60))
+        XCTAssertEqual(try ChapterValidation.classify([], body: transcript, duration: 60).map(\.kind), [.content])
+    }
+
+    func testMarkerPromptOnlyExposesSelectableSegmentIDs() {
+        let opening = TranscriptSegment(id: 26, start: 70, end: 72, text: "Opening.")
+        let neighbour = TranscriptSegment(id: 27, start: 72, end: 78, text: "The interview follows.")
+        var chunk = TranscriptChunk(body: [opening], context: [neighbour])
+        chunk.bookends.intro = 26
+        chunk.bookends.outro = 813
+        let prompt = ModelAnalysis.markerInput(chunk)
+        XCTAssertTrue(prompt.contains("[26] Opening."))
+        XCTAssertTrue(prompt.contains(neighbour.text))
+        XCTAssertFalse(prompt.contains("27"))
+        XCTAssertFalse(prompt.contains("813"))
+    }
+
     func testRetrySplitPreservesBodyAndProvidesAdjacentContext() throws {
         let segments = body
-        let previous = Chapter(id: "prior", title: "Earlier topic", start: 0, end: 5, isAdvertisement: false)
-        let chunk = TranscriptChunk(body: segments, context: [], previousChapter: previous)
+        let chunk = TranscriptChunk(body: segments, context: [])
         let split = try XCTUnwrap(ChapterValidation.split(chunk))
         XCTAssertEqual(split.left.body.map(\.id) + split.right.body.map(\.id), segments.map(\.id))
         XCTAssertEqual(split.left.context.map(\.id), [3, 4])
         XCTAssertEqual(split.right.context.map(\.id), [1, 2])
-        XCTAssertEqual(split.left.previousChapter, previous)
-        XCTAssertNil(split.right.previousChapter)
         XCTAssertNil(ChapterValidation.split(TranscriptChunk(body: [segments[0]], context: [])))
     }
     func testMergesSplitSponsorIntervalsAndRejectsContradictoryOverlap() throws {
@@ -606,8 +778,9 @@ final class AnalysisPolicyTests: XCTestCase {
             var chapter = Chapter(id: "marker", title: "Marker", start: 10, end: 20,
                                   isAdvertisement: kind == .advert, marker: kind)
             func excluded(at time: Double, skipAds: Bool = true, bypass: String? = nil) -> Chapter? {
-                EpisodeRules.excludedChapter(at: time, chapters: [chapter], skipAds: skipAds, bypassID: bypass)
+                EpisodeRules.excludedChapter(at: time, chapters: [chapter], skipAds: skipAds, bypassIDs: Set([bypass].compactMap { $0 }))
             }
+            XCTAssertFalse(chapter.isIncluded)
             XCTAssertNil(excluded(at: 9.99))
             XCTAssertEqual(excluded(at: 10)?.end, 20)
             XCTAssertNil(excluded(at: 20))
@@ -616,7 +789,7 @@ final class AnalysisPolicyTests: XCTestCase {
             chapter.inclusionOverride = true
             XCTAssertNil(excluded(at: 15))
             chapter.inclusionOverride = false
-            XCTAssertEqual(excluded(at: 15, skipAds: false)?.end, 20)
+            XCTAssertEqual(excluded(at: 15, skipAds: false) == nil, kind == .advert)
         }
     }
     func testReconciliationProtectsEditorialSpeechFromSmallTimingOverlap() throws {
@@ -631,24 +804,18 @@ final class AnalysisPolicyTests: XCTestCase {
         let data = Data(#"{"id":"ad","title":"Old title","start":10,"end":20,"isAdvertisement":true}"#.utf8)
         let oldAd = try JSONDecoder().decode(Chapter.self, from: data)
         XCTAssertEqual(oldAd.kind, .advert)
-        XCTAssertFalse(oldAd.isIncluded(skipAds: true))
+        XCTAssertFalse(oldAd.isIncluded)
         let marker = Chapter(id: "promo", title: "Promotion", start: 20, end: 30,
                              isAdvertisement: false, marker: .promotion, inclusionOverride: true)
         let decoded = try JSONDecoder().decode(Chapter.self, from: JSONEncoder().encode(marker))
         XCTAssertEqual(decoded.kind, .promotion)
-        XCTAssertTrue(decoded.isIncluded(skipAds: true))
+        XCTAssertTrue(decoded.isIncluded)
     }
     func testSkipOffsetsClampToDurationAndDoNotReapplyOnResume() {
         XCTAssertEqual(EpisodeRules.initialPosition(progress: 20, duration: 100, skipFirst: 30, skipLast: 10), 20)
         XCTAssertEqual(EpisodeRules.initialPosition(progress: 0, duration: 100, skipFirst: 30, skipLast: 10), 30)
         XCTAssertEqual(EpisodeRules.initialPosition(progress: 0, duration: 100, skipFirst: 150, skipLast: 10), 90)
         XCTAssertEqual(EpisodeRules.completionBoundary(duration: 100, skipLast: 150), 0)
-    }
-    func testPromptRejectsEmptyAndOversizedInput() {
-        XCTAssertThrowsError(try ChapterPrompt.validate(" \n"))
-        XCTAssertNoThrow(try ChapterPrompt.validate(String(repeating: "x", count: 5000)))
-        XCTAssertThrowsError(try ChapterPrompt.validate(String(repeating: "x", count: 5001)))
-        XCTAssertNoThrow(try ChapterPrompt.validate(ChapterPrompt.starter))
     }
     func testSpeechPassagesRetainExactWordEndpoints() throws {
         let words = [
@@ -667,29 +834,124 @@ private struct FixtureAnalysisEngine: AnalysisEngine {
     var fail = false
     var busy = false
     var busyUntil = Date.distantFuture
-    var unavailableReason: String? { nil }
+    var unavailableReason: String?
+    var refuseIDs: Set<Int> = []
+    var invalidIDs: Set<Int> = []
+    var expectedRetryIDs: [Int]?
     func checkLanguage(_ language: String) throws {}
     func transcribe(_ url: URL, language: String) async throws -> SpeechService.Result {
-        SpeechService.Result(segments: (0..<12).map {
+        if expectedRetryIDs != nil { throw AppFailure.message("Unexpected retranscription") }
+        return SpeechService.Result(segments: (0..<12).map {
             TranscriptSegment(id: $0, start: Double($0) * 10, end: Double($0 + 1) * 10,
                               text: String(repeating: "fixture ", count: 50))
         }, duration: 120)
     }
-    func generate(_ chunk: TranscriptChunk, prompt: String, duration: Double) async throws -> [Chapter] {
-        let expectedPreviousEnd = chunk.body.first!.id == 0 ? nil : chunk.body.first!.start
-        guard chunk.previousChapter?.end == expectedPreviousEnd else {
-            throw AppFailure.message("Missing or incorrect chapter continuation")
-        }
+    func generate(_ chunk: TranscriptChunk, duration: Double) async throws -> [Chapter] {
         if fail, chunk.body.first!.id > 0 { throw AppFailure.message("Fixture model failure") }
         if busy, chunk.body.first!.id > 0, Date.now < busyUntil {
             throw LanguageModelSession.GenerationError.rateLimited(.init(debugDescription: "Fixture rate limit"))
         }
-        return [Chapter(id: "\(chunk.body.first!.id)-\(chunk.body.last!.id)", title: "Fixture \(chunk.body.first!.id)",
-                        start: chunk.body.first!.start, end: chunk.body.last!.end, isAdvertisement: false)]
+        if let expectedRetryIDs, chunk.body.map(\.id) != expectedRetryIDs {
+            throw AppFailure.message("Retried a previously classified segment")
+        }
+        return try await ModelAnalysis.classify(chunk, duration: duration) { part, _ in
+            if part.body.contains(where: { invalidIDs.contains($0.id) }) {
+                let invented = MarkerRanges.Marker(first: part.body[0].id, last: 999, kind: .advert)
+                return try ChapterValidation.classify([invented], body: part.body, duration: duration)
+            }
+            if part.body.contains(where: { refuseIDs.contains($0.id) }) {
+                throw LanguageModelSession.GenerationError.refusal(.init(transcriptEntries: []),
+                                                                  .init(debugDescription: "Fixture refusal"))
+            }
+            return [Chapter(id: "\(part.body.first!.id)-\(part.body.last!.id)", title: "Fixture \(part.body.first!.id)",
+                            start: part.body.first!.start, end: part.body.last!.end, isAdvertisement: false)]
+        }
     }
 }
 
 @MainActor final class AnalysisPipelineTests: XCTestCase {
+    private func episodeFixture() throws -> (AppStore, Episode) {
+        let container = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self),
+                                           migrationPlan: LibraryMigration.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let store = try AppStore(context: container.mainContext)
+        let podcast = Podcast(feedURL: "https://example.com/feed", title: "Show", publisher: "Publisher")
+        container.mainContext.insert(podcast)
+        store.podcasts.append(podcast)
+        let episode = Episode(podcastID: podcast.id, identity: "chapter-fixture", title: "Fixture",
+                              enclosureURL: "https://example.com/audio.mp3", published: .now)
+        container.mainContext.insert(episode)
+        store.episodes.append(episode)
+        episode.localFilename = "fixture.mp3"
+        episode.pendingGeneration = true
+        return (store, episode)
+    }
+
+    func testTranscriptIsSavedWhileChaptersWaitForModel() async throws {
+        let (store, episode) = try episodeFixture()
+        let coordinator = AnalysisCoordinator(store: store, engine: FixtureAnalysisEngine(unavailableReason: "Model preparing"))
+        await coordinator.waitForPending()
+        let reader = ModelContext(store.container)
+        let saved = try XCTUnwrap(reader.fetch(FetchDescriptor<Episode>()).first)
+        XCTAssertEqual(saved.transcript.count, 12)
+        XCTAssertEqual(saved.savedTranscriptMediaID, episode.localFilename)
+        XCTAssertTrue(saved.chapters.isEmpty)
+        XCTAssertTrue(saved.pendingGeneration)
+        XCTAssertEqual(saved.analysisState, "Waiting for Apple Intelligence")
+    }
+
+    func testRefusalAllowsLaterChunksAndRetriesOnlyDeclinedSpeech() async throws {
+        let (store, episode) = try episodeFixture()
+        let coordinator = AnalysisCoordinator(store: store, engine: FixtureAnalysisEngine(refuseIDs: [5]))
+        await coordinator.waitForPending()
+        XCTAssertEqual(episode.analysisState, "Partially classified")
+        XCTAssertEqual(episode.chapters.filter { $0.unclassified == true }.map(\.id), ["5-5"])
+        XCTAssertEqual(episode.chapters.last?.end, 120)
+        XCTAssertTrue(episode.chapters.allSatisfy(\.isIncluded))
+        episode.pendingGeneration = true
+        let retry = AnalysisCoordinator(store: store, engine: FixtureAnalysisEngine(expectedRetryIDs: [5]))
+        await retry.waitForPending()
+        XCTAssertEqual(episode.analysisState, "Chapters ready")
+        XCTAssertFalse(episode.chapters.contains { $0.unclassified == true })
+    }
+
+    func testInvalidMarkerInFirstChunkLeavesSpeechPlayableAndCanBeRetried() async throws {
+        let (store, episode) = try episodeFixture()
+        let coordinator = AnalysisCoordinator(store: store, engine: FixtureAnalysisEngine(invalidIDs: [0]))
+        await coordinator.waitForPending()
+        XCTAssertEqual(episode.analysisState, "Partially classified")
+        XCTAssertEqual(episode.completedChunks, 3)
+        let unresolved = episode.chapters.filter { $0.unclassified == true }
+        XCTAssertEqual(unresolved.map(\.id), ["0-0"])
+        XCTAssertEqual(unresolved.first?.unclassifiedReason, .invalidBoundaries)
+        XCTAssertTrue(episode.analysisError?.contains("invalid marker boundaries") == true)
+        XCTAssertFalse(episode.analysisError?.contains("declined") == true)
+        XCTAssertEqual(episode.chapters.last?.end, 120)
+        XCTAssertTrue(episode.chapters.allSatisfy(\.isIncluded))
+
+        episode.pendingGeneration = true
+        let retry = AnalysisCoordinator(store: store, engine: FixtureAnalysisEngine(expectedRetryIDs: [0]))
+        await retry.waitForPending()
+        XCTAssertEqual(episode.analysisState, "Chapters ready")
+        XCTAssertNil(episode.analysisError)
+        XCTAssertFalse(episode.chapters.contains { $0.unclassified == true })
+    }
+
+    func testAllDeclinedPreservesPublishedChaptersForSameAudio() async throws {
+        let (store, episode) = try episodeFixture()
+        let good = AnalysisCoordinator(store: store, engine: FixtureAnalysisEngine())
+        await good.waitForPending()
+        let previous = episode.chapters
+        episode.pendingGeneration = true
+        episode.workingChapters = []
+        episode.completedChunks = 0
+        let declined = AnalysisCoordinator(store: store, engine: FixtureAnalysisEngine(refuseIDs: Set(0..<12)))
+        await declined.waitForPending()
+        XCTAssertEqual(episode.analysisState, "No sections classified")
+        XCTAssertEqual(episode.chapters, previous)
+        XCTAssertEqual(episode.transcript.count, 12)
+    }
+
     func testFailedRegenerationPreservesPublishedResultsAndResumesCheckpoint() async throws {
         let container = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self),
                                            migrationPlan: LibraryMigration.self,
@@ -710,12 +972,14 @@ private struct FixtureAnalysisEngine: AnalysisEngine {
         let failed = AnalysisCoordinator(store: store, engine: FixtureAnalysisEngine(fail: true))
         await failed.waitForPending()
         XCTAssertEqual(episode.chapters, previous)
-        XCTAssertEqual(episode.transcript.first?.text, "Existing transcript")
+        XCTAssertEqual(episode.transcript.count, 12)
+        XCTAssertEqual(episode.transcriptMediaID, episode.localFilename)
+        XCTAssertNil(episode.analysisMediaID)
         XCTAssertEqual(episode.analysisState, "Generation failed")
-        XCTAssertEqual(episode.analysisError, "Fixture model failure")
+        XCTAssertEqual(episode.analysisError, "Generating chapters 2 of 3: Fixture model failure")
         XCTAssertEqual(episode.completedChunks, 1)
         XCTAssertFalse(episode.pendingGeneration)
-        XCTAssertFalse(episode.workingTranscript.isEmpty)
+        XCTAssertTrue(episode.workingTranscript.isEmpty)
         episode.pendingGeneration = true
         let successful = AnalysisCoordinator(store: store, engine: FixtureAnalysisEngine())
         await successful.waitForPending()
@@ -764,7 +1028,7 @@ final class DeclinedAnalysisTests: XCTestCase {
         let body = (0..<2).map { TranscriptSegment(id: $0, start: Double($0) * 10, end: Double($0 + 1) * 10, text: "x") }
         let declined = ModelAnalysis.unclassified(body, duration: 20)
         XCTAssertEqual(declined.kind, .content)
-        XCTAssertTrue(declined.isIncluded(skipAds: true))
+        XCTAssertTrue(declined.isIncluded)
         let real = Chapter(id: "t", title: "Not classified", start: 20, end: 30, isAdvertisement: false)
         XCTAssertEqual(try ChapterValidation.reconcile([declined, real]).count, 2)
     }

@@ -80,6 +80,8 @@ enum ChapterKind: String, Codable, Sendable {
     }
 }
 
+enum UnclassifiedReason: String, Codable, Sendable { case refusal, invalidBoundaries }
+
 struct Chapter: Codable, Equatable, Identifiable, Sendable {
     var id: String
     var title: String
@@ -89,18 +91,47 @@ struct Chapter: Codable, Equatable, Identifiable, Sendable {
     // Optional for chapters and analysis checkpoints written before markers existed.
     var marker: ChapterKind? = nil
     var inclusionOverride: Bool? = nil
-    /// Apple Intelligence declined this span; it is kept as content and never skipped.
+    /// Unclassified speech is playable. Older checkpoints contain only the flag for a refusal.
     var unclassified: Bool? = nil
+    var unclassifiedReason: UnclassifiedReason? = nil
+    var topicError: String? = nil
 
     var kind: ChapterKind { marker ?? (isAdvertisement ? .advert : .content) }
     var displayTitle: String { kind.label ?? title }
 
-    func isIncluded(skipAds: Bool) -> Bool {
-        switch kind {
-        case .content: true
-        case .advert: inclusionOverride ?? !skipAds
-        case .intro, .promotion, .outro: inclusionOverride ?? false
+    var isIncluded: Bool { kind == .content || inclusionOverride == true }
+}
+
+// Navigation groups can span pauses. Only the original speech intervals are used for skipping.
+struct ChapterGroup: Identifiable {
+    let id: Chapter.ID
+    var memberIDs: [Chapter.ID]
+    let kind: ChapterKind
+    let displayTitle: String
+    let start: Double
+    var end: Double
+    let isIncluded: Bool
+    var containsUnclassifiedSpeech: Bool
+
+    static func groups(for chapters: [Chapter]) -> [ChapterGroup] {
+        var result: [ChapterGroup] = []
+        var number = 0
+        for chapter in chapters {
+            if let i = result.indices.last, result[i].kind == chapter.kind,
+               result[i].isIncluded == chapter.isIncluded,
+               chapter.kind == .content || chapter.start - result[i].end <= 3 {
+                result[i].memberIDs.append(chapter.id)
+                result[i].end = max(result[i].end, chapter.end)
+                if chapter.unclassified == true { result[i].containsUnclassifiedSpeech = true }
+            } else {
+                if chapter.kind == .content { number += 1 }
+                result.append(ChapterGroup(id: chapter.id, memberIDs: [chapter.id], kind: chapter.kind,
+                                           displayTitle: chapter.kind.label ?? "Segment \(number)",
+                                           start: chapter.start, end: chapter.end, isIncluded: chapter.isIncluded,
+                                           containsUnclassifiedSpeech: chapter.unclassified == true))
+            }
         }
+        return result
     }
 }
 
@@ -128,6 +159,7 @@ struct Chapter: Codable, Equatable, Identifiable, Sendable {
     var analysisError: String?
     var pendingGeneration: Bool
     var transcript: [TranscriptSegment]
+    var transcriptMediaID: String?
     var chapters: [Chapter]
     var analysisMediaID: String?
     var analysisPrompt: String?
@@ -136,6 +168,17 @@ struct Chapter: Codable, Equatable, Identifiable, Sendable {
     var workingTranscript: [TranscriptSegment]
     var workingChapters: [Chapter]
     var completedChunks: Int
+
+    // Older builds saved completed speech in the chapter checkpoint before publishing it.
+    var hasLegacySpeechCheckpoint: Bool {
+        transcriptMediaID == nil && workingMediaID != nil && !workingTranscript.isEmpty
+    }
+
+    var savedTranscript: [TranscriptSegment] { hasLegacySpeechCheckpoint ? workingTranscript : transcript }
+
+    var savedTranscriptMediaID: String? {
+        hasLegacySpeechCheckpoint ? workingMediaID : (transcriptMediaID ?? analysisMediaID)
+    }
 
     var placement: Placement {
         get { Placement(rawValue: placementRaw) ?? .history }
@@ -188,13 +231,15 @@ struct EpisodePlaybackProgress {
 }
 
 enum LibrarySchema: VersionedSchema {
-    static var versionIdentifier = Schema.Version(1, 0, 0)
+    static var versionIdentifier = Schema.Version(2, 0, 0)
     static var models: [any PersistentModel.Type] { [Podcast.self, Episode.self] }
 }
 
 enum LibraryMigration: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [LibrarySchema.self] }
-    static var stages: [MigrationStage] { [] }
+    static var schemas: [any VersionedSchema.Type] { [LibrarySchemaV1.self, LibrarySchema.self] }
+    static var stages: [MigrationStage] {
+        [.lightweight(fromVersion: LibrarySchemaV1.self, toVersion: LibrarySchema.self)]
+    }
 }
 
 enum AppFailure: LocalizedError {

@@ -1,3 +1,4 @@
+import OSLog
 import AVFoundation
 import MediaPlayer
 import Observation
@@ -15,8 +16,9 @@ import UIKit
     @ObservationIgnored private var notifications: [NSObjectProtocol] = []
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var loadedID: UUID?
-    @ObservationIgnored private var usesAnalyzedAudio = false
-    @ObservationIgnored private var bypassChapterID: String?
+    private var loadedMediaID: String?
+    @ObservationIgnored private var replayIDs: Set<Chapter.ID> = []
+    @ObservationIgnored private var replayEnd: Double?
     @ObservationIgnored private var seekInProgress = false
     @ObservationIgnored private var lastSaved: Double = 0
     @ObservationIgnored private var interruptionWasPlaying = false
@@ -44,17 +46,19 @@ import UIKit
     }
     func load(_ episode: Episode, autoplay: Bool) {
         loadTask?.cancel()
+        AppLog.playback.notice("Load \(episode.title, privacy: .public) autoplay=\(autoplay) progress=\(Int(episode.progress))s local=\(episode.localFilename != nil)")
         loadedID = episode.id
         playWhenReady = autoplay
         loadFailed = false
         loading = true
-        bypassChapterID = nil
+        replayIDs = []
+        replayEnd = nil
         position = episode.progress
         duration = episode.duration ?? 0
         lastSaved = position
         let local = store?.audioURL(episode)
         let source = local ?? URL(string: episode.enclosureURL)
-        usesAnalyzedAudio = local != nil && episode.analysisMediaID == episode.localFilename
+        loadedMediaID = local == nil ? nil : episode.localFilename
         guard let source else {
             loading = false
             store?.report(AppFailure.message("The episode audio URL is invalid."))
@@ -67,6 +71,7 @@ import UIKit
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             if item.status == .failed {
                 let message = item.error?.localizedDescription ?? "The episode audio could not be played."
+                AppLog.playback.error("Player item failed: \(message, privacy: .public)")
                 Task { @MainActor in
                     guard self?.player.currentItem === item else { return }
                     self?.loading = false
@@ -95,6 +100,7 @@ import UIKit
                 guard loadedID == episodeID else { return }
                 position = initial
                 loading = false
+                AppLog.playback.notice("Ready at \(Int(initial))s of \(Int(self.duration))s")
                 store?.persist()
                 updateNowPlaying()
                 if playWhenReady { resume() }
@@ -102,6 +108,7 @@ import UIKit
             } catch is CancellationError { }
             catch {
                 guard loadedID == episodeID else { return }
+                AppLog.playback.error("Load failed: \(error.localizedDescription, privacy: .public)")
                 loading = false
                 playing = false
                 loadFailed = true
@@ -125,6 +132,7 @@ import UIKit
         if loading { playWhenReady = true; return }
         if (loadedID == nil || player.currentItem?.status == .failed || loadFailed), let current = store?.current { load(current, autoplay: true); return }
         guard loadedID != nil else { return }
+        AppLog.playback.notice("Play at \(Int(self.position))s")
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try AVAudioSession.sharedInstance().setActive(true)
@@ -134,6 +142,7 @@ import UIKit
         } catch { store?.report(error) }
     }
     func pause() {
+        if playing { AppLog.playback.notice("Pause at \(Int(self.position))s") }
         playWhenReady = false
         player.pause()
         playing = false
@@ -142,17 +151,21 @@ import UIKit
     }
     func stop() {
         pause()
+        if loadedID != nil { AppLog.playback.notice("Stop") }
         loadTask?.cancel()
         loadedID = nil
+        loadedMediaID = nil
         loading = false
         seekInProgress = false
         statusObserver = nil
         player.replaceCurrentItem(with: nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
-    func seek(_ seconds: Double, replayChapter: Chapter? = nil) {
+    func seek(_ seconds: Double, replayGroup: ChapterGroup? = nil) {
         guard seconds.isFinite, loadedID != nil else { return }
-        bypassChapterID = replayChapter?.id
+        AppLog.playback.notice("Seek \(Int(self.position))s → \(Int(seconds))s\(replayGroup == nil ? "" : " (replay chapter)", privacy: .public)")
+        replayIDs = Set(replayGroup?.memberIDs ?? [])
+        replayEnd = replayGroup?.end
         let target = max(0, duration > 0 ? min(duration, seconds) : seconds)
         let id = loadedID
         seekInProgress = true
@@ -167,9 +180,9 @@ import UIKit
         }
     }
     func skip(_ offset: Double) { seek(position + offset) }
-    func seek(to chapter: Chapter, in episode: Episode) {
+    func seek(to chapter: ChapterGroup, in episode: Episode) {
         guard canUseTimeline(for: episode) else { return }
-        seek(chapter.start, replayChapter: chapter.kind == .content ? nil : chapter)
+        seek(chapter.start, replayGroup: chapter.kind == .content ? nil : chapter)
     }
     func previousChapter() {
         guard let episode = store?.current, canUseTimeline(for: episode),
@@ -178,33 +191,33 @@ import UIKit
     }
     func next() { store?.completeCurrent() }
     func canUseTimeline(for episode: Episode) -> Bool {
-        usesAnalyzedAudio && loadedID == episode.id &&
-            episode.localFilename != nil && episode.localFilename == episode.analysisMediaID
+        loadedID == episode.id && loadedMediaID != nil &&
+            loadedMediaID == episode.localFilename && loadedMediaID == episode.analysisMediaID
     }
-    func analysisUpdated() {
-        guard let current = store?.current else { return }
-        usesAnalyzedAudio = store?.audioURL(current) != nil && current.analysisMediaID == current.localFilename
-        // A stream opened before download completion must not acquire local-audio timestamps.
-        if player.currentItem?.asset is AVURLAsset,
-           let asset = player.currentItem?.asset as? AVURLAsset,
-           asset.url != store?.audioURL(current) { usesAnalyzedAudio = false }
+    func canSeekTranscript(for episode: Episode) -> Bool {
+        loadedID == episode.id && loadedMediaID != nil &&
+            loadedMediaID == episode.localFilename && loadedMediaID == episode.savedTranscriptMediaID
     }
     private func tick(_ seconds: Double) {
         guard !loading, !seekInProgress, let loadedID, let episode = store?.current, episode.id == loadedID,
               seconds.isFinite else { return }
         position = max(0, seconds)
-        if let bypassChapterID, let chapter = episode.chapters.first(where: { $0.id == bypassChapterID }),
-           position >= chapter.end { self.bypassChapterID = nil }
+        if let replayEnd, position >= replayEnd {
+            replayIDs.removeAll()
+            self.replayEnd = nil
+        }
         guard playing else { return }
         let boundary = EpisodeRules.completionBoundary(duration: duration, skipLast: store?.podcast(for: episode)?.skipLast ?? 0)
         if duration > 0, position >= boundary {
+            AppLog.playback.notice("Reached end boundary at \(Int(self.position))s")
             next()
             return
         }
         if canUseTimeline(for: episode),
            let chapter = EpisodeRules.excludedChapter(at: position, chapters: episode.chapters,
                                                       skipAds: store?.podcast(for: episode)?.skipAds ?? true,
-                                                      bypassID: bypassChapterID) {
+                                                      bypassIDs: replayIDs) {
+            AppLog.playback.notice("Auto-skip \(chapter.title, privacy: .public) (\(String(describing: chapter.kind), privacy: .public))")
             seek(chapter.end)
             return
         }
@@ -263,6 +276,7 @@ import UIKit
             let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             Task { @MainActor in
                 guard let self else { return }
+                AppLog.playback.notice("Audio interruption \(type == .began ? "began" : "ended", privacy: .public)")
                 if type == .began { self.interruptionWasPlaying = self.playing; self.pause() }
                 else if AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume), self.interruptionWasPlaying { self.resume() }
             }
@@ -271,6 +285,7 @@ import UIKit
                                                                     object: nil, queue: .main) { [weak self] note in
             let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                AppLog.playback.notice("Audio route lost; pausing")
                 Task { @MainActor in self?.pause() }
             }
         })

@@ -1,3 +1,4 @@
+import OSLog
 import Foundation
 import AVFoundation
 
@@ -44,6 +45,7 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
             episode.downloadToken = nil
             throw error
         }
+        AppLog.downloads.notice("Download started: \(episode.title, privacy: .public) <\(url.absoluteString, privacy: .public)>")
         task.resume()
     }
 

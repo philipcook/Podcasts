@@ -63,6 +63,7 @@ struct RootView: View {
             }
         }
         .tint(store.accentColor)
+        .modifier(ShakeToDebug())
     }
 }
 
@@ -170,7 +171,7 @@ struct InboxView: View {
             .overlay {
                 if store.inbox.isEmpty {
                     ContentUnavailableView("Inbox Is Empty", systemImage: "tray",
-                                           description: Text("Subscribe to podcasts in Search. New episodes arrive here."))
+                                           description: Text("Unplayed episodes outside the Queue appear here."))
                 }
             }
             .navigationTitle("Inbox")

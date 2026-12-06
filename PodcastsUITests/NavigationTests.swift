@@ -75,6 +75,43 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.buttons["Download"].firstMatch.exists)
     }
 
+    func testLibraryContextMenuMarksAllPlayedAndConfirmsUnsubscribe() {
+        let app = launch()
+        app.tabBars.buttons["Library"].tap()
+        let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast-card-")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Unsubscribe"].firstMatch.exists)
+        app.buttons["Mark All as Played"].tap()
+        XCTAssertFalse(card.label.contains("unplayed episodes"))
+
+        card.press(forDuration: 1.2)
+        app.buttons["Unsubscribe"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["This removes the podcast and its episodes from your library, including downloaded audio."].waitForExistence(timeout: 5))
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(card.exists)
+    }
+
+    func testPlayedEpisodeContextMenuMarksUnplayed() {
+        let app = launch()
+        app.tabBars.buttons["Library"].tap()
+        let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast-card-")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.tap()
+        let search = app.textFields["podcast-episode-search"]
+        if !search.isHittable { app.swipeUp() }
+        search.tap()
+        search.typeText("Episode 4")
+        let episode = app.staticTexts["Episode 4"].firstMatch
+        XCTAssertTrue(episode.waitForExistence(timeout: 5))
+        episode.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Mark as Unplayed"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["Mark as Played"].exists)
+        app.buttons["Mark as Unplayed"].tap()
+        app.tabBars.buttons["Inbox"].tap()
+        XCTAssertTrue(app.staticTexts["Episode 4"].waitForExistence(timeout: 5))
+    }
+
     func testPodcastDescriptionSearchAndPlayedFilters() {
         let app = launch()
         app.tabBars.buttons["Library"].tap()
@@ -143,5 +180,23 @@ final class NavigationTests: XCTestCase {
         app.buttons["Move to Inbox"].tap()
         app.buttons["Close"].tap()
         XCTAssertTrue(miniPlayer.waitForNonExistence(timeout: 5))
+    }
+
+    func testShakeToDebugSavesReportOnlyWhenEnabled() {
+        let disabled = XCUIApplication()
+        disabled.launchArguments = ["UI_TESTING", "SIMULATE_SHAKE", "-debug.shakeToDebug", "NO"]
+        disabled.launch()
+        XCTAssertTrue(disabled.staticTexts["Now Playing"].waitForExistence(timeout: 10))
+        XCTAssertFalse(disabled.navigationBars["Debug Report"].waitForExistence(timeout: 3))
+        disabled.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(disabled.switches["Shake to Debug"].waitForExistence(timeout: 5))
+
+        let app = XCUIApplication()
+        app.launchArguments = ["UI_TESTING", "SIMULATE_SHAKE", "-debug.shakeToDebug", "YES"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Debug Report"].waitForExistence(timeout: 10))
+        app.textFields.firstMatch.typeText("UI test report")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.navigationBars["Debug Report"].waitForNonExistence(timeout: 10))
     }
 }

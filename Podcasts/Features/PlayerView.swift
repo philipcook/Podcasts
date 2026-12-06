@@ -117,7 +117,6 @@ struct PlayerView: View {
 struct ChaptersView: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
-    private var skipAds: Bool { store.podcast(for: episode)?.skipAds ?? true }
     var body: some View {
         List {
             Section {
@@ -128,14 +127,23 @@ struct ChaptersView: View {
                         .font(.footnote).foregroundStyle(.orange)
                 }
             }
-            if episode.chapters.isEmpty { Section { AnalysisStatus(episode: episode) } }
-            ForEach(episode.chapters) { chapter in
+            if store.podcast(for: episode)?.skipAds == false {
+                Text("Skip Ads is off for this podcast. Deselected adverts will play.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if episode.chapters.isEmpty || episode.pendingGeneration || episode.analysisError != nil {
+                Section { AnalysisStatus(episode: episode) }
+            }
+            ForEach(ChapterGroup.groups(for: episode.chapters)) { chapter in
                 HStack {
                     Button { store.playback.seek(to: chapter, in: episode) } label: {
                         HStack {
                             Image(systemName: chapter.kind == .content ? "list.bullet" : "bookmark")
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(chapter.displayTitle).foregroundStyle(.primary)
+                                if chapter.containsUnclassifiedSpeech {
+                                    Text("Includes unclassified speech").font(.caption).foregroundStyle(.secondary)
+                                }
                                 Text("\(TimeText.clock(chapter.start)) – \(TimeText.clock(chapter.end))")
                                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             }
@@ -147,8 +155,8 @@ struct ChaptersView: View {
                     .disabled(!store.playback.canUseTimeline(for: episode))
                     if chapter.kind != .content {
                         Toggle("Include \(chapter.displayTitle)", isOn: Binding(
-                            get: { chapter.isIncluded(skipAds: skipAds) },
-                            set: { store.setChapterIncluded($0, id: chapter.id, in: episode) }
+                            get: { chapter.isIncluded },
+                            set: { store.setChapterIncluded($0, group: chapter, in: episode) }
                         ))
                         .labelsHidden()
                     }
@@ -162,22 +170,26 @@ struct TranscriptView: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
     private var paragraphs: [TranscriptSegment] {
-        stride(from: 0, to: episode.transcript.count, by: 30).map { index in
-            let pieces = Array(episode.transcript[index..<min(index + 30, episode.transcript.count)])
+        let transcript = episode.savedTranscript
+        return stride(from: 0, to: transcript.count, by: 30).map { index in
+            let pieces = transcript[index..<min(index + 30, transcript.count)]
             return TranscriptSegment(id: index, start: pieces[0].start, end: pieces.last!.end,
                                      text: pieces.map(\.text).joined(separator: " "))
         }
     }
     var body: some View {
         List {
+            let paragraphs = self.paragraphs
             if paragraphs.isEmpty { AnalysisStatus(episode: episode) }
             ForEach(paragraphs) { segment in
-                Button { store.playback.seek(segment.start) } label: {
+                Button {
+                    if store.playback.canSeekTranscript(for: episode) { store.playback.seek(segment.start) }
+                } label: {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(TimeText.clock(segment.start)).font(.caption.monospacedDigit()).foregroundStyle(.tint)
                         Text(segment.text).foregroundStyle(.primary).textSelection(.enabled)
                     }
-                }.buttonStyle(.plain).disabled(!store.playback.canUseTimeline(for: episode))
+                }.buttonStyle(.plain).disabled(!store.playback.canSeekTranscript(for: episode))
             }
         }.navigationTitle("Transcript")
     }
