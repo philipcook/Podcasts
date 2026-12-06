@@ -162,6 +162,23 @@ private actor RefreshLoader {
         alias.url = "https://example.com/alias"
         XCTAssertThrowsError(try store.subscribe(alias, catalogID: 123))
     }
+    func testUnplayedCountAndUnsubscribeRemovePodcastAndEpisodes() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let podcast = try XCTUnwrap(store.podcasts.first)
+        XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 4)
+        let playedEpisode = try XCTUnwrap(store.episodes.first)
+        playedEpisode.played = true
+        XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 3)
+
+        try store.unsubscribe(podcast)
+
+        XCTAssertTrue(store.podcasts.isEmpty)
+        XCTAssertTrue(store.episodes.isEmpty)
+        let reloaded = try AppStore(context: ModelContext(store.container))
+        XCTAssertTrue(reloaded.podcasts.isEmpty)
+        XCTAssertTrue(reloaded.episodes.isEmpty)
+    }
     func testPodcastDescriptionPersistsAndUpdatesOnRefresh() async throws {
         let store = try store()
         var original = feed()

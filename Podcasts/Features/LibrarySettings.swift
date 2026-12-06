@@ -8,10 +8,22 @@ struct LibraryView: View {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 24) {
                     ForEach(store.podcasts.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }) { podcast in
+                        let unplayedCount = store.unplayedEpisodeCount(for: podcast)
                         NavigationLink { PodcastDetail(podcast: podcast) } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 GeometryReader { geometry in
                                     PodcastArtwork(url: podcast.artworkURL, size: geometry.size.width)
+                                        .overlay(alignment: .topTrailing) {
+                                            if unplayedCount > 0 {
+                                                Text(unplayedCount.formatted())
+                                                    .font(.caption2.weight(.bold))
+                                                    .foregroundStyle(.white)
+                                                    .padding(.horizontal, 8)
+                                                    .padding(.vertical, 5)
+                                                    .background(.red, in: Capsule())
+                                                    .padding(8)
+                                            }
+                                        }
                                 }.aspectRatio(1, contentMode: .fit)
                                 ZStack(alignment: .topLeading) {
                                     Text("A\nA")
@@ -29,7 +41,9 @@ struct LibraryView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("podcast-card-\(podcast.id.uuidString)")
-                        .accessibilityLabel("Open \(podcast.title), by \(podcast.publisher)")
+                        .accessibilityLabel(unplayedCount > 0
+                                            ? "Open \(podcast.title), by \(podcast.publisher), \(unplayedCount) unplayed episodes"
+                                            : "Open \(podcast.title), by \(podcast.publisher)")
                     }
                 }.padding()
             }
@@ -46,6 +60,7 @@ struct LibraryView: View {
 
 struct PodcastDetail: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
     let podcast: Podcast
     @State private var settings = false
     @State private var expandedDescription = false
@@ -166,7 +181,10 @@ struct PodcastDetail: View {
         }
         .sheet(isPresented: $settings) {
             NavigationStack {
-                PodcastSettings(podcast: podcast)
+                PodcastSettings(podcast: podcast) {
+                    settings = false
+                    dismiss()
+                }
                     .toolbar { Button("Done") { settings = false } }
             }
         }
@@ -190,9 +208,11 @@ struct PodcastDetail: View {
 struct PodcastSettings: View {
     @Environment(AppStore.self) private var store
     @Bindable var podcast: Podcast
+    var onUnsubscribe: () -> Void
     @State private var firstText = ""
     @State private var lastText = ""
     @State private var skipError: String?
+    @State private var confirmingUnsubscribe = false
     var body: some View {
         Form {
             Section {
@@ -225,9 +245,27 @@ struct PodcastSettings: View {
             } footer: {
                 Text("Applies to Inbox and Up Next. Now Playing is excluded, even while paused. Inactivity is measured since last playback, or arrival if never played. Archiving removes downloads but keeps episode history.")
             }
+            Section {
+                Button("Unsubscribe from Podcast", role: .destructive) {
+                    confirmingUnsubscribe = true
+                }
+            }
         }
         .navigationTitle("Podcast Settings")
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("Unsubscribe from \(podcast.title)?", isPresented: $confirmingUnsubscribe,
+                            titleVisibility: .visible) {
+            Button("Unsubscribe", role: .destructive) {
+                do {
+                    try store.unsubscribe(podcast)
+                    onUnsubscribe()
+                } catch {
+                    store.report(error)
+                }
+            }
+        } message: {
+            Text("This removes the podcast and its episodes from your library, including downloaded audio.")
+        }
         .onAppear {
             firstText = podcast.skipFirst.formatted(.number.grouping(.never))
             lastText = podcast.skipLast.formatted(.number.grouping(.never))

@@ -59,6 +59,11 @@ import UIKit
         currentEpisode = episodes.first { $0.placement == .current }
     }
     func podcast(for episode: Episode) -> Podcast? { podcasts.first { $0.id == episode.podcastID } }
+    func unplayedEpisodeCount(for podcast: Podcast) -> Int {
+        episodes.reduce(into: 0) { count, episode in
+            if episode.podcastID == podcast.id && !episode.played { count += 1 }
+        }
+    }
     func save() throws { try context.save() }
     func persist() {
         do { try save() } catch { report(error) }
@@ -99,6 +104,27 @@ import UIKit
         merge(feed, into: podcast, initial: true)
         try save()
         autoDownload()
+    }
+    func unsubscribe(_ podcast: Podcast) throws {
+        guard podcasts.contains(where: { $0.id == podcast.id }) else { return }
+        let removedEpisodes = episodes.filter { $0.podcastID == podcast.id }
+        for episode in removedEpisodes {
+            removeAudio(episode)
+        }
+        guard !removedEpisodes.contains(where: { $0.downloadState == "Could not delete download" }) else {
+            try save()
+            throw AppFailure.message("Downloaded audio could not be removed. The podcast remains subscribed.")
+        }
+        for episode in removedEpisodes {
+            if episode.placement == .current { currentEpisode = nil }
+            context.delete(episode)
+            episodesByID[episode.id] = nil
+        }
+        episodes.removeAll { $0.podcastID == podcast.id }
+        context.delete(podcast)
+        podcasts.removeAll { $0.id == podcast.id }
+        refreshAccentColor()
+        try save()
     }
     func importOPML(_ data: Data) async throws -> OPMLImportSummary {
         try await importOPML(data) { try await FeedService.load($0) }
