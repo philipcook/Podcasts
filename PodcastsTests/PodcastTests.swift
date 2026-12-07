@@ -795,6 +795,44 @@ private actor RefreshLoader {
         XCTAssertEqual(archived.title, "Updated title")
         XCTAssertEqual(archived.fileSize, 5000)
     }
+    func testAutoDownloadAppliesOnlyToNewInboxEpisodes() async throws {
+        let store = try store()
+        var original = feed()
+        original.episodes = Array(original.episodes.prefix(1))
+        try store.subscribe(original)
+        let podcast = try XCTUnwrap(store.podcasts.first)
+        let existing = try XCTUnwrap(store.inbox.first)
+
+        var disabledFeed = original
+        disabledFeed.episodes.insert(
+            FeedEpisode(key: "new-off", title: "Off", enclosureURL: "http://127.0.0.1:1/off.mp3",
+                        published: .now, notes: ""), at: 0
+        )
+        let start = Date()
+        await store.refreshFeeds(now: start) { [disabledFeed] _ in disabledFeed }
+        let disabledEpisode = try XCTUnwrap(store.episodes.first { $0.identity.hasSuffix("|new-off") })
+        XCTAssertNil(disabledEpisode.downloadToken)
+
+        podcast.autoDownload = true
+        store.settingsChanged()
+        XCTAssertNil(existing.downloadToken)
+        XCTAssertNil(disabledEpisode.downloadToken)
+
+        var enabledFeed = disabledFeed
+        enabledFeed.episodes.insert(
+            FeedEpisode(key: "new-on", title: "On", enclosureURL: "http://127.0.0.1:1/on.mp3",
+                        published: .now, notes: ""), at: 0
+        )
+        await store.refreshFeeds(now: start.addingTimeInterval(3600)) { [enabledFeed] _ in enabledFeed }
+        let enabledEpisode = try XCTUnwrap(store.episodes.first { $0.identity.hasSuffix("|new-on") })
+        XCTAssertNotNil(enabledEpisode.downloadToken)
+        XCTAssertNil(disabledEpisode.downloadToken)
+        store.cancelDownload(enabledEpisode)
+
+        await store.refreshFeeds(now: start.addingTimeInterval(7200)) { [enabledFeed] _ in enabledFeed }
+        XCTAssertNil(enabledEpisode.downloadToken)
+    }
+
     func testConcurrentRefreshCallersWaitForTheSameJob() async throws {
         let store = try store()
         try store.subscribe(feed())
@@ -920,6 +958,53 @@ private actor RefreshLoader {
         store.moveToInbox(rows[0])
         XCTAssertFalse(store.queue.contains { $0.id == rows[0].id })
     }
+    func testQueueAndSomedayDownloadWithoutAutoDownload() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let podcast = try XCTUnwrap(store.podcasts.first)
+        XCTAssertFalse(podcast.autoDownload)
+        let rows = store.episodes.sorted { $0.title < $1.title }
+        for episode in rows {
+            episode.enclosureURL = "http://127.0.0.1:1/\(episode.id).mp3"
+        }
+
+        store.enqueue(rows[0], first: true)
+        XCTAssertNotNil(rows[0].downloadToken)
+        let queueToken = rows[0].downloadToken
+        store.enqueue(rows[0], first: false)
+        XCTAssertEqual(rows[0].downloadToken, queueToken)
+
+        store.moveToSomeday(rows[1])
+        XCTAssertNotNil(rows[1].downloadToken)
+        let somedayToken = rows[1].downloadToken
+        store.enqueue(rows[1], first: false)
+        XCTAssertEqual(rows[1].downloadToken, somedayToken)
+
+        rows[2].downloadState = "Downloading"
+        rows[2].downloadToken = "existing-transfer"
+        store.moveToSomeday(rows[2])
+        XCTAssertEqual(rows[2].downloadToken, "existing-transfer")
+
+        store.cancelDownload(rows[0])
+        store.cancelDownload(rows[1])
+        store.cancelDownload(rows[2])
+        store.enqueue(rows[0], first: true)
+        XCTAssertNil(rows[0].downloadToken)
+    }
+    func testMovingToInboxUsesPodcastAutoDownload() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let podcast = try XCTUnwrap(store.podcasts.first)
+        let rows = store.episodes.sorted { $0.title < $1.title }
+        rows[0].enclosureURL = "http://127.0.0.1:1/off.mp3"
+        rows[1].enclosureURL = "http://127.0.0.1:1/on.mp3"
+        store.moveToInbox(rows[0])
+        XCTAssertNil(rows[0].downloadToken)
+        podcast.autoDownload = true
+        store.moveToInbox(rows[1])
+        XCTAssertNotNil(rows[1].downloadToken)
+        store.cancelDownload(rows[1])
+    }
     func testSomedayMovesPersistAndStayOutsideInboxQueueAndRetention() throws {
         let store = try store()
         try store.subscribe(feed())
@@ -1001,12 +1086,15 @@ private actor RefreshLoader {
         let rows = store.episodes.sorted { $0.title < $1.title }
         rows[0].placement = .current
         rows[0].progress = 42
+        rows[0].enclosureURL = "http://127.0.0.1:1/previous.mp3"
         store.enqueue(rows[1], first: false)
         store.enqueue(rows[2], first: false)
         store.play(rows[2])
         XCTAssertEqual(store.current?.id, rows[2].id)
         XCTAssertEqual(store.queue.map(\.id), [rows[0].id, rows[1].id])
         XCTAssertEqual(rows[0].progress, 42)
+        XCTAssertNotNil(rows[0].downloadToken)
+        store.cancelDownload(rows[0])
         store.enqueue(rows[2], first: true)
         XCTAssertEqual(store.current?.id, rows[2].id)
         store.playback.stop()

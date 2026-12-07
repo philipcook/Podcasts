@@ -203,7 +203,6 @@ import UIKit
         merge(feed, into: podcast, initial: true)
         try save()
         logger.notice("Subscribed \(feed.title, privacy: .public) <\(feed.url, privacy: .public)>")
-        autoDownload()
     }
     func unsubscribe(_ podcast: Podcast) throws {
         guard podcasts.contains(where: { $0.id == podcast.id }) else { return }
@@ -279,7 +278,7 @@ import UIKit
         updatePodcast(feed, podcast: podcast)
         let latest = feed.episodes.first?.key
         for item in feed.episodes {
-            merge(item, into: podcast, initial: initial, latest: latest, index: &index)
+            _ = merge(item, into: podcast, initial: initial, latest: latest, index: &index)
         }
     }
     private func updatePodcast(_ feed: PodcastFeed, podcast: Podcast) {
@@ -293,12 +292,13 @@ import UIKit
         if podcast.language != feed.language { podcast.language = feed.language }
         podcast.lastRefreshed = .now
     }
+    @discardableResult
     private func merge(_ item: FeedEpisode, into podcast: Podcast, initial: Bool, latest: String?,
-                       index: inout [String: Episode]) {
+                       index: inout [String: Episode]) -> Episode? {
         let identity = podcast.id.uuidString + "|" + item.key
         if let episode = index[identity] {
             if episode.enclosureURL != item.enclosureURL {
-                guard episode.placement != .current else { return }
+                guard episode.placement != .current else { return nil }
                 episode.enclosureURL = item.enclosureURL
                 if episode.localFilename == nil { episode.fileSize = nil }
             }
@@ -307,6 +307,7 @@ import UIKit
             if episode.published != item.published { episode.published = item.published }
             if episode.duration == nil, let duration = item.duration { episode.duration = duration }
             if episode.localFilename == nil, let size = item.fileSize, episode.fileSize != size { episode.fileSize = size }
+            return nil
         } else {
             let episode = Episode(podcastID: podcast.id, identity: identity, title: item.title,
                                   enclosureURL: item.enclosureURL, published: item.published,
@@ -317,6 +318,7 @@ import UIKit
             episodes.append(episode)
             episodesByID[episode.id] = episode
             index[identity] = episode
+            return episode
         }
     }
     func refresh() {
@@ -394,7 +396,7 @@ import UIKit
         }
     }
     private func apply(_ result: Result<PodcastFeed?, Error>, to podcast: Podcast,
-                       index: inout [String: Episode]) async {
+                       index: inout [String: Episode], receivedForDownload: inout [UUID]) async {
         do {
             guard let feed = try result.get() else {
                 AppLog.feeds.notice("Feed unchanged: \(podcast.title, privacy: .public)")
@@ -404,7 +406,10 @@ import UIKit
             updatePodcast(feed, podcast: podcast)
             var batchStart = ContinuousClock.now
             for (offset, item) in feed.episodes.enumerated() {
-                merge(item, into: podcast, initial: false, latest: nil, index: &index)
+                if let episode = merge(item, into: podcast, initial: false, latest: nil, index: &index),
+                   podcast.autoDownload {
+                    receivedForDownload.append(episode.id)
+                }
                 if (offset + 1).isMultiple(of: 50) || ContinuousClock.now - batchStart >= .milliseconds(8) {
                     if context.hasChanges { try save() }
                     // A timed suspension gives the main run loop time to render and handle input.
@@ -443,6 +448,7 @@ import UIKit
         // Each child returns the job it loaded, and results are matched by podcast ID and feed URL.
         // A nested scheduling function that captured a mutable counter was miscompiled under -O,
         // which applied every feed to the first pending podcast.
+        var receivedForDownload: [UUID] = []
         await withTaskGroup(of: (RefreshJob, Result<PodcastFeed?, Error>).self) { group in
             var submitted = 0
             while submitted < min(3, jobs.count) {
@@ -455,7 +461,7 @@ import UIKit
                 guard !Task.isCancelled else { group.cancelAll(); return }
                 // Skip podcasts unsubscribed or changed while their feed was loading.
                 if let podcast = podcasts.first(where: { $0.id == job.podcastID }), podcast.feedURL == job.feedURL {
-                    await apply(result, to: podcast, index: &index)
+                    await apply(result, to: podcast, index: &index, receivedForDownload: &receivedForDownload)
                 }
                 guard submitted < jobs.count, !Task.isCancelled else { continue }
                 let next = jobs[submitted]
@@ -465,7 +471,7 @@ import UIKit
             }
         }
         await maintainLibraryAndWait()
-        await autoDownloadIncrementally()
+        await downloadReceivedEpisodes(receivedForDownload)
         AppLog.feeds.notice("Refresh finished\(Task.isCancelled ? " (cancelled)" : "", privacy: .public)")
     }
 
@@ -490,8 +496,10 @@ import UIKit
             return
         }
         playback.stop()
+        var movedToQueue: Episode?
         if let old = current {
             old.placement = .queued
+            movedToQueue = old
             let rest = queue.filter { $0.id != old.id && $0.id != episode.id }
             assignOrder([old] + rest)
         }
@@ -501,12 +509,14 @@ import UIKit
         episode.played = false
         episode.lastActivity = .now
         persist()
+        if let movedToQueue { download(movedToQueue) }
         refreshAccentColor()
         playback.load(episode, autoplay: true)
     }
     func enqueue(_ episode: Episode, first: Bool) {
         guard episode.placement != .current else { return }
         logger.notice("Queue \(first ? "next" : "last", privacy: .public): \(episode.title, privacy: .public)")
+        let movedToQueue = episode.placement != .queued
         var rest = queue.filter { $0.id != episode.id }
         episode.placement = .queued
         if episode.played { episode.progress = 0 }
@@ -515,17 +525,20 @@ import UIKit
         assignOrder(rest)
         persist()
         enforceRetention()
-        autoDownload()
+        if movedToQueue && episode.placement == .queued { download(episode) }
     }
     func moveToInbox(_ episode: Episode) {
         logger.notice("Move to Inbox: \(episode.title, privacy: .public)")
+        let movedToInbox = episode.placement != .inbox
         if episode.placement == .current { playback.stop() }
         episode.placement = .inbox
         if episode.played { episode.progress = 0 }
         episode.played = false
         persist()
         enforceRetention()
-        autoDownload()
+        if movedToInbox, episode.placement == .inbox, podcast(for: episode)?.autoDownload == true {
+            download(episode)
+        }
     }
     func moveToSomeday(_ episode: Episode) {
         logger.notice("Move to Someday: \(episode.title, privacy: .public)")
@@ -706,7 +719,6 @@ import UIKit
     func settingsChanged() {
         persist()
         enforceRetention()
-        autoDownload()
     }
     func setAutomaticDownloadAnalysisOverride(_ enabled: Bool?, for podcast: Podcast) {
         let previous = podcast.automaticDownloadAnalysisOverride
@@ -778,18 +790,12 @@ import UIKit
         persist()
         if (error as NSError).code != NSURLErrorCancelled { report(error) }
     }
-    private func autoDownload() {
-        for episode in episodes where episode.placement != .history && podcast(for: episode)?.autoDownload == true {
-            if episode.downloadState == "Not downloaded" { download(episode) }
-        }
-    }
-    private func autoDownloadIncrementally() async {
-        let enabled = Set(podcasts.filter(\.autoDownload).map(\.id))
-        guard !enabled.isEmpty else { return }
+    private func downloadReceivedEpisodes(_ ids: [UUID]) async {
         var batchStart = ContinuousClock.now
-        for (offset, episode) in episodes.enumerated() {
+        for (offset, id) in ids.enumerated() {
             guard !Task.isCancelled else { return }
-            if episode.placement != .history, enabled.contains(episode.podcastID),
+            if let episode = episode(withID: id), episode.placement == .inbox,
+               podcast(for: episode)?.autoDownload == true,
                episode.downloadState == "Not downloaded" { download(episode) }
             if (offset + 1).isMultiple(of: 50) || ContinuousClock.now - batchStart >= .milliseconds(8) {
                 do { try await Task.sleep(for: .milliseconds(1)) }

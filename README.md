@@ -65,6 +65,7 @@ Deselected chapters are not chapter-navigation targets.
   in small batches so navigation and playback remain available while refreshing.
 - Play replaces Now Playing and moves the previous episode to the front of Up Next.
 - Play Next/Last move an episode without duplicates and do not interrupt current playback.
+- Moving an undownloaded episode to Up Next starts a download regardless of Auto Download.
 - Move to Someday preserves unplayed progress and existing analysis, starts any needed download
   regardless of Auto Download, and follows the same analysis preference as other downloads.
   Saved episodes stay out of Inbox and Queue until moved or played, and are exempt from automatic
@@ -77,7 +78,8 @@ Deselected chapters are not chapter-navigation targets.
   active Inbox/Up Next episodes. Archived unplayed episodes remain visible in Inbox but are not active
   for retention or automatic downloads. Now Playing is excluded from both rules, including while paused.
 - Defaults: Auto Download off; Skip First/Last zero; Inactive Episodes Never; Episode Limit No Limit.
-- Auto Download covers eligible active episodes, not the historical back catalog.
+- Auto Download downloads newly received Inbox episodes for that podcast. Turning it on does not
+  download episodes already in Inbox; moving an episode to Inbox also follows the setting.
 - OPML import is additive and idempotent: it adds missing feeds, skips duplicates, and leaves
   existing subscriptions unchanged.
 

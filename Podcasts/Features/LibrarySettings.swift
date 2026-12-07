@@ -276,7 +276,7 @@ struct PodcastSettings: View {
                     Text("Off").tag(Optional(false))
                 }
             } footer: {
-                Text("Auto Download applies to active episodes. Analyze Downloads controls whether new downloads for this podcast are automatically transcribed and queued for chapters.")
+                Text("Auto Download downloads new Inbox episodes. Moving an episode to Queue or Someday downloads it regardless of this setting. Analyze Downloads controls whether downloads are transcribed and queued for chapters.")
             }
             Section("Playback") {
                 LabeledContent("Skip First (seconds)") {
