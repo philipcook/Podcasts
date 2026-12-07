@@ -2,6 +2,22 @@ import Foundation
 import FoundationModels
 import SwiftData
 
+enum HeadphoneControls: String, CaseIterable, Identifiable {
+    case skipBackAndForward = "Skip Back & Forward"
+    case previousAndNextChapter = "Previous & Next Chapter"
+
+    static let settingKey = "playback.headphoneControls"
+    static var current: Self {
+        UserDefaults.standard.string(forKey: settingKey).flatMap(Self.init(rawValue:)) ?? .previousAndNextChapter
+    }
+
+    var id: String { rawValue }
+}
+
+enum PlaybackSkipInterval: Int, CaseIterable {
+    case ten = 10, fifteen = 15, thirty = 30, fortyFive = 45, sixty = 60
+}
+
 enum Placement: String, Codable {
     case history, inbox, queued, current, someday
 }
@@ -29,17 +45,14 @@ enum Inactivity: Int, CaseIterable, Identifiable {
     var artworkURL: String?
     var language: String
     var autoDownload: Bool
+    var automaticDownloadAnalysisOverride: Bool?
+    // Retained for existing SwiftData stores. Playback uses chapter selections instead.
     var skipAdsOverride: Bool?
     var skipFirst: Double
     var skipLast: Double
     var inactiveDays: Int
     var episodeLimit: Int
     var lastRefreshed: Date?
-
-    var skipAds: Bool {
-        get { skipAdsOverride ?? (UserDefaults.standard.object(forKey: "skipAds") as? Bool ?? true) }
-        set { skipAdsOverride = newValue }
-    }
 
     init(feedURL: String, title: String, publisher: String, artworkURL: String? = nil,
          catalogID: Int? = nil, language: String = "en") {
@@ -237,15 +250,46 @@ struct EpisodePlaybackProgress {
     var remaining: Double { duration - elapsed }
 }
 
-enum LibrarySchema: VersionedSchema {
+@Model final class ShortcutChapterJob {
+    @Attribute(.unique) var id: UUID
+    var episodeID: UUID
+    var mediaID: String
+    var order: Int
+    var state: String
+    var error: String?
+
+    init(episodeID: UUID, mediaID: String, order: Int) {
+        id = UUID()
+        self.episodeID = episodeID
+        self.mediaID = mediaID
+        self.order = order
+        state = "Queued"
+    }
+}
+
+enum LibrarySchemaV2: VersionedSchema {
     static var versionIdentifier = Schema.Version(2, 0, 0)
-    static var models: [any PersistentModel.Type] { [Podcast.self, Episode.self] }
+    static var models: [any PersistentModel.Type] { [LibrarySchemaV1.Podcast.self, Episode.self] }
+}
+
+enum LibrarySchemaV3: VersionedSchema {
+    static var versionIdentifier = Schema.Version(3, 0, 0)
+    static var models: [any PersistentModel.Type] { [LibrarySchemaV1.Podcast.self, Episode.self, ShortcutChapterJob.self] }
+}
+
+enum LibrarySchema: VersionedSchema {
+    static var versionIdentifier = Schema.Version(4, 0, 0)
+    static var models: [any PersistentModel.Type] { [Podcast.self, Episode.self, ShortcutChapterJob.self] }
 }
 
 enum LibraryMigration: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [LibrarySchemaV1.self, LibrarySchema.self] }
+    static var schemas: [any VersionedSchema.Type] {
+        [LibrarySchemaV1.self, LibrarySchemaV2.self, LibrarySchemaV3.self, LibrarySchema.self]
+    }
     static var stages: [MigrationStage] {
-        [.lightweight(fromVersion: LibrarySchemaV1.self, toVersion: LibrarySchema.self)]
+        [.lightweight(fromVersion: LibrarySchemaV1.self, toVersion: LibrarySchemaV2.self),
+         .lightweight(fromVersion: LibrarySchemaV2.self, toVersion: LibrarySchemaV3.self),
+         .lightweight(fromVersion: LibrarySchemaV3.self, toVersion: LibrarySchema.self)]
     }
 }
 

@@ -5,6 +5,37 @@ enum LibrarySchemaV1: VersionedSchema {
     static var versionIdentifier = Schema.Version(1, 0, 0)
     static var models: [any PersistentModel.Type] { [Podcast.self, Episode.self] }
 
+    @Model final class Podcast {
+        @Attribute(.unique) var id: UUID
+        @Attribute(.unique) var feedURL: String
+        var catalogID: Int?
+        var title: String
+        var publisher: String
+        var summary: String? = nil
+        var artworkURL: String?
+        var language: String
+        var autoDownload: Bool
+        var skipAdsOverride: Bool?
+        var skipFirst: Double
+        var skipLast: Double
+        var inactiveDays: Int
+        var episodeLimit: Int
+        var lastRefreshed: Date?
+
+        init(feedURL: String, title: String, publisher: String) {
+            id = UUID()
+            self.feedURL = feedURL
+            self.title = title
+            self.publisher = publisher
+            language = "en"
+            autoDownload = false
+            skipFirst = 0
+            skipLast = 0
+            inactiveDays = 0
+            episodeLimit = 0
+        }
+    }
+
     @Model final class Episode {
         @Attribute(.unique) var id: UUID
         @Attribute(.unique) var identity: String

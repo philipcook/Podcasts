@@ -10,6 +10,7 @@ import UIKit
     @ObservationIgnored let container: ModelContainer
     var podcasts: [Podcast] = []
     var episodes: [Episode] = []
+    var shortcutChapterJobs: [ShortcutChapterJob] = []
     var errorMessage: String?
     var refreshing = false
     var showPlayer = false { didSet { if showPlayer != oldValue { AppLog.ui.notice("Player sheet \(self.showPlayer ? "opened" : "closed", privacy: .public)") } } }
@@ -19,6 +20,10 @@ import UIKit
     @ObservationIgnored lazy var downloads = DownloadManager(store: self)
     @ObservationIgnored lazy var playback = PlaybackController(store: self)
     @ObservationIgnored lazy var analysis = AnalysisCoordinator(store: self)
+    @ObservationIgnored var shortcutNotifier: @MainActor (Episode) async throws -> Void = {
+        try await ChapterAutomation.transcriptAvailable(for: $0)
+    }
+    @ObservationIgnored var shortcutDispatchAttempts: [UUID: UUID] = [:]
     @ObservationIgnored private let logger = AppLog.library
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var maintenanceTask: Task<Void, Never>?
@@ -28,7 +33,41 @@ import UIKit
     @ObservationIgnored private let defaults: UserDefaults
     private static let refreshAttemptKey = "library.lastFeedRefreshAttempt"
     private static let includedChapterKindsKey = "chapters.includedKinds"
+    private static let rewindIntervalKey = "playback.rewindInterval"
+    private static let forwardIntervalKey = "playback.forwardInterval"
+    private static let continuePlayingUpNextKey = "playback.continuePlayingUpNext"
+    private static let automaticDownloadAnalysisKey = "chapters.automaticDownloadAnalysis"
     private(set) var includedChapterKinds: Set<ChapterKind>
+    var rewindInterval: PlaybackSkipInterval {
+        didSet {
+            guard rewindInterval != oldValue else { return }
+            defaults.set(rewindInterval.rawValue, forKey: Self.rewindIntervalKey)
+            AppLog.playback.notice("Rewind interval: \(self.rewindInterval.rawValue, privacy: .public)s")
+            playback.refreshRemoteSkipIntervals()
+        }
+    }
+    var forwardInterval: PlaybackSkipInterval {
+        didSet {
+            guard forwardInterval != oldValue else { return }
+            defaults.set(forwardInterval.rawValue, forKey: Self.forwardIntervalKey)
+            AppLog.playback.notice("Forward interval: \(self.forwardInterval.rawValue, privacy: .public)s")
+            playback.refreshRemoteSkipIntervals()
+        }
+    }
+    var continuePlayingUpNext: Bool {
+        didSet {
+            guard continuePlayingUpNext != oldValue else { return }
+            defaults.set(continuePlayingUpNext, forKey: Self.continuePlayingUpNextKey)
+            AppLog.playback.notice("Continue playing Up Next: \(self.continuePlayingUpNext, privacy: .public)")
+        }
+    }
+    var automaticallyAnalyzeDownloads: Bool {
+        didSet {
+            guard automaticallyAnalyzeDownloads != oldValue else { return }
+            defaults.set(automaticallyAnalyzeDownloads, forKey: Self.automaticDownloadAnalysisKey)
+            AppLog.chapters.notice("Automatic download analysis: \(self.automaticallyAnalyzeDownloads, privacy: .public)")
+        }
+    }
 
     var nextRefreshDate: Date? {
         (defaults.object(forKey: Self.refreshAttemptKey) as? Date)?
@@ -64,10 +103,15 @@ import UIKit
         self.defaults = defaults
         includedChapterKinds = Set((defaults.stringArray(forKey: Self.includedChapterKindsKey) ?? [])
             .compactMap(ChapterKind.init(rawValue:)))
+        rewindInterval = PlaybackSkipInterval(rawValue: defaults.integer(forKey: Self.rewindIntervalKey)) ?? .thirty
+        forwardInterval = PlaybackSkipInterval(rawValue: defaults.integer(forKey: Self.forwardIntervalKey)) ?? .sixty
+        continuePlayingUpNext = defaults.object(forKey: Self.continuePlayingUpNextKey) as? Bool ?? true
+        automaticallyAnalyzeDownloads = defaults.object(forKey: Self.automaticDownloadAnalysisKey) as? Bool ?? true
         container = context.container
         context.autosaveEnabled = false
         podcasts = try context.fetch(FetchDescriptor<Podcast>())
         episodes = try context.fetch(FetchDescriptor<Episode>())
+        shortcutChapterJobs = try context.fetch(FetchDescriptor<ShortcutChapterJob>())
         episodesByID = Dictionary(uniqueKeysWithValues: episodes.map { ($0.id, $0) })
         currentEpisode = episodes.first { $0.placement == .current }
         for episode in episodes where episode.analysisMediaID != nil &&
@@ -128,6 +172,7 @@ import UIKit
         launched = true
         logger.notice("Launch: \(self.podcasts.count) podcasts, \(self.episodes.count) episodes")
         downloads.reconnect()
+        dispatchShortcutChapters()
         maintainLibrary()
         Task {
             await maintenanceTask?.value
@@ -139,8 +184,10 @@ import UIKit
     }
     func foreground() {
         logger.notice("Foreground")
+        HomeScreenSceneDelegate.updateShortcut(playing: playback.playing || playback.isStarting)
         maintainLibrary()
         resumeAnalysis()
+        dispatchShortcutChapters()
         refreshAccentColor()
         refresh()
         BackgroundWork.schedule()
@@ -297,8 +344,10 @@ import UIKit
             throw error
         }
         URLCache.shared.removeCachedResponse(for: URLRequest(url: url))
+        ArtworkCache.shared.replace(data, for: url)
         refreshedArtwork[artworkURL] = ArtworkCache.downsample(data, pixelSize: 1024) ?? image
-        if previousURL != artworkURL { refreshAccentColor() }
+        accentArtworkKey = nil
+        refreshAccentColor()
     }
     func refreshFeeds(now: Date = .now,
                       loadFeed: (@Sendable (String) async throws -> PodcastFeed)? = nil) async {
@@ -535,10 +584,11 @@ import UIKit
         accentColor = Color(uiColor: .systemBlue)
         accentArtworkTask = Task { [weak self] in
             do {
-                let (data, _) = try await FeedService.fetchData(url)
+                guard let image = await ArtworkCache.shared.image(for: url, pixelSize: 256) else {
+                    throw AppFailure.message("Artwork could not be loaded for the accent color.")
+                }
                 try Task.checkCancellation()
-                guard let image = UIImage(data: data),
-                      let color = ArtworkAccent.color(from: image),
+                guard let color = ArtworkAccent.color(from: image),
                       let self,
                       self.accentArtworkKey == key else { return }
                 self.accentColor = Color(uiColor: color)
@@ -615,7 +665,7 @@ import UIKit
     }
     func completeCurrent() {
         guard let current else { return }
-        let next = queue.first
+        let next = continuePlayingUpNext ? queue.first : nil
         logger.notice("Completed \(current.title, privacy: .public); next: \(next?.title ?? "none", privacy: .public)")
         archive(current, played: true)
         if let next { play(next) }
@@ -658,11 +708,25 @@ import UIKit
         enforceRetention()
         autoDownload()
     }
+    func setAutomaticDownloadAnalysisOverride(_ enabled: Bool?, for podcast: Podcast) {
+        let previous = podcast.automaticDownloadAnalysisOverride
+        guard previous != enabled else { return }
+        podcast.automaticDownloadAnalysisOverride = enabled
+        do {
+            try save()
+            let setting = enabled.map { $0 ? "on" : "off" } ?? "app default"
+            AppLog.chapters.notice("Automatic download analysis for \(podcast.title, privacy: .public): \(setting, privacy: .public)")
+        } catch {
+            podcast.automaticDownloadAnalysisOverride = previous
+            report(error)
+        }
+    }
     func download(_ episode: Episode) {
         do { try downloads.start(episode) } catch { report(error) }
     }
     func cancelDownload(_ episode: Episode) {
         AppLog.downloads.notice("Cancel download: \(episode.title, privacy: .public)")
+        _ = clearShortcutRequest(episode.id)
         let token = episode.downloadToken
         episode.downloadState = "Not downloaded"
         episode.pendingGeneration = false
@@ -682,7 +746,8 @@ import UIKit
         if let fileSize, fileSize > 0 { episode.fileSize = fileSize }
         episode.downloadState = "Downloaded"
         episode.downloadProgress = 1
-        episode.pendingGeneration = true
+        let autoAnalyze = podcast(for: episode)?.automaticDownloadAnalysisOverride ?? automaticallyAnalyzeDownloads
+        episode.pendingGeneration = previouslyPending || autoAnalyze
         do { try save() }
         catch {
             episode.localFilename = nil
@@ -695,12 +760,17 @@ import UIKit
         }
         AppLog.downloads.notice("Downloaded \(episode.title, privacy: .public): \(Int(duration))s, \(fileSize ?? 0) bytes")
         playback.downloadCompleted(for: episode)
-        ChapterAutomation.transcriptAvailable(for: episode)
+        if episode.pendingGeneration {
+            enqueueShortcutChapters(episode)
+        } else {
+            AppLog.chapters.notice("Downloaded without automatic analysis: \(episode.title, privacy: .public)")
+        }
         return true
     }
     func downloadFailed(id: UUID, token: String, error: Error) {
         guard let episode = episodes.first(where: { $0.id == id }),
               episode.downloadState == "Downloading", episode.downloadToken == token else { return }
+        _ = clearShortcutRequest(id)
         AppLog.downloads.error("Download failed: \(episode.title, privacy: .public): \(error.localizedDescription, privacy: .public)")
         episode.downloadState = "Download failed"
         episode.pendingGeneration = false
@@ -781,7 +851,7 @@ import UIKit
         }
         else {
             resumeAnalysis()
-            ChapterAutomation.transcriptAvailable(for: episode)
+            enqueueShortcutChapters(episode)
         }
     }
     func resumeAnalysis() {
@@ -798,6 +868,11 @@ import UIKit
         episode.pendingGeneration = false
         episode.downloadState = "Not downloaded"
         episode.downloadProgress = 0
+        let jobs = shortcutChapterJobs.filter { $0.episodeID == episode.id }
+        for job in jobs {
+            context.delete(job)
+            shortcutChapterJobs.removeAll { $0.id == job.id }
+        }
         if let url = audioURL(episode) {
             do {
                 try FileManager.default.removeItem(at: url)
@@ -809,6 +884,10 @@ import UIKit
                 episode.downloadState = "Could not delete download"
                 report(error)
             }
+        }
+        if !jobs.isEmpty {
+            AppLog.chapters.notice("Removed chapter jobs for \(episode.title, privacy: .public)")
+            Task { self.dispatchShortcutChapters() }
         }
     }
     private func maintainLibrary() {
@@ -904,7 +983,7 @@ import UIKit
                 episode.localFilename = nil
                 episode.downloadState = "Download missing"
                 episode.pendingGeneration = false
-                episode.analysisError = "Downloaded audio is missing. Download again to analyze."
+                episode.analysisError = "Downloaded audio is missing. Download it again to run analysis."
             }
             if (offset + 1).isMultiple(of: 100) {
                 if context.hasChanges { persist() }

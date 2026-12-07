@@ -1,6 +1,7 @@
 import AppIntents
 import AVFoundation
 import FoundationModels
+import MediaPlayer
 import Observation
 import SwiftData
 import UIKit
@@ -148,9 +149,9 @@ private actor RefreshLoader {
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         return try AppStore(context: container.mainContext, defaults: UserDefaults(suiteName: domain)!)
     }
-    private func feed() -> PodcastFeed {
+    private func feed(episodeCount: Int = 4) -> PodcastFeed {
         PodcastFeed(url: "https://example.com/rss", title: "Show", publisher: "Publisher", language: "en",
-                    episodes: (0..<4).reversed().map {
+                    episodes: (0..<episodeCount).reversed().map {
             FeedEpisode(key: "\($0)", title: "Episode \($0)", enclosureURL: "https://example.com/\($0).mp3",
                         published: Date(timeIntervalSince1970: Double($0) * 86400), notes: "Notes")
         })
@@ -214,12 +215,133 @@ private actor RefreshLoader {
         XCTAssertNil(store.errorMessage)
     }
 
-    func testHomeScreenPlayIsRegistered() throws {
-        let shortcuts = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UIApplicationShortcutItems") as? [[String: String]])
-        XCTAssertTrue(shortcuts.contains {
-            $0["UIApplicationShortcutItemType"] == HomeScreenSceneDelegate.playAction &&
-            $0["UIApplicationShortcutItemTitle"] == "Play"
-        })
+    func testHomeScreenActionReflectsPlayback() throws {
+        HomeScreenSceneDelegate.updateShortcut(playing: true)
+        let pause = try XCTUnwrap(UIApplication.shared.shortcutItems?.first)
+        XCTAssertEqual(pause.type, HomeScreenSceneDelegate.pauseAction)
+        XCTAssertEqual(pause.localizedTitle, "Pause")
+        HomeScreenSceneDelegate.updateShortcut(playing: false)
+        let play = try XCTUnwrap(UIApplication.shared.shortcutItems?.first)
+        XCTAssertEqual(play.type, HomeScreenSceneDelegate.playAction)
+        XCTAssertEqual(play.localizedTitle, "Play")
+    }
+
+    func testShortcutJobsAreDeduplicatedAndAdvanceOnImport() throws {
+        let defaults = UserDefaults.standard
+        let old = defaults.object(forKey: ChapterAutomation.settingKey)
+        defaults.set(true, forKey: ChapterAutomation.settingKey)
+        defer {
+            if let old { defaults.set(old, forKey: ChapterAutomation.settingKey) }
+            else { defaults.removeObject(forKey: ChapterAutomation.settingKey) }
+        }
+        let store = try store()
+        store.shortcutNotifier = { _ in }
+        try UITestFixtures.seed(store)
+        let episodes = Array(store.episodes.prefix(2))
+        XCTAssertEqual(episodes.count, 2)
+        for (index, episode) in episodes.enumerated() {
+            episode.localFilename = "job-\(index).mp3"
+            episode.transcriptMediaID = episode.localFilename
+            episode.transcript = [TranscriptSegment(id: 1, start: 0, end: 5, text: "Hello")]
+        }
+        store.enqueueShortcutChapters(episodes[0])
+        store.enqueueShortcutChapters(episodes[0])
+        store.enqueueShortcutChapters(episodes[1])
+        XCTAssertEqual(store.shortcutChapterJobs.count, 2)
+        XCTAssertEqual(store.shortcutChapterJobs.map(\.state), ["Processing", "Queued"])
+        _ = try store.importShortcutChapters("00:00 Topic", into: episodes[0])
+        XCTAssertEqual(store.shortcutChapterJobs.count, 1)
+        XCTAssertEqual(store.shortcutChapterJobs.first?.episodeID, episodes[1].id)
+        XCTAssertEqual(store.shortcutChapterJobs.first?.state, "Processing")
+    }
+
+    func testShortcutJobsSurviveReloadWithoutRedispatchingActiveJob() throws {
+        let defaults = UserDefaults.standard
+        let old = defaults.object(forKey: ChapterAutomation.settingKey)
+        defaults.set(true, forKey: ChapterAutomation.settingKey)
+        defer {
+            if let old { defaults.set(old, forKey: ChapterAutomation.settingKey) }
+            else { defaults.removeObject(forKey: ChapterAutomation.settingKey) }
+        }
+        let store = try store()
+        store.shortcutNotifier = { _ in }
+        try UITestFixtures.seed(store)
+        let episode = try XCTUnwrap(store.episodes.first)
+        episode.localFilename = "persisted.mp3"
+        episode.transcriptMediaID = episode.localFilename
+        episode.transcript = [TranscriptSegment(id: 1, start: 0, end: 5, text: "Hello")]
+        store.enqueueShortcutChapters(episode)
+        let reloaded = try AppStore(context: store.container.mainContext)
+        XCTAssertEqual(reloaded.shortcutChapterJobs.count, 1)
+        XCTAssertEqual(reloaded.shortcutChapterJobs.first?.state, "Processing")
+        reloaded.dispatchShortcutChapters()
+        XCTAssertEqual(reloaded.shortcutChapterJobs.first?.state, "Processing")
+    }
+
+    func testShortcutQueueWaitsForTranscriptAndSkipsChangedDownloads() throws {
+        let defaults = UserDefaults.standard
+        let old = defaults.object(forKey: ChapterAutomation.settingKey)
+        defaults.set(true, forKey: ChapterAutomation.settingKey)
+        defer {
+            if let old { defaults.set(old, forKey: ChapterAutomation.settingKey) }
+            else { defaults.removeObject(forKey: ChapterAutomation.settingKey) }
+        }
+        let store = try store()
+        store.shortcutNotifier = { _ in }
+        try UITestFixtures.seed(store)
+        let episode = try XCTUnwrap(store.episodes.first)
+        episode.localFilename = "original.mp3"
+        store.enqueueShortcutChapters(episode)
+        XCTAssertEqual(store.shortcutChapterJobs.first?.state, "Queued")
+        episode.localFilename = "replacement.mp3"
+        store.dispatchShortcutChapters()
+        XCTAssertTrue(store.shortcutChapterJobs.isEmpty)
+    }
+
+    func testDirectShortcutRequestSurvivesReloadWithoutAutomaticNotification() throws {
+        let defaults = UserDefaults.standard
+        let old = defaults.object(forKey: ChapterAutomation.settingKey)
+        defaults.set(true, forKey: ChapterAutomation.settingKey)
+        defer {
+            if let old { defaults.set(old, forKey: ChapterAutomation.settingKey) }
+            else { defaults.removeObject(forKey: ChapterAutomation.settingKey) }
+        }
+        let store = try store()
+        try UITestFixtures.seed(store)
+        let episode = try XCTUnwrap(store.episodes.first)
+        let request = ShortcutChapterJob(episodeID: episode.id, mediaID: "", order: 1)
+        request.state = "Direct"
+        store.context.insert(request)
+        try store.save()
+        let reloaded = try AppStore(context: store.container.mainContext)
+        let reloadedEpisode = try XCTUnwrap(reloaded.episode(withID: episode.id))
+        reloadedEpisode.localFilename = "download.mp3"
+        reloaded.enqueueShortcutChapters(reloadedEpisode)
+        XCTAssertTrue(reloaded.shortcutChapterJobs.isEmpty)
+    }
+
+    func testChapterQueueCombinesEpisodeStagesIntoOneRow() throws {
+        let episode = Episode(podcastID: UUID(), identity: "queue-test", title: "Episode",
+                              enclosureURL: "https://example.com/audio.mp3", published: .now)
+        episode.pendingGeneration = true
+        let job = ShortcutChapterJob(episodeID: episode.id, mediaID: "audio.mp3", order: 1)
+        let entries = ChapterQueueEntry.entries(episodes: [episode], jobs: [job])
+        XCTAssertEqual(entries.count, 1)
+        let entry = try XCTUnwrap(entries.first)
+        XCTAssertEqual(entry.status(activeID: nil), "Downloading audio")
+
+        episode.localFilename = "audio.mp3"
+        episode.analysisState = "Transcribing audio"
+        XCTAssertEqual(entry.status(activeID: episode.id), "Transcribing audio")
+        episode.analysisState = "Generating chapters 1 of 2"
+        XCTAssertEqual(entry.status(activeID: episode.id), "Generating chapters 1 of 2")
+        episode.pendingGeneration = false
+        job.state = "Processing"
+        XCTAssertEqual(entry.status(activeID: nil), "Waiting for Shortcut chapters")
+        job.state = "Failed"
+        XCTAssertEqual(entry.status(activeID: nil), "Shortcut failed")
+        job.state = "Completed"
+        XCTAssertTrue(ChapterQueueEntry.entries(episodes: [episode], jobs: [job]).isEmpty)
     }
 
     func testCurrentEpisodeShortcutRejectsInvalidAudioURL() throws {
@@ -280,6 +402,40 @@ private actor RefreshLoader {
         XCTAssertNotNil(store.errorMessage)
     }
 
+    func testChapterTimelineEligibilityObservesLoadedEpisodeChanges() throws {
+        let store = try store()
+        let filename = "chapter-observation-\(UUID().uuidString).mp3"
+        let url = DownloadManager.directory.appendingPathComponent(filename)
+        try FileManager.default.createDirectory(at: DownloadManager.directory, withIntermediateDirectories: true)
+        try Data().write(to: url)
+        defer {
+            store.playback.stop()
+            try? FileManager.default.removeItem(at: url)
+        }
+
+        let first = Episode(podcastID: UUID(), identity: "first", title: "First", enclosureURL: "", published: .now)
+        let second = Episode(podcastID: UUID(), identity: "second", title: "Second", enclosureURL: "", published: .now)
+        for episode in [first, second] {
+            episode.localFilename = filename
+            episode.analysisMediaID = filename
+        }
+        store.playback.load(first, autoplay: false)
+        XCTAssertTrue(store.playback.canUseTimeline(for: first))
+        let changed = expectation(description: "Timeline eligibility changes with the loaded episode")
+        withObservationTracking {
+            XCTAssertFalse(store.playback.canUseTimeline(for: second))
+        } onChange: {
+            changed.fulfill()
+        }
+        store.playback.load(second, autoplay: false)
+        XCTAssertTrue(store.playback.canUseTimeline(for: second))
+        XCTAssertFalse(store.playback.canUseTimeline(for: first))
+        wait(for: [changed], timeout: 1)
+
+        second.analysisMediaID = "different.mp3"
+        XCTAssertFalse(store.playback.canUseTimeline(for: second))
+    }
+
     func testShortcutChapterTextSnapsToTranscriptAndMapsMarkers() throws {
         let transcript = [
             TranscriptSegment(id: 0, start: 1.2, end: 29, text: "Sponsor"),
@@ -326,6 +482,31 @@ private actor RefreshLoader {
         XCTAssertEqual(saved.analysisState, "Chapters ready")
         XCTAssertEqual(saved.chapters.map(\.displayTitle), ["Topic", "Advert: Brand"])
     }
+    func testShortcutEpisodeMatchesRotatedSignedURL() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let episode = try XCTUnwrap(store.episodes.first)
+        episode.enclosureURL = "https://sphinx.acast.com/p/open/s/show/e/episode/media.mp3?tk=old"
+
+        let requestedURL = try XCTUnwrap(URL(string:
+            "https://sphinx.acast.com/p/open/s/show/e/episode/media.mp3?tk=new&si=signature"))
+        XCTAssertIdentical(try store.shortcutEpisode(for: requestedURL), episode)
+    }
+
+    func testShortcutEpisodeRejectsAmbiguousRotatedSignedURL() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let episodes = Array(store.episodes.prefix(2))
+        XCTAssertEqual(episodes.count, 2)
+        for (index, episode) in episodes.enumerated() {
+            episode.enclosureURL = "https://sphinx.acast.com/p/open/s/show/e/episode/media.mp3?tk=\(index)"
+        }
+
+        let requestedURL = try XCTUnwrap(URL(string:
+            "https://sphinx.acast.com/p/open/s/show/e/episode/media.mp3?tk=rotated"))
+        XCTAssertThrowsError(try store.shortcutEpisode(for: requestedURL))
+    }
+
     func testChapterDefaultsPersistAndOnlyApplyToNewImports() throws {
         let store = try store()
         try store.subscribe(feed())
@@ -342,7 +523,6 @@ private actor RefreshLoader {
         try store.importShortcutChapters(text, into: existing)
         store.setChapterIncludedByDefault(true, kind: .intro)
         store.setChapterIncludedByDefault(true, kind: .advert)
-        store.setChapterIncludedByDefault(false, kind: .advert)
         store.setChapterIncludedByDefault(true, kind: .promotion)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsDomains[0]))
         let reopened = try AppStore(context: ModelContext(store.container), defaults: defaults)
@@ -350,7 +530,9 @@ private actor RefreshLoader {
         let savedNext = try XCTUnwrap(reopened.episode(withID: next.id))
         XCTAssertEqual(savedExisting.chapters.map(\.isIncluded), [false, false, true, false, false])
         let chapters = try reopened.importShortcutChapters(text, into: savedNext)
-        XCTAssertEqual(chapters.map(\.isIncluded), [true, false, true, true, false])
+        XCTAssertEqual(chapters.map(\.isIncluded), [true, true, true, true, false])
+        XCTAssertEqual(EpisodeRules.excludedChapter(at: 15, chapters: savedExisting.chapters, bypassIDs: [])?.kind, .advert)
+        XCTAssertNil(EpisodeRules.excludedChapter(at: 15, chapters: chapters, bypassIDs: []))
     }
     func testSubscriptionShowsUnplayedEpisodesAndRejectsDuplicate() throws {
         let store = try store()
@@ -676,7 +858,7 @@ private actor RefreshLoader {
         try store.subscribe(feed())
         let existing = try XCTUnwrap(store.podcasts.first)
         existing.title = "My Show Name"
-        existing.skipAds = false
+        store.setAutomaticDownloadAnalysisOverride(false, for: existing)
         let originalEpisodes = store.episodes.count
         try store.save()
 
@@ -704,10 +886,10 @@ private actor RefreshLoader {
         XCTAssertEqual(store.podcasts.count, 2)
         let preserved = try XCTUnwrap(store.podcasts.first { $0.id == existing.id })
         XCTAssertEqual(preserved.title, "My Show Name")
-        XCTAssertFalse(preserved.skipAds)
+        XCTAssertEqual(preserved.automaticDownloadAnalysisOverride, false)
         XCTAssertEqual(store.episodes.count, originalEpisodes + missingFeed.episodes.count)
     }
-    func testPodcastAdSettingsAndEpisodeSizePersistIndependently() throws {
+    func testPodcastAnalysisSettingsAndEpisodeSizePersistIndependently() throws {
         let store = try store()
         var firstFeed = feed()
         firstFeed.episodes[0].fileSize = 4_000_000
@@ -715,12 +897,11 @@ private actor RefreshLoader {
         var secondFeed = feed()
         secondFeed.url = "https://example.com/other"
         try store.subscribe(secondFeed)
-        store.podcasts[0].skipAds = false
-        store.podcasts[1].skipAds = true
-        try store.save()
+        store.setAutomaticDownloadAnalysisOverride(false, for: store.podcasts[0])
+        store.setAutomaticDownloadAnalysisOverride(true, for: store.podcasts[1])
         let reloaded = try AppStore(context: ModelContext(store.context.container))
-        XCTAssertEqual(reloaded.podcasts.first { $0.feedURL == firstFeed.url }?.skipAds, false)
-        XCTAssertEqual(reloaded.podcasts.first { $0.feedURL == secondFeed.url }?.skipAds, true)
+        XCTAssertEqual(reloaded.podcasts.first { $0.feedURL == firstFeed.url }?.automaticDownloadAnalysisOverride, false)
+        XCTAssertEqual(reloaded.podcasts.first { $0.feedURL == secondFeed.url }?.automaticDownloadAnalysisOverride, true)
         XCTAssertEqual(reloaded.episodes.first { $0.identity == store.episodes[0].identity }?.fileSize, 4_000_000)
     }
     func testQueueActionsDeduplicateReorderAndPersist() throws {
@@ -887,6 +1068,65 @@ private actor RefreshLoader {
         episode.downloadToken = nil
         XCTAssertFalse(try store.acceptDownload(id: episode.id, token: "new", filename: "new.mp3", duration: 100))
     }
+    func testDownloadAnalysisUsesPodcastOverrideAndPreservesExplicitRequests() throws {
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: ChapterAutomation.settingKey)
+        defaults.set(true, forKey: ChapterAutomation.settingKey)
+        defer { defaults.set(previous, forKey: ChapterAutomation.settingKey) }
+        let store = try store()
+        try store.subscribe(feed(episodeCount: 5))
+        let podcast = try XCTUnwrap(store.podcasts.first)
+        let episodes = store.inbox
+
+        func startDownload(_ episode: Episode) {
+            episode.downloadState = "Downloading"
+            episode.downloadToken = episode.identity
+        }
+        func finishDownload(_ episode: Episode) throws {
+            XCTAssertTrue(try store.acceptDownload(id: episode.id, token: episode.identity,
+                                                   filename: "\(episode.id).mp3", duration: 100))
+        }
+
+        store.automaticallyAnalyzeDownloads = false
+        startDownload(episodes[0])
+        try finishDownload(episodes[0])
+        XCTAssertFalse(episodes[0].pendingGeneration)
+        XCTAssertFalse(store.shortcutChapterJobs.contains { $0.episodeID == episodes[0].id })
+
+        store.setAutomaticDownloadAnalysisOverride(true, for: podcast)
+        startDownload(episodes[1])
+        try finishDownload(episodes[1])
+        XCTAssertTrue(episodes[1].pendingGeneration)
+
+        store.automaticallyAnalyzeDownloads = true
+        store.setAutomaticDownloadAnalysisOverride(false, for: podcast)
+        startDownload(episodes[2])
+        try finishDownload(episodes[2])
+        XCTAssertFalse(episodes[2].pendingGeneration)
+        XCTAssertFalse(store.shortcutChapterJobs.contains { $0.episodeID == episodes[2].id })
+
+        startDownload(episodes[3])
+        store.generate(episodes[3])
+        try finishDownload(episodes[3])
+        XCTAssertTrue(episodes[3].pendingGeneration)
+
+        startDownload(episodes[4])
+        store.requestShortcutTranscript(episodes[4])
+        try finishDownload(episodes[4])
+        XCTAssertTrue(episodes[4].pendingGeneration)
+        XCTAssertFalse(store.shortcutChapterJobs.contains { $0.episodeID == episodes[4].id })
+    }
+
+    func testChangingSkipIntervalsRefreshesRemoteControls() throws {
+        let store = try store()
+        _ = store.playback
+        store.rewindInterval = .ten
+        store.forwardInterval = .fortyFive
+        let center = MPRemoteCommandCenter.shared()
+        XCTAssertEqual(center.skipBackwardCommand.preferredIntervals.map(\.intValue), [10])
+        XCTAssertEqual(center.skipForwardCommand.preferredIntervals.map(\.intValue), [45])
+    }
+
     func testCompletedEpisodeAdvancesAndMarksPlayed() throws {
         let store = try store()
         try store.subscribe(feed())
@@ -899,6 +1139,76 @@ private actor RefreshLoader {
         XCTAssertEqual(current.placement, .history)
         XCTAssertEqual(store.current?.id, next.id)
         store.playback.stop()
+    }
+
+    func testCompletionWithContinuationOffLeavesUpNextInOrder() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let current = store.inbox[0]
+        current.placement = .current
+        for episode in store.inbox.prefix(2) { store.enqueue(episode, first: false) }
+        let queuedIDs = store.queue.map(\.id)
+        store.continuePlayingUpNext = false
+
+        store.completeCurrent()
+
+        XCTAssertTrue(current.played)
+        XCTAssertEqual(current.placement, .history)
+        XCTAssertNil(store.current)
+        XCTAssertEqual(store.queue.map(\.id), queuedIDs)
+    }
+
+    func testChapterControlsAdvanceAndCompleteQueue() async throws {
+        for hasNext in [false, true] {
+            let store = try store()
+            try store.subscribe(feed())
+            let current = store.inbox[0]
+            current.placement = .current
+            let next = try XCTUnwrap(store.episodes.first { $0.id != current.id })
+            if hasNext { store.enqueue(next, first: true) }
+
+            let filename = "chapter-navigation-\(UUID().uuidString).wav"
+            let url = DownloadManager.directory.appendingPathComponent(filename)
+            try FileManager.default.createDirectory(at: DownloadManager.directory, withIntermediateDirectories: true)
+            defer {
+                store.playback.stop()
+                try? FileManager.default.removeItem(at: url)
+            }
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1))
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 80_000))
+            buffer.frameLength = 80_000
+            do {
+                let file = try AVAudioFile(forWriting: url, settings: format.settings)
+                try file.write(from: buffer)
+            }
+            current.localFilename = filename
+            current.analysisMediaID = filename
+            current.chapters = [
+                Chapter(id: "first", title: "First", start: 0, end: 5, isAdvertisement: false, imported: true),
+                Chapter(id: "last", title: "Last", start: 5, end: 10, isAdvertisement: false, imported: true)
+            ]
+            store.playback.load(current, autoplay: false)
+            for _ in 0..<100 where store.playback.loading {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertFalse(store.playback.loading)
+            current.analysisMediaID = "different.wav"
+            XCTAssertFalse(store.playback.canGoToNextChapter)
+            store.playback.nextChapter()
+            XCTAssertFalse(current.played)
+            current.analysisMediaID = filename
+            XCTAssertTrue(store.playback.canGoToNextChapter)
+            store.playback.nextChapter()
+            XCTAssertEqual(store.playback.position, 5)
+            XCTAssertFalse(current.played)
+            XCTAssertEqual(store.current?.id, current.id)
+
+            store.playback.nextChapter()
+            XCTAssertTrue(current.played)
+            XCTAssertEqual(current.placement, .history)
+            XCTAssertEqual(store.current?.id, hasNext ? next.id : nil)
+            if !hasNext { XCTAssertFalse(store.playback.playing) }
+        }
     }
     func testFailedDownloadMakesGenerationRetryableAndIgnoresStaleFailure() throws {
         let store = try store()
@@ -940,6 +1250,30 @@ private actor RefreshLoader {
         XCTAssertEqual(episode.analysisMediaID, "old.mp3")
     }
 
+    func testMigratedPodcastInheritsAnalysisDefaultWithoutLosingSettings() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let config = ModelConfiguration(url: directory.appendingPathComponent("Library.store"))
+        let id: UUID
+        do {
+            let old = try ModelContainer(for: Schema(versionedSchema: LibrarySchemaV3.self), configurations: config)
+            let podcast = LibrarySchemaV1.Podcast(feedURL: "https://example.com/rss", title: "Show", publisher: "Publisher")
+            podcast.autoDownload = true
+            podcast.skipAdsOverride = false
+            id = podcast.id
+            old.mainContext.insert(podcast)
+            try old.mainContext.save()
+        }
+        let new = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self),
+                                     migrationPlan: LibraryMigration.self, configurations: config)
+        let podcast = try XCTUnwrap(new.mainContext.fetch(FetchDescriptor<Podcast>()).first)
+        XCTAssertEqual(podcast.id, id)
+        XCTAssertTrue(podcast.autoDownload)
+        XCTAssertEqual(podcast.skipAdsOverride, false)
+        XCTAssertNil(podcast.automaticDownloadAnalysisOverride)
+    }
+
     func testChaptersAndTranscriptSurviveDiskReopen() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -964,6 +1298,28 @@ private actor RefreshLoader {
 }
 
 final class DisplayAndChapterTests: XCTestCase {
+    @MainActor func testArtworkRefreshInvalidatesCachedSizes() async throws {
+        let url = try XCTUnwrap(URL(string: "https://example.com/\(UUID().uuidString).png"))
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 128))
+        func imageData(_ color: UIColor) -> Data {
+            renderer.pngData { context in
+                color.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 128, height: 128))
+            }
+        }
+        let cache = ArtworkCache.shared
+        cache.replace(imageData(.red), for: url)
+        let first = await cache.image(for: url, pixelSize: 64)
+        let larger = await cache.image(for: url, pixelSize: 128)
+        XCTAssertNotNil(first)
+        XCTAssertNotNil(larger)
+        cache.replace(imageData(.blue), for: url)
+        XCTAssertNil(cache.cachedImage(for: url, pixelSize: 64))
+        XCTAssertNil(cache.cachedImage(for: url, pixelSize: 128))
+        let refreshed = await cache.image(for: url, pixelSize: 64)
+        XCTAssertNotEqual(first?.pngData(), refreshed?.pngData())
+    }
+
     func testArtworkIsDownsampledToDisplayedPixelSize() throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -1011,16 +1367,79 @@ final class DisplayAndChapterTests: XCTestCase {
         XCTAssertNil(episode.playbackProgress)
     }
 
-    func testPreviousChapterUsesPreviousBoundary() {
+    func testChapterNavigationUsesSelectedGroups() {
         let chapters = [
-            Chapter(id: "0", title: "First", start: 0, end: 30, isAdvertisement: false),
+            Chapter(id: "0", title: "First", start: 0, end: 30, isAdvertisement: false, imported: true),
             Chapter(id: "1", title: "Ad", start: 30, end: 60, isAdvertisement: true),
-            Chapter(id: "2", title: "Last", start: 60, end: 90, isAdvertisement: false)
+            Chapter(id: "2", title: "Last", start: 60, end: 90, isAdvertisement: false, imported: true)
         ]
-        XCTAssertEqual(EpisodeRules.previousChapter(at: 75, chapters: chapters)?.id, "1")
-        XCTAssertEqual(EpisodeRules.previousChapter(at: 60, chapters: chapters)?.id, "1")
+        XCTAssertEqual(EpisodeRules.previousChapter(at: 75, chapters: chapters)?.id, "0")
+        XCTAssertEqual(EpisodeRules.previousChapter(at: 60, chapters: chapters)?.id, "0")
+        XCTAssertEqual(EpisodeRules.previousChapter(at: 45, chapters: chapters)?.id, "0")
         XCTAssertEqual(EpisodeRules.previousChapter(at: 10, chapters: chapters)?.id, "0")
         XCTAssertNil(EpisodeRules.previousChapter(at: 10, chapters: []))
+
+        guard case .seek(let next)? = EpisodeRules.nextChapter(at: 10, chapters: chapters) else {
+            return XCTFail("Expected to seek to the next selected chapter")
+        }
+        XCTAssertEqual(next.id, "2")
+        guard case .seek(let afterAd)? = EpisodeRules.nextChapter(at: 45, chapters: chapters) else {
+            return XCTFail("Expected to seek past the deselected advert")
+        }
+        XCTAssertEqual(afterAd.id, "2")
+        guard case .complete? = EpisodeRules.nextChapter(at: 60, chapters: chapters) else {
+            return XCTFail("Expected completion in the final selected chapter")
+        }
+        XCTAssertNil(EpisodeRules.nextChapter(at: 90, chapters: chapters))
+        XCTAssertNil(EpisodeRules.nextChapter(at: 0, chapters: [chapters[1]]))
+        XCTAssertNil(EpisodeRules.nextChapter(at: .nan, chapters: chapters))
+    }
+
+    func testFinalGroupedChapterDoesNotCompleteInSpeechGaps() {
+        let chapters = [
+            Chapter(id: "first", title: "First", start: 10, end: 20, isAdvertisement: false),
+            Chapter(id: "second", title: "Second", start: 25, end: 30, isAdvertisement: false)
+        ]
+        guard case .seek(let first)? = EpisodeRules.nextChapter(at: 5, chapters: chapters) else {
+            return XCTFail("Expected the first chapter before its start")
+        }
+        XCTAssertEqual(first.id, "first")
+        XCTAssertEqual(EpisodeRules.previousChapter(at: 5, chapters: chapters)?.id, "first")
+        guard case .complete? = EpisodeRules.nextChapter(at: 25, chapters: chapters) else {
+            return XCTFail("Expected completion inside the final group")
+        }
+        XCTAssertNil(EpisodeRules.nextChapter(at: 22, chapters: chapters))
+        XCTAssertNil(EpisodeRules.nextChapter(at: 30, chapters: chapters))
+    }
+
+    func testChapterPlaybackStateTracksBoundariesGapsAndSeeking() {
+        let groups = ChapterGroup.groups(for: [
+            Chapter(id: "first", title: "First", start: 0, end: 10, isAdvertisement: false, imported: true),
+            Chapter(id: "second", title: "Second", start: 10, end: 20, isAdvertisement: false, imported: true),
+            Chapter(id: "third", title: "Third", start: 25, end: 30, isAdvertisement: false, imported: true)
+        ])
+        func check(_ position: Double?, past: [String], current: String?) {
+            let state = ChapterPlaybackState(chapters: groups, position: position)
+            XCTAssertEqual(groups.filter { state.isPast($0) }.map(\.id), past)
+            XCTAssertEqual(groups.filter { state.isCurrent($0) }.map(\.id), current.map { [$0] } ?? [])
+        }
+        check(nil, past: [], current: nil)
+        check(.nan, past: [], current: nil)
+        check(0, past: [], current: "first")
+        check(10, past: ["first"], current: "second")
+        check(22, past: ["first", "second"], current: nil)
+        check(25, past: ["first", "second"], current: "third")
+        check(30, past: ["first", "second", "third"], current: nil)
+        check(5, past: [], current: "first")
+
+        let halfway = ChapterPlaybackState(chapters: groups, position: 15)
+        XCTAssertEqual(groups.map { halfway.progress(for: $0) }, [1, 0.5, 0])
+        XCTAssertEqual(ChapterPlaybackState(chapters: groups, position: nil).progress(for: groups[0]), 0)
+        XCTAssertEqual(ChapterPlaybackState(chapters: groups, position: .nan).progress(for: groups[0]), 0)
+        let emptyChapter = ChapterGroup.groups(for: [
+            Chapter(id: "empty", title: "Empty", start: 10, end: 10, isAdvertisement: false)
+        ])[0]
+        XCTAssertEqual(halfway.progress(for: emptyChapter), 0)
     }
 }
 
@@ -1089,8 +1508,8 @@ final class AnalysisPolicyTests: XCTestCase {
         XCTAssertFalse(groups[0].containsUnclassifiedSpeech)
         XCTAssertTrue(groups[1].containsUnclassifiedSpeech)
         XCTAssertEqual(groups[2].memberIDs, ["c", "d"])
-        XCTAssertNil(EpisodeRules.excludedChapter(at: 45.25, chapters: chapters, skipAds: true, bypassIDs: []))
-        XCTAssertEqual(EpisodeRules.previousChapter(at: 54, chapters: chapters)?.id, "c")
+        XCTAssertNil(EpisodeRules.excludedChapter(at: 45.25, chapters: chapters, bypassIDs: []))
+        XCTAssertEqual(EpisodeRules.previousChapter(at: 54, chapters: chapters)?.id, "b")
     }
 
     func testSparseMarkersPreserveEditorialAndUntranscribedGaps() throws {
@@ -1100,7 +1519,7 @@ final class AnalysisPolicyTests: XCTestCase {
         let chapters = try ChapterValidation.classify(markers, body: transcript, duration: 60)
         XCTAssertEqual(chapters.map(\.kind), [.content, .advert, .advert, .content])
         XCTAssertEqual(chapters.map(\.isIncluded), [true, false, false, true])
-        XCTAssertNil(EpisodeRules.excludedChapter(at: 30.5, chapters: chapters, skipAds: true, bypassIDs: []))
+        XCTAssertNil(EpisodeRules.excludedChapter(at: 30.5, chapters: chapters, bypassIDs: []))
         XCTAssertThrowsError(try ChapterValidation.classify(markers + markers, body: transcript, duration: 60))
         XCTAssertEqual(try ChapterValidation.classify([], body: transcript, duration: 60).map(\.kind), [.content])
     }
@@ -1140,19 +1559,18 @@ final class AnalysisPolicyTests: XCTestCase {
         for kind in [ChapterKind.intro, .advert, .promotion, .outro] {
             var chapter = Chapter(id: "marker", title: "Marker", start: 10, end: 20,
                                   isAdvertisement: kind == .advert, marker: kind)
-            func excluded(at time: Double, skipAds: Bool = true, bypass: String? = nil) -> Chapter? {
-                EpisodeRules.excludedChapter(at: time, chapters: [chapter], skipAds: skipAds, bypassIDs: Set([bypass].compactMap { $0 }))
+            func excluded(at time: Double, bypass: Set<String> = []) -> Chapter? {
+                EpisodeRules.excludedChapter(at: time, chapters: [chapter], bypassIDs: bypass)
             }
             XCTAssertFalse(chapter.isIncluded)
             XCTAssertNil(excluded(at: 9.99))
             XCTAssertEqual(excluded(at: 10)?.end, 20)
             XCTAssertNil(excluded(at: 20))
-            XCTAssertNil(excluded(at: 15, bypass: chapter.id))
-            XCTAssertEqual(excluded(at: 15, skipAds: false) == nil, kind == .advert)
+            XCTAssertNil(excluded(at: 15, bypass: [chapter.id]))
             chapter.inclusionOverride = true
             XCTAssertNil(excluded(at: 15))
             chapter.inclusionOverride = false
-            XCTAssertEqual(excluded(at: 15, skipAds: false) == nil, kind == .advert)
+            XCTAssertEqual(excluded(at: 15)?.end, 20)
         }
     }
     func testExcludedEditorialChapterSkipsOnlyMatchingSpeech() {
@@ -1164,8 +1582,7 @@ final class AnalysisPolicyTests: XCTestCase {
         XCTAssertTrue(chapter.isIncluded)
         chapter.inclusionOverride = false
         func excluded(at time: Double, bypass: Set<String> = [], speech: [TranscriptSegment]? = nil) -> Chapter? {
-            EpisodeRules.excludedChapter(at: time, chapters: [chapter], skipAds: true,
-                                         bypassIDs: bypass, transcript: speech ?? transcript)
+            EpisodeRules.excludedChapter(at: time, chapters: [chapter], bypassIDs: bypass, transcript: speech ?? transcript)
         }
         XCTAssertNil(excluded(at: 1))
         XCTAssertEqual(excluded(at: 3)?.end, 5)

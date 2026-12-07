@@ -1,9 +1,10 @@
 import XCTest
 
 final class NavigationTests: XCTestCase {
-    private func launch() -> XCUIApplication {
+    private func launch(language: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["UI_TESTING"]
+        if let language { app.launchArguments += ["-AppleLanguages", "(\(language))"] }
         app.launch()
         return app
     }
@@ -25,14 +26,25 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.buttons["Podcast Settings"].waitForExistence(timeout: 5))
         app.buttons["Podcast Settings"].tap()
         XCTAssertTrue(app.switches["Auto Download"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.switches["Skip Ads"].exists)
+        XCTAssertFalse(app.switches["Skip Ads"].exists)
         XCTAssertTrue(app.staticTexts["Episode Limit"].exists)
         app.buttons["Done"].tap()
         app.tabBars.buttons["Queue"].tap()
         app.cells.containing(.staticText, identifier: "Episode 1").firstMatch.staticTexts["Episode 1"].tap()
         XCTAssertTrue(app.buttons["Chapters"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.switches["Skip Ads"].exists)
         XCTAssertTrue(app.buttons["Previous chapter"].exists)
+        XCTAssertTrue(app.buttons["Next chapter"].exists)
+    }
+
+    func testAutomaticAnalysisLabelUsesPreferredEnglishSpelling() {
+        for (language, label) in [("en-GB", "Automatically Analyse Downloads"), ("en-US", "Automatically Analyze Downloads")] {
+            let app = launch(language: language)
+            app.tabBars.buttons["Settings"].tap()
+            let toggle = app.switches[label]
+            if !toggle.isHittable { app.swipeUp() }
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Expected \(language) to use \(label)")
+            app.terminate()
+        }
     }
 
     func testEpisodeRowsShowPodcastTitleAndPlaybackMetadata() {
@@ -57,6 +69,29 @@ final class NavigationTests: XCTestCase {
         assertRow(2, duration: "30m")
         app.tabBars.buttons["Inbox"].tap()
         assertRow(3, duration: "30m • 4 MB")
+    }
+
+    func testPodcastEpisodeRowsUseQueueLayout() {
+        let app = launch()
+        app.tabBars.buttons["Library"].tap()
+        let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast-card-")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.tap()
+        let search = app.textFields["podcast-episode-search"]
+        if !search.isHittable { app.swipeUp() }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("Episode 3")
+        let row = app.cells.containing(.staticText, identifier: "Episode 3").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let podcast = row.staticTexts["Example Podcast"]
+        let title = row.staticTexts["Episode 3"]
+        let date = Date(timeIntervalSince1970: 2 * 86400).formatted(date: .abbreviated, time: .omitted)
+        let metadata = row.staticTexts["\(date) • 30m"]
+        XCTAssertTrue(podcast.exists)
+        XCTAssertTrue(metadata.exists)
+        XCTAssertLessThan(podcast.frame.midY, title.frame.midY)
+        XCTAssertLessThan(title.frame.midY, metadata.frame.midY)
     }
 
     func testQueueContextMenuAndMoveToInbox() {

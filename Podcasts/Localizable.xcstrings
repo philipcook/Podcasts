@@ -1,0 +1,46 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Analyze Downloads" : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Analyse Downloads"
+          }
+        }
+      }
+    },
+    "Auto Download applies to active episodes. Analyze Downloads controls whether new downloads for this podcast are automatically transcribed and queued for chapters." : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto Download applies to active episodes. Analyse Downloads controls whether new downloads for this podcast are automatically transcribed and queued for chapters."
+          }
+        }
+      }
+    },
+    "Automatically Analyze Downloads" : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatically Analyse Downloads"
+          }
+        }
+      }
+    },
+    "These chapters do not match the current audio. Play the analyzed download or generate chapters for this version before seeking." : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These chapters do not match the current audio. Play the analysed download or generate chapters for this version before seeking."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

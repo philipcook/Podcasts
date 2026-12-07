@@ -23,11 +23,13 @@ struct MiniPlayer: View {
             Button { store.playback.toggle() } label: {
                 Image(systemName: store.playback.playing ? "pause.fill" : "play.fill").font(.title3)
             }.buttonStyle(.borderless).accessibilityLabel(store.playback.playing ? "Pause" : "Play")
-            Button { store.playback.skip(60) } label: { Image(systemName: "goforward.60").font(.title3) }
-                .buttonStyle(.borderless).accessibilityLabel("Forward 60 seconds")
+            Button { store.playback.skipForward() } label: {
+                Image(systemName: "goforward.\(store.forwardInterval.rawValue)").font(.title3)
+            }.buttonStyle(.borderless).accessibilityLabel("Forward \(store.forwardInterval.rawValue) seconds")
         }
         .padding(.horizontal)
-        .glassEffect()
+        .foregroundStyle(.primary)
+        .glassEffect(.regular.tint(store.accentColor.opacity(0.2)))
     }
 }
 
@@ -72,7 +74,7 @@ struct PlayerView: View {
                     NavigationStack {
                         Group {
                             switch item {
-                            case .chapters: ChaptersView(episode: episode, dimsPlayedChapters: true)
+                            case .chapters: ChaptersView(episode: episode)
                             case .transcript: TranscriptView(episode: episode)
                             case .queue:
                                 List(store.queue) { next in
@@ -115,20 +117,25 @@ struct PlayerView: View {
             HStack(spacing: 0) {
                 Button { playback.previousChapter() } label: { Image(systemName: "backward.end.fill").font(.title2) }
                     .accessibilityLabel("Previous chapter")
-                    .disabled(!playback.canUseTimeline(for: episode) || episode.chapters.isEmpty)
+                    .disabled(!playback.canGoToPreviousChapter)
                     .frame(maxWidth: .infinity)
-                Button { playback.skip(-30) } label: { Image(systemName: "gobackward.30").font(.largeTitle) }
-                    .accessibilityLabel("Rewind 30 seconds")
-                    .frame(maxWidth: .infinity)
+                Button { playback.skipBackward() } label: {
+                    Image(systemName: "gobackward.\(store.rewindInterval.rawValue)").font(.largeTitle)
+                }
+                .accessibilityLabel("Rewind \(store.rewindInterval.rawValue) seconds")
+                .frame(maxWidth: .infinity)
                 Button { playback.toggle() } label: {
                     Image(systemName: playback.playing ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 72))
                 }.accessibilityLabel(playback.playing ? "Pause" : "Play")
                     .frame(maxWidth: .infinity)
-                Button { playback.skip(60) } label: { Image(systemName: "goforward.60").font(.largeTitle) }
-                    .accessibilityLabel("Forward 60 seconds")
-                    .frame(maxWidth: .infinity)
-                Button { playback.next() } label: { Image(systemName: "forward.end.fill").font(.title2) }
-                    .accessibilityLabel("Next episode")
+                Button { playback.skipForward() } label: {
+                    Image(systemName: "goforward.\(store.forwardInterval.rawValue)").font(.largeTitle)
+                }
+                .accessibilityLabel("Forward \(store.forwardInterval.rawValue) seconds")
+                .frame(maxWidth: .infinity)
+                Button { playback.nextChapter() } label: { Image(systemName: "forward.end.fill").font(.title2) }
+                    .accessibilityLabel("Next chapter")
+                    .disabled(!playback.canGoToNextChapter)
                     .frame(maxWidth: .infinity)
             }.frame(maxWidth: .infinity).buttonStyle(.plain)
             Spacer(minLength: 24)
@@ -139,10 +146,13 @@ struct PlayerView: View {
 struct ChaptersView: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
-    var dimsPlayedChapters = false
 
     var body: some View {
-        ScrollView {
+        let chapters = ChapterGroup.groups(for: episode.chapters)
+        let position = store.current?.id == episode.id && store.playback.canUseTimeline(for: episode)
+            ? store.playback.position : nil
+        let playbackState = ChapterPlaybackState(chapters: chapters, position: position)
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if episode.chapters.isEmpty || episode.pendingGeneration || episode.analysisError != nil {
                     AnalysisStatus(episode: episode)
@@ -151,13 +161,9 @@ struct ChaptersView: View {
                     Text("These chapters do not match the current audio. Play the analyzed download or generate chapters for this version before seeking.")
                         .font(.footnote).foregroundStyle(.orange)
                 }
-                ForEach(ChapterGroup.groups(for: episode.chapters)) { chapter in
+                ForEach(chapters) { chapter in
                     ChapterSelectionRow(episode: episode, chapter: chapter, replayOnTitleTap: true,
-                                        dimsPlayedChapter: dimsPlayedChapters)
-                }
-                if store.podcast(for: episode)?.skipAds == false {
-                    Text("Skip Ads is off for this podcast. Deselected adverts will play.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                                        playbackState: playbackState)
                 }
                 if !episode.chapters.isEmpty && (episode.analysisMediaID == nil ||
                     episode.savedTranscriptMediaID != episode.analysisMediaID || episode.savedTranscript.isEmpty) {

@@ -18,6 +18,9 @@ Change `APP_DISPLAY_NAME` in the app target's Debug and Release build settings t
 app. In-app branding reads the configured display name. Renaming does not change the bundle
 identifier or persisted library.
 
+App wording follows the iOS app language where regional English differs (for example, **Analyse**
+in British English and **Analyze** in US English). Podcast content stays in its original language.
+
 ## Features
 
 | Tab | Behavior |
@@ -26,22 +29,31 @@ identifier or persisted library.
 | Inbox | Unplayed episodes outside Queue and Someday, newest first, including archived episodes; episode details, show notes, download and queue actions. |
 | Someday | Episodes saved for later, newest first, with the same context-menu actions as Queue. |
 | Library | Subscribed-show artwork grid; Search toolbar glyph opens Apple's public podcast search and validated direct HTTP(S) RSS subscriptions; podcast details with large centred artwork, publisher, expandable description, episode search and All/Unplayed/Played filters; per-podcast download/playback/retention settings. |
-| Settings | Subscription import/export, **Chapter Defaults**, **Chapters from Shortcut**, **Shake to Debug**, and app version. |
+| Settings | Playback preferences, subscription import/export, automatic chapter analysis, **Chapter Defaults**, **Chapters from Shortcut**, the chapter queue, **Shake to Debug**, and app version. |
 
 In Queue, Inbox, and Someday, long-press an episode and choose **Go to Podcast** to open its show page.
 Choose **Move to Someday** from a Queue, Inbox, or Library episode menu to save it for later.
 To reorder **Up Next**, touch and hold an episode row, then drag it to its new position.
 Episode list rows use a consistent height that scales with Dynamic Type. Titles are limited
-to two lines with trailing truncation, and the text block is vertically centred.
+to two lines with trailing truncation, and the text block is vertically centred. Podcast-detail
+episode rows use the same podcast, episode and date/duration layout without repeated artwork.
 Library badges share cached unplayed counts, including archived episodes, and update when
 episodes are added, removed or marked played/unplayed. Podcast episode lists load only when opened.
-Artwork is downsampled off the main thread to its displayed size and cached in memory for scrolling.
+Artwork is downsampled off the main thread to its displayed size, cached in memory, and retained in a bounded disk cache for scrolling and later launches. Refreshing artwork replaces cached copies.
 
-The mini-player stays above the tab bar while an episode is in Now Playing. Tap its artwork or title
-to open the full player. Full player controls (previous chapter, rewind 30
-seconds, play/pause, forward 60 seconds, and next episode) sit between the seek bar and the bottom
+The mini-player stays above the tab bar while an episode is in Now Playing and is tinted using the podcast artwork. Tap its artwork or title
+to open the full player. Full player controls (previous chapter, rewind,
+play/pause, forward, and next chapter) sit between the seek bar and the bottom
 row with **Chapters**, **Transcript**, and **Up Next**. Chapter generation status is shown in detail views.
+**Settings › Playback** sets the rewind and forward intervals independently (30 and 60 seconds by
+default). The player, mini-player forward button, and remote time skips use the same intervals.
+**Headphone Controls** chooses between time skips and chapter navigation.
 Background audio, Now Playing metadata, interruptions, and remote controls use Apple's media APIs.
+Chapter controls navigate selected chapter groups on matching downloaded audio; they are unavailable
+without a usable selection. Previous restarts the first selected chapter when there is no earlier one.
+Next from the final selected chapter marks the episode played and follows **Continue Playing Up Next**.
+Outside a selected chapter, Next seeks the next selected chapter if there is one; otherwise it is disabled.
+Deselected chapters are not chapter-navigation targets.
 
 ### Episode lifecycle
 
@@ -54,23 +66,28 @@ Background audio, Now Playing metadata, interruptions, and remote controls use A
 - Play replaces Now Playing and moves the previous episode to the front of Up Next.
 - Play Next/Last move an episode without duplicates and do not interrupt current playback.
 - Move to Someday preserves unplayed progress and existing analysis, starts any needed download
-  regardless of Auto Download, and uses the normal automatic transcription/analysis pipeline.
+  regardless of Auto Download, and follows the same analysis preference as other downloads.
   Saved episodes stay out of Inbox and Queue until moved or played, and are exempt from automatic
   inactivity and episode-limit archiving.
 - Archive removes an episode from the active queue and deletes its download, retaining metadata/progress. Unplayed archived episodes remain visible in Inbox.
-- Mark as Played additionally sets its played status. Completion and Next Episode mark played,
-  delete local audio, and advance automatically.
+- Mark as Played additionally sets its played status. Completion and Next Chapter from the final selected chapter mark played,
+  delete local audio, and advance when **Continue Playing Up Next** is on (the default).
+  Turn it off in **Settings › Playback** to stop and leave the rest of the queue in place.
 - Inactivity uses last playback activity, or arrival if never played. Episode limits keep the newest
   active Inbox/Up Next episodes. Archived unplayed episodes remain visible in Inbox but are not active
   for retention or automatic downloads. Now Playing is excluded from both rules, including while paused.
-- Defaults: Auto Download off; Skip Ads on; Skip First/Last zero; Inactive Episodes Never; Episode Limit No Limit. Existing podcasts retain the previous global Skip Ads setting until individually changed.
+- Defaults: Auto Download off; Skip First/Last zero; Inactive Episodes Never; Episode Limit No Limit.
 - Auto Download covers eligible active episodes, not the historical back catalog.
 - OPML import is additive and idempotent: it adds missing feeds, skips duplicates, and leaves
   existing subscriptions unchanged.
 
 ### Transcription, chapters, and ads
 
-Completed downloads automatically queue analysis. **Generate Chapters** downloads audio if needed.
+**Settings › Chapter Analysis › Automatically Analyze Downloads** is on by default. In **Podcast
+Settings › Analyze Downloads**, each show can follow the app default or override it. Turning off
+automatic analysis prevents new automatic jobs without changing saved chapters or jobs already
+queued. **Generate Chapters** and explicit Shortcut requests still work on demand and download
+audio if needed.
 Apple Speech saves the timestamped transcript to the episode as soon as transcription finishes.
 Open **Transcript** in the player to read it while chapters are being generated, while Apple
 Intelligence is unavailable, or after a chapter error. Tapping a timestamp requires the matching download.
@@ -91,7 +108,8 @@ chapter selections.
 Use the chapter checkboxes on the episode page or in the player's **Chapters** sheet to choose what plays.
 Excluding editorial speech requires a matching transcript and skips only its speech intervals, not gaps.
 The player dims chapters that have ended at the current playback position. Tap any chapter title
-to replay it once. Turning off **Skip Ads** for a podcast plays adverts without changing chapter selections.
+to replay it once. To hear adverts, turn on **Advert** in **Chapter Defaults** for future chapters,
+or select the advert chapters in an existing episode.
 
 Generation checkpoints each completed chunk. If Apple Intelligence declines a span or returns invalid
 marker boundaries, the app tries smaller pieces, splitting up to twice. Unresolved speech is included
@@ -104,7 +122,7 @@ AI classification is fallible: structural validation does **not** prove that a p
 ### Playback Shortcuts
 
 Touch and hold the app icon on the Home Screen and choose **Play** to resume the current
-episode, or start the first episode in Up Next when none is selected.
+episode, or start the first episode in Up Next when none is selected. While playing, choose **Pause** instead.
 
 The app provides these actions in Shortcuts without opening its interface:
 
@@ -121,9 +139,15 @@ The app provides these actions in Shortcuts without opening its interface:
 
 Turn on **Settings › Chapters from Shortcut** to use a cloud model, such as ChatGPT through the
 Shortcuts **Use Model** action, instead of on-device classification. Downloads are still transcribed
-on the iPhone, but the app does not classify them. When a download completes, or **Generate Chapters**
-is tapped for one, the app posts a silent notification titled **Transcript Available** whose text
-is the episode's audio URL. Allow notifications for the app so these can be delivered.
+on the iPhone, but the app does not classify them. Downloads with automatic analysis enabled, and
+episodes requested with **Generate Chapters**, join a persistent FIFO queue. The app posts one silent notification
+titled **Transcript Available** at a time after its transcript is ready, whose text is the episode's audio URL. Allow notifications
+for the app so these can be delivered. A successful **Import Chapters** advances the queue.
+
+**Settings › Chapter Queue** shows one row per episode as its on-device and Shortcut work progresses. If a Shortcut
+does not return, use **Retry** or **Skip** on its active job. These controls cannot cancel a Shortcut
+already running, so an earlier run may overlap. Turning off Shortcut chapters pauses dispatch until
+the setting is enabled again.
 
 The app also provides two chapter Shortcuts actions:
 

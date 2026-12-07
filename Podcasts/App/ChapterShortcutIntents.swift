@@ -119,6 +119,13 @@ struct ImportChaptersIntent: AppIntent {
             return .result(value: imported.count)
         } catch {
             AppLog.chapters.error("Shortcut import failed: \(episode.title, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            if let job = store.shortcutChapterJobs.first(where: {
+                $0.episodeID == episode.id && $0.mediaID == episode.localFilename && $0.state == "Processing"
+            }) {
+                job.state = "Failed"
+                job.error = error.localizedDescription
+                store.persist()
+            }
             throw error
         }
     }

@@ -169,7 +169,7 @@ enum ChapterValidation {
             previousStart = segment.start
             let cost = segment.text.count + 24
             guard cost <= budget else {
-                throw AppFailure.message("A speech segment is too large to analyze safely. Try transcribing again.")
+                throw AppFailure.message("A speech segment is too large for analysis. Try transcribing again.")
             }
             if size + cost > budget, !current.isEmpty {
                 groups.append(current)
@@ -420,7 +420,7 @@ enum SpeechService {
         var result: [TranscriptSegment] = []
         for word in words {
             guard word.start.isFinite, word.end.isFinite, word.start >= 0, word.end > word.start else {
-                throw AppFailure.message("The speech recognizer returned invalid timing.")
+                throw AppFailure.message("Speech recognition returned invalid timing.")
             }
             if let last = result.last, last.text.count + word.text.count < 180, word.start - last.end < 2,
                ![".", "?", "!"].contains(last.text.last.map(String.init) ?? "") {
@@ -634,11 +634,11 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
     }
 }
 
-@MainActor final class AnalysisCoordinator {
+@Observable @MainActor final class AnalysisCoordinator {
     private weak var store: AppStore?
     private let engine: any AnalysisEngine
     private var task: Task<Void, Never>?
-    private var activeID: UUID?
+    private(set) var activeID: UUID?
     private var suspended = false
     private var retryAfter: Date?
     private var retryWake: Task<Void, Never>?
@@ -744,6 +744,7 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
             episode.analysisState = episode.hasImportedChapters ? "Chapters ready" : "Waiting for Shortcut chapters"
             try store.save()
             AppLog.chapters.notice("Transcript ready for Shortcut: \(episode.title, privacy: .public)")
+            store.dispatchShortcutChapters()
             return
         }
         if episode.workingMediaID != mediaID || episode.workingPrompt?.hasPrefix(checkpointPrompt) != true {

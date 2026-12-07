@@ -45,16 +45,18 @@ struct PodcastArtwork: View {
 
 struct EpisodeRow: View {
     enum Style { case compact, inbox, queue }
+    static let listInsets = EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16)
 
     @Environment(AppStore.self) private var store
     @ScaledMetric(relativeTo: .headline) private var textHeight: CGFloat = 104
     let episode: Episode
     var style: Style = .compact
+    var showsArtwork = true
 
     var body: some View {
         let podcast = store.podcast(for: episode)
         HStack(spacing: 12) {
-            PodcastArtwork(url: podcast?.artworkURL, size: 56)
+            if showsArtwork { PodcastArtwork(url: podcast?.artworkURL, size: 56) }
             VStack(alignment: .leading, spacing: 4) {
                 if style == .compact {
                     Text(episode.title).font(.headline).lineLimit(2).truncationMode(.tail)
@@ -129,7 +131,7 @@ struct EpisodeActions: View {
         } else {
             Button("Mark as Played", systemImage: "checkmark.circle") { store.archive(episode, played: true) }
         }
-        Button("Generate Chapters", systemImage: "sparkles") { store.generate(episode) }
+        Button(episode.chapters.isEmpty ? "Generate Chapters" : "Regenerate Chapters", systemImage: "sparkles") { store.generate(episode) }
             .disabled(episode.pendingGeneration)
     }
 }
@@ -139,16 +141,19 @@ struct AnalysisStatus: View {
     let episode: Episode
     /// Hides the idle "Not generated" state and the initial "Generate Chapters" action.
     var compact = false
+    var episodePage = false
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if episode.pendingGeneration { ProgressView(episode.analysisState) }
-            else if !(compact && episode.analysisState == "Not generated") {
+            else if !(compact && episode.analysisState == "Not generated") &&
+                        !(episodePage && episode.analysisState == "Chapters ready") {
                 Text(episode.analysisState).font(.subheadline).foregroundStyle(.secondary)
             }
             if let error = episode.analysisError { Text(error).font(.caption).foregroundStyle(.red) }
             if !episode.pendingGeneration {
                 let retryDeclined = episode.analysisState == "Partially classified" || episode.analysisState == "No sections classified"
-                if retryDeclined || !episode.chapters.isEmpty || !compact {
+                if retryDeclined || (episodePage && episode.chapters.isEmpty) ||
+                    (!episodePage && (!episode.chapters.isEmpty || !compact)) {
                     let title = retryDeclined ? "Retry Unclassified Sections" : (episode.chapters.isEmpty ? "Generate Chapters" : "Regenerate Chapters")
                     Button(title, systemImage: "sparkles") {
                         store.generate(episode)
@@ -162,17 +167,46 @@ struct AnalysisStatus: View {
     }
 }
 
+struct ChapterPlaybackState {
+    private let position: Double?
+    private let currentID: Chapter.ID?
+
+    init(chapters: [ChapterGroup], position: Double?) {
+        let position = position.flatMap { $0.isFinite ? $0 : nil }
+        self.position = position
+        self.currentID = position.flatMap { time in
+            chapters.last(where: { $0.start <= time && time < $0.end })?.id
+        }
+    }
+
+    func isPast(_ chapter: ChapterGroup) -> Bool {
+        position.map { chapter.end <= $0 } ?? false
+    }
+
+    func isCurrent(_ chapter: ChapterGroup) -> Bool {
+        currentID == chapter.id
+    }
+
+    func progress(for chapter: ChapterGroup) -> Double {
+        guard let position, chapter.start.isFinite, chapter.end.isFinite,
+              chapter.end > chapter.start else { return 0 }
+        return min(max((position - chapter.start) / (chapter.end - chapter.start), 0), 1)
+    }
+}
+
 struct ChapterSelectionRow: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let episode: Episode
     let chapter: ChapterGroup
     var replayOnTitleTap = false
-    var dimsPlayedChapter = false
+    var playbackState: ChapterPlaybackState?
 
     var body: some View {
         let canReplay = replayOnTitleTap && store.playback.canUseTimeline(for: episode)
-        let isPastPlayhead = dimsPlayedChapter && canReplay && chapter.end <= store.playback.position
+        let isPastPlayhead = replayOnTitleTap && (playbackState?.isPast(chapter) ?? false)
+        let isCurrentChapter = replayOnTitleTap && (playbackState?.isCurrent(chapter) ?? false)
+        let progress = playbackState?.progress(for: chapter) ?? 0
         let dimmedOpacity = colorSchemeContrast == .increased ? 0.85 : 0.65
 
         HStack(spacing: 0) {
@@ -184,7 +218,7 @@ struct ChapterSelectionRow: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canReplay)
-                .accessibilityValue(isPastPlayhead ? "Before the playhead" : "")
+                .accessibilityValue(isCurrentChapter ? "Current chapter" : (isPastPlayhead ? "Before the playhead" : ""))
                 .accessibilityHint("Plays this chapter once without changing your selection.")
             } else {
                 inclusionButton {
@@ -198,7 +232,27 @@ struct ChapterSelectionRow: View {
             }
         }
         .font(.subheadline)
+        .background {
+            if progress > 0 {
+                GeometryReader { geometry in
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color.accentColor.opacity(0.16))
+                        .frame(width: geometry.size.width * progress)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .clipShape(Capsule())
+                .padding(4)
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+            }
+        }
         .background(.quaternary, in: Capsule())
+        .overlay {
+            if isCurrentChapter {
+                Capsule().strokeBorder(store.accentColor, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
         .opacity(isPastPlayhead ? dimmedOpacity : 1)
     }
 
@@ -267,8 +321,12 @@ struct EpisodeDetail: View {
                         label: { Image(systemName: "ellipsis.circle").font(.title) }
                         .accessibilityLabel("Episode actions")
                 }
-                AnalysisStatus(episode: episode)
+                AnalysisStatus(episode: episode, episodePage: true)
                 if !episode.chapters.isEmpty {
+                    let chapters = ChapterGroup.groups(for: episode.chapters)
+                    let position = store.current?.id == episode.id && store.playback.canUseTimeline(for: episode)
+                        ? store.playback.position : nil
+                    let playbackState = ChapterPlaybackState(chapters: chapters, position: position)
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             Text("Chapters").font(.headline)
@@ -277,12 +335,8 @@ struct EpisodeDetail: View {
                                 ChaptersView(episode: episode)
                             }.font(.subheadline)
                         }
-                        ForEach(ChapterGroup.groups(for: episode.chapters)) { chapter in
-                            ChapterSelectionRow(episode: episode, chapter: chapter)
-                        }
-                        if store.podcast(for: episode)?.skipAds == false {
-                            Text("Skip Ads is off for this podcast. Deselected adverts will play.")
-                                .font(.caption).foregroundStyle(.secondary)
+                        ForEach(chapters) { chapter in
+                            ChapterSelectionRow(episode: episode, chapter: chapter, playbackState: playbackState)
                         }
                         if episode.analysisMediaID == nil || episode.savedTranscriptMediaID != episode.analysisMediaID ||
                             episode.savedTranscript.isEmpty {

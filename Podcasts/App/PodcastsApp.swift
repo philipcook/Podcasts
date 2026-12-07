@@ -27,6 +27,7 @@ import UserNotifications
             #endif
             _store = State(initialValue: library)
             AppDelegate.store = library
+            HomeScreenSceneDelegate.updateShortcut(playing: false)
             startupError = nil
         } catch {
             startupError = error.localizedDescription
@@ -74,6 +75,17 @@ import UserNotifications
 
 @MainActor final class HomeScreenSceneDelegate: NSObject, UIWindowSceneDelegate {
     static let playAction = "org.philipcook.Podcasts.play"
+    static let pauseAction = "org.philipcook.Podcasts.pause"
+
+    static func updateShortcut(playing: Bool) {
+        UIApplication.shared.shortcutItems = [
+            UIApplicationShortcutItem(type: playing ? pauseAction : playAction,
+                                      localizedTitle: playing ? "Pause" : "Play",
+                                      localizedSubtitle: nil,
+                                      icon: UIApplicationShortcutIcon(systemImageName: playing ? "pause.fill" : "play.fill"),
+                                      userInfo: nil)
+        ]
+    }
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         if let shortcut = connectionOptions.shortcutItem {
@@ -87,12 +99,17 @@ import UserNotifications
     }
 
     @discardableResult static func handle(_ shortcut: UIApplicationShortcutItem) -> Bool {
-        guard shortcut.type == playAction else { return false }
-        AppLog.playback.notice("Home Screen Play requested")
+        guard shortcut.type == playAction || shortcut.type == pauseAction else { return false }
         guard let store = AppDelegate.store else {
             AppLog.playback.error("Home Screen Play: library unavailable")
             return false
         }
+        if shortcut.type == pauseAction {
+            AppLog.playback.notice("Home Screen Pause requested")
+            store.playback.pause()
+            return true
+        }
+        AppLog.playback.notice("Home Screen Play requested")
         do {
             try store.playFromHomeScreen()
             return true

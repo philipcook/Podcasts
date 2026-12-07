@@ -35,6 +35,11 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
         let task = session.downloadTask(with: url)
         let token = UUID().uuidString
         task.taskDescription = "\(episode.id.uuidString)|\(token)"
+        let previousAnalysis = (episode.analysisState, episode.analysisError)
+        if episode.downloadState == "Download failed" {
+            episode.analysisError = nil
+            if episode.analysisState == "Download failed" { episode.analysisState = "Not generated" }
+        }
         episode.downloadState = "Downloading"
         episode.downloadProgress = 0
         episode.downloadToken = token
@@ -43,6 +48,7 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
             task.cancel()
             episode.downloadState = "Download failed"
             episode.downloadToken = nil
+            (episode.analysisState, episode.analysisError) = previousAnalysis
             throw error
         }
         AppLog.downloads.notice("Download started: \(episode.title, privacy: .public) <\(url.absoluteString, privacy: .public)>")

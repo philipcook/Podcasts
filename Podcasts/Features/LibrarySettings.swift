@@ -116,6 +116,7 @@ struct PodcastDetail: View {
     @State private var episodeFilter = EpisodeFilter.all
     @State private var searchText = ""
     @State private var refreshingArtwork = false
+    @State private var selectedEpisode: Episode?
 
     private enum EpisodeFilter: String, CaseIterable, Identifiable {
         case all = "All", unplayed = "Unplayed", played = "Played"
@@ -195,15 +196,21 @@ struct PodcastDetail: View {
                                            description: Text("Try another search or episode filter."))
                 }
                 ForEach(visibleEpisodes) { episode in
-                    NavigationLink { EpisodeDetail(episode: episode) } label: {
-                        EpisodeRow(episode: episode)
+                    Button { selectedEpisode = episode } label: {
+                        EpisodeRow(episode: episode, style: .queue, showsArtwork: false)
                     }
+                    .buttonStyle(.plain)
                     .contextMenu { EpisodeActions(episode: episode, inbox: episode.placement == .history || episode.placement == .inbox) }
+                    .listRowInsets(EpisodeRow.listInsets)
+                    .listRowSeparator(.hidden)
                 }
             }
         }
+        .listStyle(.insetGrouped)
+        .listRowSpacing(8)
         .navigationTitle(podcast.title)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
@@ -260,11 +267,18 @@ struct PodcastSettings: View {
         Form {
             Section {
                 Toggle("Auto Download", isOn: $podcast.autoDownload).onChange(of: podcast.autoDownload) { store.settingsChanged() }
-            } footer: { Text("Automatically download active episodes. Completed downloads are queued for transcription and chapter generation.") }
+                Picker("Analyze Downloads", selection: Binding(
+                    get: { podcast.automaticDownloadAnalysisOverride },
+                    set: { store.setAutomaticDownloadAnalysisOverride($0, for: podcast) }
+                )) {
+                    Text("Use App Default").tag(Bool?.none)
+                    Text("On").tag(Optional(true))
+                    Text("Off").tag(Optional(false))
+                }
+            } footer: {
+                Text("Auto Download applies to active episodes. Analyze Downloads controls whether new downloads for this podcast are automatically transcribed and queued for chapters.")
+            }
             Section("Playback") {
-                Toggle("Skip Ads", isOn: $podcast.skipAds).onChange(of: podcast.skipAds) { store.settingsChanged() }
-                Text("Automatically skip deselected adverts on the matching download. Turn this off to hear adverts without changing your chapter selections.")
-                    .font(.caption).foregroundStyle(.secondary)
                 LabeledContent("Skip First (seconds)") {
                     TextField("0", text: $firstText).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
                         .accessibilityLabel("Skip First")
@@ -329,6 +343,44 @@ struct PodcastSettings: View {
     }
 }
 
+struct ChapterQueueEntry: Identifiable {
+    let episode: Episode
+    let job: ShortcutChapterJob?
+    var id: UUID { episode.id }
+
+    static func entries(episodes: [Episode], jobs: [ShortcutChapterJob]) -> [ChapterQueueEntry] {
+        let visibleJobs = jobs.filter { $0.state != "Direct" && $0.state != "Completed" }
+            .sorted { $0.order < $1.order }
+        let episodesByID = Dictionary(uniqueKeysWithValues: episodes.map { ($0.id, $0) })
+        var jobsByEpisode: [UUID: ShortcutChapterJob] = [:]
+        for job in visibleJobs {
+            guard let episode = episodesByID[job.episodeID] else { continue }
+            if jobsByEpisode[job.episodeID] == nil ||
+                (jobsByEpisode[job.episodeID]?.mediaID != episode.localFilename && job.mediaID == episode.localFilename) {
+                jobsByEpisode[job.episodeID] = job
+            }
+        }
+        var seen: Set<UUID> = []
+        let pending = episodes.filter(\.pendingGeneration)
+        let ordered = pending + visibleJobs.compactMap { episodesByID[$0.episodeID] }
+        return ordered.compactMap { episode in
+            guard seen.insert(episode.id).inserted else { return nil }
+            return ChapterQueueEntry(episode: episode, job: jobsByEpisode[episode.id])
+        }
+    }
+
+    func status(activeID: UUID?) -> String {
+        if episode.pendingGeneration && episode.localFilename == nil { return "Downloading audio" }
+        if episode.pendingGeneration && episode.id == activeID { return episode.analysisState }
+        if let job, job.state == "Processing" { return "Waiting for Shortcut chapters" }
+        if let job, job.state == "Failed" { return "Shortcut failed" }
+        if episode.pendingGeneration {
+            return episode.analysisError == nil ? "Queued for on-device analysis" : episode.analysisState
+        }
+        return "Queued for Shortcut"
+    }
+}
+
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @State private var importingOPML = false
@@ -338,7 +390,9 @@ struct SettingsView: View {
     @State private var opmlMessage: String?
     @AppStorage(DebugReporter.settingKey) private var shakeToDebug = false
     @AppStorage(ChapterAutomation.settingKey) private var shortcutChapters = false
+    @AppStorage(HeadphoneControls.settingKey) private var headphoneControls = HeadphoneControls.previousAndNextChapter
     var body: some View {
+        @Bindable var store = store
         NavigationStack {
             Form {
                 Section("Subscriptions") {
@@ -359,19 +413,87 @@ struct SettingsView: View {
                         Text(opmlMessage).font(.footnote).textSelection(.enabled)
                     }
                 }
+                Section("Playback") {
+                    Picker("Rewind", selection: $store.rewindInterval) {
+                        ForEach(PlaybackSkipInterval.allCases, id: \.self) { interval in
+                            Text("\(interval.rawValue) seconds").tag(interval)
+                        }
+                    }
+                    Picker("Forward", selection: $store.forwardInterval) {
+                        ForEach(PlaybackSkipInterval.allCases, id: \.self) { interval in
+                            Text("\(interval.rawValue) seconds").tag(interval)
+                        }
+                    }
+                    Toggle("Continue Playing Up Next", isOn: $store.continuePlayingUpNext)
+                    Picker("Headphone Controls", selection: $headphoneControls) {
+                        ForEach(HeadphoneControls.allCases) { control in
+                            Text(control.rawValue).tag(control)
+                        }
+                    }
+                    .onChange(of: headphoneControls) { _, selection in
+                        AppLog.playback.notice("Headphone controls: \(selection.rawValue, privacy: .public)")
+                        store.playback.refreshRemoteCommandAvailability()
+                    }
+                }
                 Section {
-                    Text("Speech between markers appears as numbered segments.")
-                    Text("Apple Intelligence identifies Intro, Advert, Promotion and Outro markers on this iPhone. Boundaries may be wrong; use Chapters to inspect or change individual selections.")
+                    Toggle("Automatically Analyze Downloads", isOn: $store.automaticallyAnalyzeDownloads)
+                } header: {
+                    Text("Chapter Analysis")
+                } footer: {
+                    Text("Automatically transcribe and queue chapters for new downloads. Podcasts can override this default. You can always generate chapters on demand.")
+                }
+                Section {
                     if let message = AIAvailability.message { Text(message).foregroundStyle(.secondary) }
                     Toggle("Chapters from Shortcut", isOn: $shortcutChapters)
                         .onChange(of: shortcutChapters) { _, enabled in
                             AppLog.chapters.notice("Shortcut chapters \(enabled ? "enabled" : "disabled", privacy: .public)")
-                            if enabled { Task { await ChapterAutomation.requestAuthorization() } }
+                            if enabled {
+                                for episode in store.episodes where episode.pendingGeneration && episode.localFilename != nil {
+                                    store.enqueueShortcutChapters(episode, dispatch: false)
+                                }
+                                Task {
+                                    await ChapterAutomation.requestAuthorization()
+                                    store.dispatchShortcutChapters()
+                                }
+                            }
+                            store.resumeAnalysis()
                         }
                 } header: {
                     Text("Chapters")
                 } footer: {
                     Text("When on, downloads are transcribed on this iPhone but not classified. A silent “\(ChapterAutomation.notificationTitle)” notification, with the episode URL as its text, can run a Shortcuts automation that uses Get Transcript and Import Chapters. Allow notifications for this to work.")
+                }
+                Section("Chapter Queue") {
+                    let entries = ChapterQueueEntry.entries(episodes: store.episodes, jobs: store.shortcutChapterJobs)
+                    if entries.isEmpty {
+                        Text("No chapters queued").foregroundStyle(.secondary)
+                    }
+                    ForEach(entries) { entry in
+                        let episode = entry.episode
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(episode.title)
+                            Text(entry.status(activeID: store.analysis.activeID))
+                                .font(.caption).foregroundStyle(.secondary)
+                            if let error = episode.analysisError {
+                                Text(error).font(.caption).foregroundStyle(.red)
+                            }
+                            if let job = entry.job {
+                                if let error = job.error, error != episode.analysisError {
+                                    Text(error).font(.caption).foregroundStyle(.red)
+                                }
+                                HStack {
+                                    if job.state != "Queued" {
+                                        Button("Retry") { store.retryShortcutChapters(job) }
+                                            .disabled(!shortcutChapters)
+                                    } else if episode.analysisError != nil && !episode.pendingGeneration {
+                                        Button("Retry") { store.generate(episode) }
+                                    }
+                                    Button("Skip", role: .destructive) { store.removeShortcutChapterJob(job) }
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
                 }
                 Section {
                     ForEach([ChapterKind.intro, .advert, .promotion, .outro], id: \.self) { kind in

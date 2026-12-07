@@ -5,10 +5,10 @@ import Observation
 import UIKit
 
 @Observable @MainActor final class PlaybackController {
-    private(set) var playing = false
+    private(set) var playing = false { didSet { updateHomeScreenShortcut() } }
     private(set) var position: Double = 0
     private(set) var duration: Double = 0
-    private(set) var loading = false
+    private(set) var loading = false { didSet { updateHomeScreenShortcut() } }
     private(set) var startFailed = false
     var hasStartedPlayback: Bool { playing && hasPlayedCurrentItem }
     var isStarting: Bool { (loading && playWhenReady) || (playing && !hasPlayedCurrentItem) }
@@ -20,7 +20,7 @@ import UIKit
     @ObservationIgnored private var playbackObserver: NSKeyValueObservation?
     @ObservationIgnored private var notifications: [NSObjectProtocol] = []
     @ObservationIgnored private var loadTask: Task<Void, Never>?
-    @ObservationIgnored private var loadedID: UUID?
+    private var loadedID: UUID?
     private var loadedMediaID: String?
     @ObservationIgnored private var replayIDs: Set<Chapter.ID> = []
     @ObservationIgnored private var replayEnd: Double?
@@ -51,7 +51,11 @@ import UIKit
         notifications.forEach(NotificationCenter.default.removeObserver)
         loadTask?.cancel()
     }
-    private var playWhenReady = false
+    private var playWhenReady = false { didSet { updateHomeScreenShortcut() } }
+    private func updateHomeScreenShortcut() {
+        guard let store, AppDelegate.store === store else { return }
+        HomeScreenSceneDelegate.updateShortcut(playing: playing || (loading && playWhenReady))
+    }
     private var loadFailed = false
     func restore() {
         guard loadedID == nil else { return }
@@ -211,17 +215,48 @@ import UIKit
             }
         }
     }
-    func skip(_ offset: Double) { seek(position + offset) }
+    func skipBackward() {
+        guard let store else { return }
+        seek(position - Double(store.rewindInterval.rawValue))
+    }
+    func skipForward() {
+        guard let store else { return }
+        seek(position + Double(store.forwardInterval.rawValue))
+    }
     func seek(to chapter: ChapterGroup, in episode: Episode) {
         guard canUseTimeline(for: episode) else { return }
         seek(chapter.start, replayGroup: chapter)
     }
-    func previousChapter() {
-        guard let episode = store?.current, canUseTimeline(for: episode),
-              let chapter = EpisodeRules.previousChapter(at: position, chapters: episode.chapters) else { return }
-        seek(to: chapter, in: episode)
+    var canGoToPreviousChapter: Bool {
+        guard let episode = store?.current, !loading, !loadFailed, canUseTimeline(for: episode) else { return false }
+        return EpisodeRules.previousChapter(at: position, chapters: episode.chapters) != nil
     }
-    func next() { store?.completeCurrent() }
+    var canGoToNextChapter: Bool {
+        guard let episode = store?.current, !loading, !loadFailed, canUseTimeline(for: episode) else { return false }
+        return EpisodeRules.nextChapter(at: position, chapters: episode.chapters) != nil
+    }
+    private var canSkipCurrentEpisode: Bool {
+        guard let current = store?.current, !loading, !loadFailed else { return false }
+        return loadedID == current.id
+    }
+    func previousChapter() {
+        guard let episode = store?.current, !loading, !loadFailed, canUseTimeline(for: episode),
+              let chapter = EpisodeRules.previousChapter(at: position, chapters: episode.chapters) else { return }
+        AppLog.playback.notice("Previous chapter: \(chapter.displayTitle, privacy: .public)")
+        seek(chapter.start)
+    }
+    func nextChapter() {
+        guard let episode = store?.current, !loading, !loadFailed, canUseTimeline(for: episode),
+              let action = EpisodeRules.nextChapter(at: position, chapters: episode.chapters) else { return }
+        switch action {
+        case .seek(let chapter):
+            AppLog.playback.notice("Next chapter: \(chapter.displayTitle, privacy: .public)")
+            seek(chapter.start)
+        case .complete:
+            AppLog.playback.notice("Complete from final selected chapter")
+            store?.completeCurrent()
+        }
+    }
     func canUseTimeline(for episode: Episode) -> Bool {
         loadedID == episode.id && loadedMediaID != nil &&
             loadedMediaID == episode.localFilename && loadedMediaID == episode.analysisMediaID
@@ -242,12 +277,11 @@ import UIKit
         let boundary = EpisodeRules.completionBoundary(duration: duration, skipLast: store?.podcast(for: episode)?.skipLast ?? 0)
         if duration > 0, position >= boundary {
             AppLog.playback.notice("Reached end boundary at \(Int(self.position))s")
-            next()
+            store?.completeCurrent()
             return
         }
         if canUseTimeline(for: episode),
            let chapter = EpisodeRules.excludedChapter(at: position, chapters: episode.chapters,
-                                                      skipAds: store?.podcast(for: episode)?.skipAds ?? true,
                                                       bypassIDs: replayIDs,
                                                       transcript: episode.savedTranscriptMediaID == episode.analysisMediaID
                                                         ? episode.savedTranscript : []) {
@@ -277,29 +311,65 @@ import UIKit
     }
     private func updateArtwork(_ episode: Episode) async {
         guard let raw = store?.podcast(for: episode)?.artworkURL, let url = URL(string: raw) else { return }
-        do {
-            let (data, _) = try await FeedService.fetchData(url)
-            guard loadedID == episode.id, let image = UIImage(data: data) else { return }
-            var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        } catch is CancellationError { }
-        catch { store?.report(AppFailure.message("Lock-screen artwork: \(error.localizedDescription)")) }
+        guard let image = await ArtworkCache.shared.image(for: url, pixelSize: 512),
+              loadedID == episode.id else { return }
+        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
     private func configureRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
         center.playCommand.addTarget { [weak self] _ in Task { @MainActor in self?.resume() }; return .success }
         center.pauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.pause() }; return .success }
         center.togglePlayPauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.toggle() }; return .success }
-        center.nextTrackCommand.addTarget { [weak self] _ in Task { @MainActor in self?.next() }; return .success }
-        center.skipBackwardCommand.preferredIntervals = [30]
-        center.skipForwardCommand.preferredIntervals = [60]
-        center.skipBackwardCommand.addTarget { [weak self] _ in Task { @MainActor in self?.skip(-30) }; return .success }
-        center.skipForwardCommand.addTarget { [weak self] _ in Task { @MainActor in self?.skip(60) }; return .success }
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if HeadphoneControls.current == .skipBackAndForward { self.skipForward() }
+                else { self.nextChapter() }
+            }
+            return .success
+        }
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if HeadphoneControls.current == .skipBackAndForward { self.skipBackward() }
+                else { self.previousChapter() }
+            }
+            return .success
+        }
+        refreshRemoteSkipIntervals()
+        center.skipBackwardCommand.addTarget { [weak self] _ in Task { @MainActor in self?.skipBackward() }; return .success }
+        center.skipForwardCommand.addTarget { [weak self] _ in Task { @MainActor in self?.skipForward() }; return .success }
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             Task { @MainActor in self?.seek(event.positionTime) }
             return .success
+        }
+        observeRemoteChapterAvailability()
+    }
+    func refreshRemoteSkipIntervals() {
+        guard let store else { return }
+        let center = MPRemoteCommandCenter.shared()
+        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: store.rewindInterval.rawValue)]
+        center.skipForwardCommand.preferredIntervals = [NSNumber(value: store.forwardInterval.rawValue)]
+    }
+    func refreshRemoteCommandAvailability() {
+        observeRemoteChapterAvailability()
+    }
+    private func observeRemoteChapterAvailability() {
+        let availability = withObservationTracking {
+            (previous: canGoToPreviousChapter, next: canGoToNextChapter, skip: canSkipCurrentEpisode)
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observeRemoteChapterAvailability() }
+        }
+        let center = MPRemoteCommandCenter.shared()
+        if HeadphoneControls.current == .skipBackAndForward {
+            center.previousTrackCommand.isEnabled = availability.skip
+            center.nextTrackCommand.isEnabled = availability.skip
+        } else {
+            center.previousTrackCommand.isEnabled = availability.previous
+            center.nextTrackCommand.isEnabled = availability.next
         }
     }
     private func observeAudioSession() {
@@ -332,7 +402,7 @@ import UIKit
             guard let item = note.object as? AVPlayerItem else { return }
             Task { @MainActor in
                 guard item === self?.player.currentItem, self?.playing == true else { return }
-                self?.next()
+                self?.store?.completeCurrent()
             }
         })
     }

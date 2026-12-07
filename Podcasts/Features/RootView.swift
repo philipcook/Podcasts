@@ -6,6 +6,7 @@ struct RootView: View {
     var uiTesting = false
     @State private var unavailableMessage: String?
     @State private var ineligible = false
+    @State private var miniPlayerHeight: CGFloat = 66
 
     var body: some View {
         @Bindable var store = store
@@ -66,15 +67,20 @@ struct RootView: View {
     }
 
     private func withMiniPlayer<Content: View>(_ content: Content) -> some View {
-        VStack(spacing: 0) {
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let episode = store.current {
-                MiniPlayer(episode: episode)
-                    .padding(.horizontal, 21) // Match the native tab bar's visible inset.
-                    .padding(.bottom, 4)
+        content
+            .contentMargins(.bottom, store.current == nil ? nil : miniPlayerHeight + 8, for: .scrollContent)
+            .safeAreaBar(edge: .bottom, spacing: 0) {
+                if let episode = store.current {
+                    MiniPlayer(episode: episode)
+                        .padding(.horizontal, 21) // Match the native tab bar's visible inset.
+                        .padding(.bottom, 4)
+                        .onGeometryChange(for: CGFloat.self) { geometry in
+                            geometry.size.height
+                        } action: { height in
+                            miniPlayerHeight = height
+                        }
+                }
             }
-        }
     }
 }
 
@@ -241,7 +247,7 @@ private struct InboxEpisodeActionGlyph: View {
 
 private extension View {
     func episodeListRow(currentEpisode: Episode? = nil) -> some View {
-        listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+        listRowInsets(EpisodeRow.listInsets)
             .listRowSeparator(.hidden)
             .listRowBackground(EpisodeListRowBackground(currentEpisode: currentEpisode))
     }
