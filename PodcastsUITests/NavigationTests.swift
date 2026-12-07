@@ -26,6 +26,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.buttons["Podcast Settings"].waitForExistence(timeout: 5))
         app.buttons["Podcast Settings"].tap()
         XCTAssertTrue(app.switches["Auto Download"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Swipe Actions"].exists)
         XCTAssertFalse(app.switches["Skip Ads"].exists)
         XCTAssertTrue(app.staticTexts["Episode Limit"].exists)
         app.buttons["Done"].tap()
@@ -34,6 +35,40 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.buttons["Chapters"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Previous chapter"].exists)
         XCTAssertTrue(app.buttons["Next chapter"].exists)
+    }
+
+    func testListSortAndQueueContinuationControls() {
+        let app = XCUIApplication()
+        app.launchArguments = ["UI_TESTING"]
+        app.launchEnvironment["UI_TEST_SWIPE_SETTINGS"] = "1"
+        app.launch()
+
+        let queueSort = app.buttons["sort-queue"]
+        let continuation = app.buttons["queue-continue-playing"]
+        XCTAssertTrue(queueSort.waitForExistence(timeout: 10))
+        XCTAssertEqual(queueSort.value as? String, "Newest First")
+        XCTAssertEqual(continuation.value as? String, "On")
+        continuation.tap()
+        XCTAssertEqual(continuation.value as? String, "Off")
+        queueSort.tap()
+        XCTAssertEqual(queueSort.value as? String, "Oldest First")
+
+        app.tabBars.buttons["Inbox"].tap()
+        let inboxSort = app.buttons["sort-inbox"]
+        XCTAssertEqual(inboxSort.value as? String, "Newest First")
+        inboxSort.tap()
+        XCTAssertEqual(inboxSort.value as? String, "Oldest First")
+        XCTAssertTrue(app.buttons["Refresh"].exists)
+        app.tabBars.buttons["Someday"].tap()
+        let somedaySort = app.buttons["sort-someday"]
+        XCTAssertEqual(somedaySort.value as? String, "Newest First")
+        somedaySort.tap()
+        XCTAssertEqual(somedaySort.value as? String, "Oldest First")
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertFalse(app.switches["Continue Playing Up Next"].exists)
+        app.tabBars.buttons["Queue"].tap()
+        XCTAssertEqual(queueSort.value as? String, "Oldest First")
+        XCTAssertEqual(continuation.value as? String, "Off")
     }
 
     func testAutomaticAnalysisLabelUsesPreferredEnglishSpelling() {
@@ -45,6 +80,40 @@ final class NavigationTests: XCTestCase {
             XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Expected \(language) to use \(label)")
             app.terminate()
         }
+    }
+
+    func testConfiguredQueueShortSwipeRevealsAndPerformsAction() {
+        let app = XCUIApplication()
+        app.launchArguments = ["UI_TESTING"]
+        app.launchEnvironment["UI_TEST_SWIPE_SETTINGS"] = "1"
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let settings = app.buttons["Swipe Actions"]
+        if !settings.isHittable { app.swipeUp() }
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        for section in ["queue", "inbox", "someday", "library"] {
+            for gesture in ["longRight", "shortRight", "longLeft", "shortLeft"] {
+                let option = app.buttons["swipe-\(section)-\(gesture)"]
+                for _ in 0..<4 where !option.isHittable { app.swipeUp() }
+                XCTAssertTrue(option.isHittable, "Missing \(section) \(gesture)")
+            }
+        }
+        for _ in 0..<4 { app.swipeDown() }
+        let picker = app.buttons["swipe-queue-shortRight"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        picker.tap()
+        app.buttons["Archive"].firstMatch.tap()
+
+        app.tabBars.buttons["Queue"].tap()
+        let row = app.cells.containing(.staticText, identifier: "Episode 2").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)))
+        let archive = app.buttons["Archive"].firstMatch
+        XCTAssertTrue(archive.waitForExistence(timeout: 5))
+        archive.tap()
+        XCTAssertFalse(row.waitForExistence(timeout: 2))
     }
 
     func testEpisodeRowsShowPodcastTitleAndPlaybackMetadata() {
@@ -108,6 +177,31 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Episode 2"].waitForExistence(timeout: 5))
         app.staticTexts["Episode 3"].firstMatch.press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Download"].firstMatch.exists)
+    }
+
+    func testQueueAndSomedayEpisodeDetailsUseNavigation() {
+        let app = launch()
+        let queued = app.cells.containing(.staticText, identifier: "Episode 2").firstMatch.staticTexts["Episode 2"]
+        XCTAssertTrue(queued.waitForExistence(timeout: 10))
+        queued.tap()
+        let detail = app.navigationBars["Episode"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["Queue"].exists)
+        XCTAssertFalse(detail.buttons["Done"].exists)
+        detail.buttons["Queue"].tap()
+        XCTAssertTrue(app.navigationBars["Queue"].waitForExistence(timeout: 5))
+
+        queued.press(forDuration: 1.2)
+        app.buttons["Move to Someday"].firstMatch.tap()
+        app.tabBars.buttons["Someday"].tap()
+        let saved = app.cells.containing(.staticText, identifier: "Episode 2").firstMatch.staticTexts["Episode 2"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        saved.tap()
+        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["Someday"].exists)
+        XCTAssertFalse(detail.buttons["Done"].exists)
+        detail.buttons["Someday"].tap()
+        XCTAssertTrue(app.navigationBars["Someday"].waitForExistence(timeout: 5))
     }
 
     func testTouchAndDragReordersUpNext() {

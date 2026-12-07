@@ -25,15 +25,23 @@ in British English and **Analyze** in US English). Podcast content stays in its 
 
 | Tab | Behavior |
 | --- | --- |
-| Queue | Separate Now Playing and reorderable Up Next; rows show the podcast, episode title, publish date, and time left. The Now Playing row fills as playback progresses. |
-| Inbox | Unplayed episodes outside Queue and Someday, newest first, including archived episodes; episode details, show notes, download and queue actions. |
-| Someday | Episodes saved for later, newest first, with the same context-menu actions as Queue. |
+| Queue | Separate Now Playing and reorderable Up Next; rows show the podcast, episode title, publish date, and time left. Toolbar controls sort and whether playback continues. The Now Playing row fills as playback progresses. |
+| Inbox | Unplayed episodes outside Queue and Someday, including archived episodes; episode details, show notes, download and queue actions. |
+| Someday | Episodes saved for later, with the same context-menu actions as Queue. |
 | Library | Subscribed-show artwork grid; Search toolbar glyph opens Apple's public podcast search and validated direct HTTP(S) RSS subscriptions; podcast details with large centred artwork, publisher, expandable description, episode search and All/Unplayed/Played filters; per-podcast download/playback/retention settings. |
-| Settings | Playback preferences, subscription import/export, automatic chapter analysis, **Chapter Defaults**, **Chapters from Shortcut**, the chapter queue, **Shake to Debug**, and app version. |
+| Settings | Playback preferences, **Swipe Actions**, subscription import/export, automatic chapter analysis, **Chapter Defaults**, **Chapters from Shortcut**, the chapter queue, **Shake to Debug**, and app version. |
 
 In Queue, Inbox, and Someday, long-press an episode and choose **Go to Podcast** to open its show page.
 Choose **Move to Someday** from a Queue, Inbox, or Library episode menu to save it for later.
+
+**Settings › Swipe Actions** configures short and long swipes in each direction separately for Queue,
+Inbox, Someday and Library episode rows. All actions are off by default. A short swipe reveals the
+available action buttons; a full swipe performs the configured long-swipe action. Actions unavailable
+for an episode are hidden. Library settings apply to podcast episode lists opened from any tab.
 To reorder **Up Next**, touch and hold an episode row, then drag it to its new position.
+Queue, Inbox and Someday default to newest publication date first; each toolbar's Sort button
+switches its remembered direction. Queue follows this order for playback. A manual move or
+Play Next/Last creates a custom queue order until Sort is tapped again.
 Episode list rows use a consistent height that scales with Dynamic Type. Titles are limited
 to two lines with trailing truncation, and the text block is vertically centred. Podcast-detail
 episode rows use the same podcast, episode and date/duration layout without repeated artwork.
@@ -51,7 +59,7 @@ default). The player, mini-player forward button, and remote time skips use the 
 Background audio, Now Playing metadata, interruptions, and remote controls use Apple's media APIs.
 Chapter controls navigate selected chapter groups on matching downloaded audio; they are unavailable
 without a usable selection. Previous restarts the first selected chapter when there is no earlier one.
-Next from the final selected chapter marks the episode played and follows **Continue Playing Up Next**.
+Next from the final selected chapter marks the episode played and follows Queue's **Continue Playing** control.
 Outside a selected chapter, Next seeks the next selected chapter if there is one; otherwise it is disabled.
 Deselected chapters are not chapter-navigation targets.
 
@@ -72,8 +80,9 @@ Deselected chapters are not chapter-navigation targets.
   inactivity and episode-limit archiving.
 - Archive removes an episode from the active queue and deletes its download, retaining metadata/progress. Unplayed archived episodes remain visible in Inbox.
 - Mark as Played additionally sets its played status. Completion and Next Chapter from the final selected chapter mark played,
-  delete local audio, and advance when **Continue Playing Up Next** is on (the default).
-  Turn it off in **Settings › Playback** to stop and leave the rest of the queue in place.
+  delete local audio, and advance when Queue's **Continue Playing** is on (the default).
+  Turn it off in the Queue toolbar to stop and leave the rest of the queue in place. The former
+  Settings preference resets to on when upgrading; subsequent choices are remembered.
 - Inactivity uses last playback activity, or arrival if never played. Episode limits keep the newest
   active Inbox/Up Next episodes. Archived unplayed episodes remain visible in Inbox but are not active
   for retention or automatic downloads. Now Playing is excluded from both rules, including while paused.

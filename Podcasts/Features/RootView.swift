@@ -86,7 +86,7 @@ struct RootView: View {
 
 struct QueueView: View {
     @Environment(AppStore.self) private var store
-    @State private var detail: Episode?
+    @State private var selectedEpisode: Episode?
     @State private var selectedPodcast: Podcast?
 
     var body: some View {
@@ -103,13 +103,17 @@ struct QueueView: View {
                             .buttonStyle(.borderless).accessibilityLabel(store.playback.playing ? "Pause" : "Play")
                         }
                         .contextMenu { EpisodeActions(episode: current, onGoToPodcast: { selectedPodcast = $0 }) }
+                        .modifier(EpisodeSwipeActions(episode: current, section: .queue, inbox: false,
+                                                      onGoToPodcast: { selectedPodcast = $0 }))
                         .episodeListRow(currentEpisode: current)
                     }
                 }
                 Section("Up Next") {
                     ForEach(store.queue) { episode in
-                        Button { detail = episode } label: { EpisodeRow(episode: episode, style: .queue) }.buttonStyle(.plain)
+                        Button { selectedEpisode = episode } label: { EpisodeRow(episode: episode, style: .queue) }.buttonStyle(.plain)
                             .contextMenu { EpisodeActions(episode: episode, onGoToPodcast: { selectedPodcast = $0 }) }
+                            .modifier(EpisodeSwipeActions(episode: episode, section: .queue, inbox: false,
+                                                          onGoToPodcast: { selectedPodcast = $0 }))
                             .accessibilityAction(named: "Move earlier") { store.move(episode, by: -1) }
                             .accessibilityAction(named: "Move later") { store.move(episode, by: 1) }
                             .episodeListRow()
@@ -120,9 +124,21 @@ struct QueueView: View {
             .listStyle(.insetGrouped)
             .listRowSpacing(8)
             .navigationTitle("Queue")
+            .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
             .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
-            .sheet(item: $detail) { episode in
-                NavigationStack { EpisodeDetail(episode: episode).toolbar { Button("Done") { detail = nil } } }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    SortToolbarButton(list: .queue, oldestFirst: store.queueOldestFirst,
+                                      customOrder: store.queueUsesCustomOrder)
+                    Button {
+                        store.continuePlayingUpNext.toggle()
+                    } label: {
+                        Image(systemName: store.continuePlayingUpNext ? "play.circle.fill" : "stop.circle")
+                    }
+                    .accessibilityLabel("Continue Playing")
+                    .accessibilityValue(store.continuePlayingUpNext ? Text("On") : Text("Off"))
+                    .accessibilityIdentifier("queue-continue-playing")
+                }
             }
         }
     }
@@ -160,6 +176,8 @@ struct InboxView: View {
                     .disabled(episode.localFilename == nil && episode.downloadState == "Downloading")
                 }
                 .contextMenu { EpisodeActions(episode: episode, inbox: true, onGoToPodcast: { selectedPodcast = $0 }) }
+                .modifier(EpisodeSwipeActions(episode: episode, section: .inbox, inbox: true,
+                                              onGoToPodcast: { selectedPodcast = $0 }))
                 .episodeListRow()
             }
             .listStyle(.insetGrouped)
@@ -174,8 +192,11 @@ struct InboxView: View {
             .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
             .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
             .toolbar {
-                if store.refreshing { ProgressView() }
-                else { Button("Refresh", systemImage: "arrow.clockwise") { store.refresh() } }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    SortToolbarButton(list: .inbox, oldestFirst: store.inboxOldestFirst)
+                    if store.refreshing { ProgressView() }
+                    else { Button("Refresh", systemImage: "arrow.clockwise") { store.refresh() } }
+                }
             }
             .refreshable { await store.refreshFeeds() }
         }
@@ -184,17 +205,19 @@ struct InboxView: View {
 
 struct SomedayView: View {
     @Environment(AppStore.self) private var store
-    @State private var detail: Episode?
+    @State private var selectedEpisode: Episode?
     @State private var selectedPodcast: Podcast?
 
     var body: some View {
         NavigationStack {
             List(store.someday) { episode in
-                Button { detail = episode } label: {
+                Button { selectedEpisode = episode } label: {
                     EpisodeRow(episode: episode, style: .queue)
                 }
                 .buttonStyle(.plain)
                 .contextMenu { EpisodeActions(episode: episode, onGoToPodcast: { selectedPodcast = $0 }) }
+                .modifier(EpisodeSwipeActions(episode: episode, section: .someday, inbox: false,
+                                              onGoToPodcast: { selectedPodcast = $0 }))
                 .episodeListRow()
             }
             .listStyle(.insetGrouped)
@@ -206,11 +229,32 @@ struct SomedayView: View {
                 }
             }
             .navigationTitle("Someday")
+            .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
             .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
-            .sheet(item: $detail) { episode in
-                NavigationStack { EpisodeDetail(episode: episode).toolbar { Button("Done") { detail = nil } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    SortToolbarButton(list: .someday, oldestFirst: store.somedayOldestFirst)
+                }
             }
         }
+    }
+}
+
+private struct SortToolbarButton: View {
+    @Environment(AppStore.self) private var store
+    let list: EpisodeList
+    let oldestFirst: Bool
+    var customOrder = false
+
+    var body: some View {
+        Button {
+            store.toggleSort(for: list)
+        } label: {
+            Image(systemName: customOrder ? "arrow.up.arrow.down" : oldestFirst ? "arrow.up" : "arrow.down")
+        }
+        .accessibilityLabel("Sort")
+        .accessibilityValue(customOrder ? Text("Custom Order") : oldestFirst ? Text("Oldest First") : Text("Newest First"))
+        .accessibilityIdentifier("sort-\(list.rawValue)")
     }
 }
 

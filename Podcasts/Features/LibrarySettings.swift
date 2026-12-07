@@ -201,6 +201,8 @@ struct PodcastDetail: View {
                     }
                     .buttonStyle(.plain)
                     .contextMenu { EpisodeActions(episode: episode, inbox: episode.placement == .history || episode.placement == .inbox) }
+                    .modifier(EpisodeSwipeActions(episode: episode, section: .library,
+                                                  inbox: episode.placement == .history || episode.placement == .inbox))
                     .listRowInsets(EpisodeRow.listInsets)
                     .listRowSeparator(.hidden)
                 }
@@ -381,6 +383,37 @@ struct ChapterQueueEntry: Identifiable {
     }
 }
 
+private struct SwipeActionSettings: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        Form {
+            Section {
+                Text("A short swipe reveals buttons. A long swipe performs the long swipe action.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(EpisodeSwipeSection.allCases) { section in
+                Section(section.title) {
+                    ForEach(EpisodeSwipeGesture.allCases) { gesture in
+                        Picker(gesture.title, selection: Binding(
+                            get: { store.swipeAction(section: section, gesture: gesture) },
+                            set: { store.setSwipeAction($0, section: section, gesture: gesture) }
+                        )) {
+                            Text("None").tag(Optional<EpisodeAction>.none)
+                            ForEach(section.actions) { action in
+                                Label(action.title, systemImage: action.systemImage).tag(Optional(action))
+                            }
+                        }
+                        .accessibilityIdentifier("swipe-\(section.rawValue)-\(gesture.rawValue)")
+                    }
+                }
+            }
+        }
+        .navigationTitle("Swipe Actions")
+    }
+}
+
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @State private var importingOPML = false
@@ -424,7 +457,6 @@ struct SettingsView: View {
                             Text("\(interval.rawValue) seconds").tag(interval)
                         }
                     }
-                    Toggle("Continue Playing Up Next", isOn: $store.continuePlayingUpNext)
                     Picker("Headphone Controls", selection: $headphoneControls) {
                         ForEach(HeadphoneControls.allCases) { control in
                             Text(control.rawValue).tag(control)
@@ -434,6 +466,9 @@ struct SettingsView: View {
                         AppLog.playback.notice("Headphone controls: \(selection.rawValue, privacy: .public)")
                         store.playback.refreshRemoteCommandAvailability()
                     }
+                }
+                Section {
+                    NavigationLink("Swipe Actions") { SwipeActionSettings() }
                 }
                 Section {
                     Toggle("Automatically Analyze Downloads", isOn: $store.automaticallyAnalyzeDownloads)

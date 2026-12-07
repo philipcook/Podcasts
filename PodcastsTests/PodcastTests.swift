@@ -141,13 +141,17 @@ private actor RefreshLoader {
         super.tearDown()
     }
 
-    private func store() throws -> AppStore {
+    private func testDefaults() -> UserDefaults {
         let domain = "PodcastsTests.refresh.\(UUID().uuidString)"
         defaultsDomains.append(domain)
+        return UserDefaults(suiteName: domain)!
+    }
+
+    private func store(defaults: UserDefaults? = nil) throws -> AppStore {
         let container = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self),
                                            migrationPlan: LibraryMigration.self,
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        return try AppStore(context: container.mainContext, defaults: UserDefaults(suiteName: domain)!)
+        return try AppStore(context: container.mainContext, defaults: defaults ?? testDefaults())
     }
     private func feed(episodeCount: Int = 4) -> PodcastFeed {
         PodcastFeed(url: "https://example.com/rss", title: "Show", publisher: "Publisher", language: "en",
@@ -505,6 +509,52 @@ private actor RefreshLoader {
         let requestedURL = try XCTUnwrap(URL(string:
             "https://sphinx.acast.com/p/open/s/show/e/episode/media.mp3?tk=rotated"))
         XCTAssertThrowsError(try store.shortcutEpisode(for: requestedURL))
+    }
+
+    func testSwipeAssignmentsPersistIndependentlyAndRejectUnsupportedActions() throws {
+        let store = try store()
+        for section in EpisodeSwipeSection.allCases {
+            for gesture in EpisodeSwipeGesture.allCases {
+                XCTAssertNil(store.swipeAction(section: section, gesture: gesture))
+            }
+        }
+        store.setSwipeAction(.playNext, section: .queue, gesture: .longRight)
+        store.setSwipeAction(.archive, section: .queue, gesture: .shortRight)
+        store.setSwipeAction(.download, section: .inbox, gesture: .longLeft)
+        store.setSwipeAction(.goToPodcast, section: .library, gesture: .shortLeft)
+        XCTAssertNil(store.swipeAction(section: .library, gesture: .shortLeft))
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsDomains[0]))
+        let reopened = try AppStore(context: ModelContext(store.container), defaults: defaults)
+        XCTAssertEqual(reopened.swipeAction(section: .queue, gesture: .longRight), .playNext)
+        XCTAssertEqual(reopened.swipeAction(section: .queue, gesture: .shortRight), .archive)
+        XCTAssertEqual(reopened.swipeAction(section: .inbox, gesture: .longLeft), .download)
+        XCTAssertNil(reopened.swipeAction(section: .queue, gesture: .longLeft))
+        reopened.setSwipeAction(nil, section: .queue, gesture: .longRight)
+        let reloaded = try AppStore(context: ModelContext(store.container), defaults: defaults)
+        XCTAssertNil(reloaded.swipeAction(section: .queue, gesture: .longRight))
+        XCTAssertEqual(reloaded.swipeAction(section: .queue, gesture: .shortRight), .archive)
+    }
+
+    func testSwipeAvailabilityAndFullSwipeMapping() {
+        let episode = Episode(podcastID: UUID(), identity: "swipe", title: "Episode",
+                              enclosureURL: "", published: .now)
+        XCTAssertTrue(EpisodeAction.download.isVisible(for: episode, inbox: true, canGoToPodcast: false))
+        XCTAssertFalse(EpisodeAction.download.isVisible(for: episode, inbox: false, canGoToPodcast: false))
+        XCTAssertTrue(EpisodeAction.download.isEnabled(for: episode))
+        episode.downloadState = "Downloading"
+        XCTAssertFalse(EpisodeAction.download.isEnabled(for: episode))
+        episode.placement = .current
+        XCTAssertFalse(EpisodeAction.playNext.isEnabled(for: episode))
+        episode.played = true
+        XCTAssertFalse(EpisodeAction.markPlayed.isVisible(for: episode, inbox: false, canGoToPodcast: false))
+        XCTAssertTrue(EpisodeAction.markUnplayed.isVisible(for: episode, inbox: false, canGoToPodcast: false))
+
+        let both = EpisodeSwipePair(long: .archive, short: .play)
+        XCTAssertEqual(both.buttons, [.archive, .play])
+        XCTAssertTrue(both.allowsFullSwipe)
+        let shortOnly = EpisodeSwipePair(long: nil, short: .play)
+        XCTAssertEqual(shortOnly.buttons, [.play])
+        XCTAssertFalse(shortOnly.allowsFullSwipe)
     }
 
     func testChapterDefaultsPersistAndOnlyApplyToNewImports() throws {
@@ -943,7 +993,8 @@ private actor RefreshLoader {
         XCTAssertEqual(reloaded.episodes.first { $0.identity == store.episodes[0].identity }?.fileSize, 4_000_000)
     }
     func testQueueActionsDeduplicateReorderAndPersist() throws {
-        let store = try store()
+        let defaults = testDefaults()
+        let store = try store(defaults: defaults)
         try store.subscribe(feed())
         let rows = store.episodes.sorted { $0.title < $1.title }
         store.enqueue(rows[0], first: false)
@@ -953,10 +1004,78 @@ private actor RefreshLoader {
         store.enqueue(rows[2], first: true)
         store.reorder(from: IndexSet(integer: 0), to: 3)
         XCTAssertEqual(store.queue.map(\.id), [rows[1].id, rows[0].id, rows[2].id])
-        let reloaded = try AppStore(context: ModelContext(store.context.container))
+        let reloaded = try AppStore(context: ModelContext(store.context.container), defaults: defaults)
         XCTAssertEqual(reloaded.queue.map(\.id), store.queue.map(\.id))
         store.moveToInbox(rows[0])
         XCTAssertFalse(store.queue.contains { $0.id == rows[0].id })
+    }
+
+    func testListSortDirectionsAreIndependentAndPersisted() throws {
+        let defaults = testDefaults()
+        let store = try store(defaults: defaults)
+        try store.subscribe(feed(episodeCount: 6))
+        let rows = store.episodes.sorted { $0.published < $1.published }
+        for episode in rows[0...1] { episode.placement = .queued }
+        for episode in rows[2...3] { episode.placement = .inbox }
+        for episode in rows[4...5] { episode.placement = .someday }
+        store.persist()
+
+        XCTAssertEqual(store.queue.map(\.id), [rows[1].id, rows[0].id])
+        XCTAssertEqual(store.inbox.map(\.id), [rows[3].id, rows[2].id])
+        XCTAssertEqual(store.someday.map(\.id), [rows[5].id, rows[4].id])
+        store.toggleSort(for: .queue)
+        store.toggleSort(for: .someday)
+        let reloaded = try AppStore(context: ModelContext(store.context.container), defaults: defaults)
+        XCTAssertEqual(reloaded.queue.map(\.id), [rows[0].id, rows[1].id])
+        XCTAssertEqual(reloaded.inbox.map(\.id), [rows[3].id, rows[2].id])
+        XCTAssertEqual(reloaded.someday.map(\.id), [rows[4].id, rows[5].id])
+        reloaded.toggleSort(for: .inbox)
+        XCTAssertEqual(reloaded.inbox.map(\.id), [rows[2].id, rows[3].id])
+
+        rows[0].published = rows[1].published
+        let tied = [rows[0], rows[1]].sorted { $0.identity < $1.identity }.map(\.id)
+        XCTAssertEqual(store.queue.map(\.id), tied)
+        store.toggleSort(for: .queue)
+        XCTAssertEqual(store.queue.map(\.id), tied)
+    }
+
+    func testQueueSortAndCustomOrderControlPlaybackAndSurviveReload() throws {
+        let defaults = testDefaults()
+        let store = try store(defaults: defaults)
+        try store.subscribe(feed())
+        let rows = store.episodes.sorted { $0.published < $1.published }
+        rows[0].placement = .current
+        for episode in rows[1...] { episode.placement = .queued }
+        store.persist()
+
+        XCTAssertEqual(store.queue.map(\.id), [rows[3].id, rows[2].id, rows[1].id])
+        store.enqueue(rows[3], first: true)
+        store.move(rows[3], by: -1)
+        XCTAssertFalse(store.queueUsesCustomOrder)
+        store.move(rows[1], by: -1)
+        XCTAssertTrue(store.queueUsesCustomOrder)
+        XCTAssertEqual(store.queue.map(\.id), [rows[3].id, rows[1].id, rows[2].id])
+        store.enqueue(rows[2], first: true)
+        XCTAssertEqual(store.queue.map(\.id), [rows[2].id, rows[3].id, rows[1].id])
+        let reloaded = try AppStore(context: ModelContext(store.context.container), defaults: defaults)
+        XCTAssertTrue(reloaded.queueUsesCustomOrder)
+        XCTAssertEqual(reloaded.queue.map(\.id), [rows[2].id, rows[3].id, rows[1].id])
+        reloaded.toggleSort(for: .queue)
+        XCTAssertFalse(reloaded.queueUsesCustomOrder)
+        XCTAssertEqual(reloaded.queue.map(\.id), [rows[1].id, rows[2].id, rows[3].id])
+        reloaded.completeCurrent()
+        XCTAssertEqual(reloaded.current?.id, rows[1].id)
+        reloaded.playback.stop()
+    }
+
+    func testContinuePlayingResetsLegacyPreferenceOnlyOnce() throws {
+        let defaults = testDefaults()
+        defaults.set(false, forKey: "playback.continuePlayingUpNext")
+        let store = try store(defaults: defaults)
+        XCTAssertTrue(store.continuePlayingUpNext)
+        store.continuePlayingUpNext = false
+        let reloaded = try AppStore(context: ModelContext(store.context.container), defaults: defaults)
+        XCTAssertFalse(reloaded.continuePlayingUpNext)
     }
     func testQueueAndSomedayDownloadWithoutAutoDownload() throws {
         let store = try store()

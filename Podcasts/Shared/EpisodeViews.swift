@@ -101,6 +101,130 @@ struct EpisodeRow: View {
     }
 }
 
+enum EpisodeSwipeSection: String, CaseIterable, Identifiable {
+    case queue, inbox, someday, library
+    var id: String { rawValue }
+    var title: LocalizedStringKey {
+        switch self {
+        case .queue: "Queue"
+        case .inbox: "Inbox"
+        case .someday: "Someday"
+        case .library: "Library"
+        }
+    }
+
+    var actions: [EpisodeAction] {
+        EpisodeAction.allCases.filter { action in
+            switch action {
+            case .goToPodcast: self != .library
+            case .download: self == .inbox || self == .library
+            case .moveToInbox: self != .inbox
+            default: true
+            }
+        }
+    }
+}
+
+enum EpisodeSwipeGesture: String, CaseIterable, Identifiable {
+    case longRight, shortRight, longLeft, shortLeft
+    var id: String { rawValue }
+    var title: LocalizedStringKey {
+        switch self {
+        case .longRight: "Long Swipe Right"
+        case .shortRight: "Short Swipe Right"
+        case .longLeft: "Long Swipe Left"
+        case .shortLeft: "Short Swipe Left"
+        }
+    }
+}
+
+enum EpisodeAction: String, CaseIterable, Identifiable {
+    case goToPodcast, download, play, playNext, playLast, archive, moveToInbox, moveToSomeday
+    case markUnplayed, markPlayed, generateChapters
+
+    var id: String { rawValue }
+    var title: LocalizedStringKey {
+        switch self {
+        case .goToPodcast: "Go to Podcast"
+        case .download: "Download"
+        case .play: "Play"
+        case .playNext: "Play Next"
+        case .playLast: "Play Last"
+        case .archive: "Archive"
+        case .moveToInbox: "Move to Inbox"
+        case .moveToSomeday: "Move to Someday"
+        case .markUnplayed: "Mark as Unplayed"
+        case .markPlayed: "Mark as Played"
+        case .generateChapters: "Generate or Regenerate Chapters"
+        }
+    }
+
+    func title(for episode: Episode) -> LocalizedStringKey {
+        if self == .generateChapters {
+            return episode.chapters.isEmpty ? "Generate Chapters" : "Regenerate Chapters"
+        }
+        return title
+    }
+
+    var systemImage: String {
+        switch self {
+        case .goToPodcast: "mic"
+        case .download: "arrow.down.circle"
+        case .play: "play.fill"
+        case .playNext: "text.line.first.and.arrowtriangle.forward"
+        case .playLast: "text.line.last.and.arrowtriangle.forward"
+        case .archive: "archivebox"
+        case .moveToInbox: "tray"
+        case .moveToSomeday: "tray.2"
+        case .markUnplayed: "circle"
+        case .markPlayed: "checkmark.circle"
+        case .generateChapters: "sparkles"
+        }
+    }
+
+    @MainActor func isVisible(for episode: Episode, inbox: Bool, canGoToPodcast: Bool) -> Bool {
+        switch self {
+        case .goToPodcast: canGoToPodcast
+        case .download: inbox
+        case .moveToInbox: !inbox
+        case .markUnplayed: episode.played
+        case .markPlayed: !episode.played
+        default: true
+        }
+    }
+
+    @MainActor func isEnabled(for episode: Episode) -> Bool {
+        switch self {
+        case .download: episode.localFilename == nil && episode.downloadState != "Downloading"
+        case .playNext, .playLast: episode.placement != .current
+        case .moveToSomeday: episode.placement != .someday
+        case .generateChapters: !episode.pendingGeneration
+        default: true
+        }
+    }
+
+    @MainActor func perform(_ episode: Episode, store: AppStore, inbox: Bool,
+                            onGoToPodcast: ((Podcast) -> Void)?) {
+        let podcast = store.podcast(for: episode)
+        guard isVisible(for: episode, inbox: inbox, canGoToPodcast: onGoToPodcast != nil && podcast != nil),
+              isEnabled(for: episode) else { return }
+        switch self {
+        case .goToPodcast:
+            if let podcast { onGoToPodcast?(podcast) }
+        case .download: store.download(episode)
+        case .play: store.play(episode)
+        case .playNext: store.enqueue(episode, first: true)
+        case .playLast: store.enqueue(episode, first: false)
+        case .archive: store.archive(episode)
+        case .moveToInbox: store.moveToInbox(episode)
+        case .moveToSomeday: store.moveToSomeday(episode)
+        case .markUnplayed: store.markUnplayed(episode)
+        case .markPlayed: store.archive(episode, played: true)
+        case .generateChapters: store.generate(episode)
+        }
+    }
+}
+
 struct EpisodeActions: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
@@ -108,31 +232,60 @@ struct EpisodeActions: View {
     var onGoToPodcast: ((Podcast) -> Void)?
 
     var body: some View {
-        if let onGoToPodcast, let podcast = store.podcast(for: episode) {
-            Button("Go to Podcast", systemImage: "mic") { onGoToPodcast(podcast) }
+        ForEach(EpisodeAction.allCases) { action in
+            if action.isVisible(for: episode, inbox: inbox,
+                                canGoToPodcast: onGoToPodcast != nil && store.podcast(for: episode) != nil) {
+                Button {
+                    action.perform(episode, store: store, inbox: inbox, onGoToPodcast: onGoToPodcast)
+                } label: {
+                    Label(action.title(for: episode), systemImage: action.systemImage)
+                }
+                .disabled(!action.isEnabled(for: episode))
+            }
         }
-        if inbox {
-            Button("Download", systemImage: "arrow.down.circle") { store.download(episode) }
-                .disabled(episode.localFilename != nil || episode.downloadState == "Downloading")
+    }
+}
+
+struct EpisodeSwipePair {
+    let long: EpisodeAction?
+    let short: EpisodeAction?
+    var allowsFullSwipe: Bool { long != nil }
+    var buttons: [EpisodeAction] { [long, short].compactMap { $0 } }
+}
+
+struct EpisodeSwipeActions: ViewModifier {
+    @Environment(AppStore.self) private var store
+    let episode: Episode
+    let section: EpisodeSwipeSection
+    let inbox: Bool
+    var onGoToPodcast: ((Podcast) -> Void)?
+
+    private func available(_ gesture: EpisodeSwipeGesture) -> EpisodeAction? {
+        guard let action = store.swipeAction(section: section, gesture: gesture),
+              action.isVisible(for: episode, inbox: inbox,
+                               canGoToPodcast: onGoToPodcast != nil && store.podcast(for: episode) != nil),
+              action.isEnabled(for: episode) else { return nil }
+        return action
+    }
+
+    private func button(_ action: EpisodeAction) -> some View {
+        Button {
+            action.perform(episode, store: store, inbox: inbox, onGoToPodcast: onGoToPodcast)
+        } label: {
+            Label(action.title(for: episode), systemImage: action.systemImage)
         }
-        Button("Play", systemImage: "play.fill") { store.play(episode) }
-        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { store.enqueue(episode, first: true) }
-            .disabled(episode.placement == .current)
-        Button("Play Last", systemImage: "text.line.last.and.arrowtriangle.forward") { store.enqueue(episode, first: false) }
-            .disabled(episode.placement == .current)
-        Button("Archive", systemImage: "archivebox") { store.archive(episode) }
-        if !inbox {
-            Button("Move to Inbox", systemImage: "tray") { store.moveToInbox(episode) }
-        }
-        Button("Move to Someday", systemImage: "tray.2") { store.moveToSomeday(episode) }
-            .disabled(episode.placement == .someday)
-        if episode.played {
-            Button("Mark as Unplayed", systemImage: "circle") { store.markUnplayed(episode) }
-        } else {
-            Button("Mark as Played", systemImage: "checkmark.circle") { store.archive(episode, played: true) }
-        }
-        Button(episode.chapters.isEmpty ? "Generate Chapters" : "Regenerate Chapters", systemImage: "sparkles") { store.generate(episode) }
-            .disabled(episode.pendingGeneration)
+    }
+
+    func body(content: Content) -> some View {
+        let right = EpisodeSwipePair(long: available(.longRight), short: available(.shortRight))
+        let left = EpisodeSwipePair(long: available(.longLeft), short: available(.shortLeft))
+        content
+            .swipeActions(edge: .leading, allowsFullSwipe: right.allowsFullSwipe) {
+                ForEach(Array(right.buttons.enumerated()), id: \.offset) { _, action in button(action) }
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: left.allowsFullSwipe) {
+                ForEach(Array(left.buttons.enumerated()), id: \.offset) { _, action in button(action) }
+            }
     }
 }
 

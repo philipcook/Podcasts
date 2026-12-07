@@ -5,6 +5,10 @@ import OSLog
 import SwiftUI
 import UIKit
 
+enum EpisodeList: String {
+    case queue, inbox, someday
+}
+
 @Observable @MainActor final class AppStore {
     let context: ModelContext
     @ObservationIgnored let container: ModelContainer
@@ -35,9 +39,16 @@ import UIKit
     private static let includedChapterKindsKey = "chapters.includedKinds"
     private static let rewindIntervalKey = "playback.rewindInterval"
     private static let forwardIntervalKey = "playback.forwardInterval"
-    private static let continuePlayingUpNextKey = "playback.continuePlayingUpNext"
+    private static let continuePlayingUpNextKey = "queue.continuePlaying"
+    private static let queueCustomOrderKey = "queue.customOrder"
     private static let automaticDownloadAnalysisKey = "chapters.automaticDownloadAnalysis"
+    private static let swipeActionsKey = "episode.swipeActions"
+    private(set) var swipeActions: [String: String]
     private(set) var includedChapterKinds: Set<ChapterKind>
+    private(set) var queueOldestFirst: Bool
+    private(set) var inboxOldestFirst: Bool
+    private(set) var somedayOldestFirst: Bool
+    private(set) var queueUsesCustomOrder: Bool
     var rewindInterval: PlaybackSkipInterval {
         didSet {
             guard rewindInterval != oldValue else { return }
@@ -82,25 +93,64 @@ import UIKit
     }
     func episode(withID id: UUID) -> Episode? { episodesByID[id] ?? episodes.first { $0.id == id } }
     var queue: [Episode] {
-        episodes.filter { $0.placement == .queued }.sorted {
+        let queued = episodes.filter { $0.placement == .queued }
+        guard queueUsesCustomOrder else { return sortedByPublication(queued, oldestFirst: queueOldestFirst) }
+        return queued.sorted {
             if $0.queueOrder != $1.queueOrder { return $0.queueOrder < $1.queueOrder }
             return $0.identity < $1.identity
         }
     }
     var inbox: [Episode] {
-        episodes.filter { !$0.played && ($0.placement == .history || $0.placement == .inbox) }
-            .sorted { $0.published > $1.published }
+        sortedByPublication(episodes.filter { !$0.played && ($0.placement == .history || $0.placement == .inbox) },
+                            oldestFirst: inboxOldestFirst)
     }
     var someday: [Episode] {
-        episodes.filter { $0.placement == .someday }.sorted {
-            if $0.published != $1.published { return $0.published > $1.published }
+        sortedByPublication(episodes.filter { $0.placement == .someday }, oldestFirst: somedayOldestFirst)
+    }
+
+    private func sortedByPublication(_ episodes: [Episode], oldestFirst: Bool) -> [Episode] {
+        episodes.sorted {
+            if $0.published != $1.published {
+                return oldestFirst ? $0.published < $1.published : $0.published > $1.published
+            }
             return $0.identity < $1.identity
         }
+    }
+
+    func toggleSort(for list: EpisodeList) {
+        let oldestFirst: Bool
+        switch list {
+        case .queue:
+            queueOldestFirst.toggle()
+            oldestFirst = queueOldestFirst
+            queueUsesCustomOrder = false
+            defaults.set(false, forKey: Self.queueCustomOrderKey)
+        case .inbox:
+            inboxOldestFirst.toggle()
+            oldestFirst = inboxOldestFirst
+        case .someday:
+            somedayOldestFirst.toggle()
+            oldestFirst = somedayOldestFirst
+        }
+        defaults.set(oldestFirst, forKey: "sort.\(list.rawValue).oldestFirst")
+        AppLog.ui.notice("Sort \(list.rawValue, privacy: .public) oldest first: \(oldestFirst, privacy: .public)")
+    }
+
+    private func useCustomQueueOrder() {
+        guard !queueUsesCustomOrder else { return }
+        queueUsesCustomOrder = true
+        defaults.set(true, forKey: Self.queueCustomOrderKey)
+        AppLog.library.notice("Queue switched to custom order")
     }
 
     init(context: ModelContext, defaults: UserDefaults = .standard) throws {
         self.context = context
         self.defaults = defaults
+        swipeActions = defaults.dictionary(forKey: Self.swipeActionsKey) as? [String: String] ?? [:]
+        queueOldestFirst = defaults.bool(forKey: "sort.queue.oldestFirst")
+        inboxOldestFirst = defaults.bool(forKey: "sort.inbox.oldestFirst")
+        somedayOldestFirst = defaults.bool(forKey: "sort.someday.oldestFirst")
+        queueUsesCustomOrder = defaults.bool(forKey: Self.queueCustomOrderKey)
         includedChapterKinds = Set((defaults.stringArray(forKey: Self.includedChapterKindsKey) ?? [])
             .compactMap(ChapterKind.init(rawValue:)))
         rewindInterval = PlaybackSkipInterval(rawValue: defaults.integer(forKey: Self.rewindIntervalKey)) ?? .thirty
@@ -137,6 +187,20 @@ import UIKit
         if context.hasChanges { persist() }
     }
     func podcast(for episode: Episode) -> Podcast? { podcasts.first { $0.id == episode.podcastID } }
+    func swipeAction(section: EpisodeSwipeSection, gesture: EpisodeSwipeGesture) -> EpisodeAction? {
+        guard let value = swipeActions["\(section.rawValue).\(gesture.rawValue)"],
+              let action = EpisodeAction(rawValue: value), section.actions.contains(action) else { return nil }
+        return action
+    }
+
+    func setSwipeAction(_ action: EpisodeAction?, section: EpisodeSwipeSection, gesture: EpisodeSwipeGesture) {
+        if let action, !section.actions.contains(action) { return }
+        let key = "\(section.rawValue).\(gesture.rawValue)"
+        guard swipeActions[key] != action?.rawValue else { return }
+        swipeActions[key] = action?.rawValue
+        defaults.set(swipeActions, forKey: Self.swipeActionsKey)
+        AppLog.ui.notice("Swipe action \(key, privacy: .public): \(action?.rawValue ?? "none", privacy: .public)")
+    }
     // Views observe only the version, so reading a cached count never mutates observed state mid-render.
     private var unplayedCountsVersion = 0
     @ObservationIgnored private var unplayedCounts: [UUID: Int]?
@@ -502,6 +566,7 @@ import UIKit
             movedToQueue = old
             let rest = queue.filter { $0.id != old.id && $0.id != episode.id }
             assignOrder([old] + rest)
+            useCustomQueueOrder()
         }
         if episode.played { episode.progress = 0 }
         currentEpisode = episode
@@ -517,12 +582,14 @@ import UIKit
         guard episode.placement != .current else { return }
         logger.notice("Queue \(first ? "next" : "last", privacy: .public): \(episode.title, privacy: .public)")
         let movedToQueue = episode.placement != .queued
-        var rest = queue.filter { $0.id != episode.id }
+        let original = queue
+        var rest = original.filter { $0.id != episode.id }
         episode.placement = .queued
         if episode.played { episode.progress = 0 }
         episode.played = false
         if first { rest.insert(episode, at: 0) } else { rest.append(episode) }
         assignOrder(rest)
+        if rest.map(\.id) != original.map(\.id) { useCustomQueueOrder() }
         persist()
         enforceRetention()
         if movedToQueue && episode.placement == .queued { download(episode) }
@@ -685,16 +752,21 @@ import UIKit
     }
     func reorder(from source: IndexSet, to destination: Int) {
         var reordered = queue
+        let original = reordered.map(\.id)
         reordered.move(fromOffsets: source, toOffset: destination)
+        guard reordered.map(\.id) != original else { return }
         assignOrder(reordered)
+        useCustomQueueOrder()
         persist()
     }
     func move(_ episode: Episode, by offset: Int) {
         var rows = queue
         guard let index = rows.firstIndex(where: { $0.id == episode.id }) else { return }
         let destination = min(rows.count - 1, max(0, index + offset))
+        guard index != destination else { return }
         rows.swapAt(index, destination)
         assignOrder(rows)
+        useCustomQueueOrder()
         persist()
     }
     private func assignOrder(_ episodes: [Episode]) {

@@ -21,7 +21,22 @@ import UserNotifications
             let configuration = ModelConfiguration(isStoredInMemoryOnly: testing)
             let container = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self), migrationPlan: LibraryMigration.self,
                                                configurations: configuration)
-            let library = try AppStore(context: container.mainContext)
+            #if DEBUG
+            let defaults: UserDefaults
+            if testing && ProcessInfo.processInfo.environment["UI_TEST_SWIPE_SETTINGS"] == "1" {
+                let suite = "org.philipcook.Podcasts.UITests.swipeSettings"
+                guard let testDefaults = UserDefaults(suiteName: suite) else {
+                    throw AppFailure.message("Unable to open UI test preferences.")
+                }
+                testDefaults.removePersistentDomain(forName: suite)
+                defaults = testDefaults
+            } else {
+                defaults = .standard
+            }
+            #else
+            let defaults = UserDefaults.standard
+            #endif
+            let library = try AppStore(context: container.mainContext, defaults: defaults)
             #if DEBUG
             if testing { try UITestFixtures.seed(library) }
             #endif
