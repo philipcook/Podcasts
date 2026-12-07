@@ -358,6 +358,7 @@ private actor RefreshLoader {
     func testCarPlayListsKeepLibraryOrderWithinVehicleLimits() throws {
         let store = try store()
         let podcast = Podcast(feedURL: "https://example.com/rss", title: "Show", publisher: "Publisher")
+        podcast.artworkURL = "https://example.com/artwork.jpg"
         store.context.insert(podcast)
         store.podcasts = [podcast]
         func episode(_ index: Int, placement: Placement, order: Int = 0) -> Episode {
@@ -381,6 +382,7 @@ private actor RefreshLoader {
         let lists = CarPlayEpisodeLists(store: store, playing: true, itemLimit: 2, sectionLimit: 2)
         XCTAssertEqual(lists.queue.map { $0.rows.map(\.id) }, [[current.id], [first.id]])
         XCTAssertEqual(lists.queue.first?.rows.first?.playing, true)
+        XCTAssertEqual(lists.queue.first?.rows.first?.artworkURL, "https://example.com/artwork.jpg")
         XCTAssertEqual(lists.upNext.flatMap(\.rows).map(\.id), [first.id, second.id])
         XCTAssertEqual(lists.inbox.flatMap(\.rows).map(\.id), [newest.id, older.id])
         XCTAssertEqual(lists.someday.flatMap(\.rows).map(\.id), [saved.id])
@@ -388,6 +390,22 @@ private actor RefreshLoader {
         let oneSection = CarPlayEpisodeLists(store: store, playing: false, itemLimit: 2, sectionLimit: 1)
         XCTAssertEqual(oneSection.queue.flatMap(\.rows).map(\.id), [current.id])
         XCTAssertEqual(oneSection.upNext, lists.upNext)
+    }
+
+    func testCarPlayChapterRowsKeepSkippedChaptersButCannotSeekWithoutMatchingAudio() throws {
+        let store = try store()
+        try UITestFixtures.seed(store)
+        let episode = try XCTUnwrap(store.current)
+        episode.chapters = [
+            Chapter(id: "intro", title: "", start: 0, end: 15, isAdvertisement: false, marker: .intro),
+            Chapter(id: "story", title: "Story", start: 15, end: 80, isAdvertisement: false)
+        ]
+        let chapters = CarPlayChapters(store: store, itemLimit: 2)
+        XCTAssertEqual(chapters.episodeID, episode.id)
+        XCTAssertEqual(chapters.rows.map(\.id), ["intro", "story"])
+        XCTAssertEqual(chapters.rows.map(\.included), [false, true])
+        XCTAssertFalse(chapters.canSeek)
+        XCTAssertEqual(CarPlayChapters(store: store, itemLimit: 1).rows.map(\.id), ["intro"])
     }
 
     func testPlaybackReportsInvalidSourceWithoutStarting() throws {

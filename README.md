@@ -9,6 +9,11 @@ Open `Podcasts.xcodeproj`, choose the shared **Podcasts** scheme, and select an 
 For a physical device, select your development team in Signing & Capabilities.
 The project uses Apple frameworks only; there are no third-party runtime dependencies.
 
+For a connected iPhone with Developer Mode enabled, run `scripts/install-release-testing.sh`
+to incrementally build and install the development-signed Release app without an archive or IPA.
+If multiple iPhones are connected, set `DEVICE` to the desired device's UDID. The build uses
+the project's signing settings and must be reinstalled when its provisioning profile expires.
+
 The app requires Apple Intelligence-capable hardware. If Intelligence is disabled or its model
 is still preparing, the app explains the condition and queues analysis until the model is ready.
 The simulator can exercise the interface and deterministic tests, but is not evidence of
@@ -203,14 +208,15 @@ Imported chapters keep their titles instead of being grouped into numbered segme
 CarPlay opens to **Queue**, with **Inbox** and **Someday** available alongside it. Select an
 episode to play it in Apple's **Now Playing**. CarPlay prefers a readable download, otherwise
 it streams through the same player as the iPhone. Both screens use the same queue, progress,
-and saved chapter skip rules. Connecting doesn't start playback. Manage subscriptions,
-downloads, queue order, and chapters on iPhone.
+and saved chapter skip rules. Episode rows display podcast artwork. Now Playing provides
+previous and next chapter, chapter browsing, and mark as played; chapter seeking requires
+the matching downloaded audio. Connecting doesn't start playback. Manage subscriptions,
+downloads, queue order, and chapter selections on iPhone.
 
-Normal iPhone builds don't include the CarPlay entitlement. To run the CarPlay interface,
-[request Apple's CarPlay Audio entitlement](https://developer.apple.com/contact/carplay/) for
-`org.philipcook.Podcasts`. After approval, enable **CarPlay Audio App** on that App ID, generate
-a matching development provisioning profile, and configure the iPhone build to use that
-profile and `com.apple.developer.carplay-audio` per
+The app's signing entitlements include `com.apple.developer.carplay-audio`. To run the
+CarPlay interface, [request Apple's CarPlay Audio entitlement](https://developer.apple.com/contact/carplay/)
+for `org.philipcook.Podcasts`. After approval, enable **CarPlay Audio App** on that App ID,
+generate a matching development provisioning profile, and configure the iPhone build to use it per
 [Apple's signing instructions](https://developer.apple.com/documentation/carplay/preparing-your-ios-app-for-carplay-development).
 With iOS 27 and later, install the signed build on a connected iPhone and open CarPlay
 Simulator from Xcode's Device Hub.

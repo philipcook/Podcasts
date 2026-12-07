@@ -2,11 +2,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-# Change this default, or set PROJECT_PATH when running the script for another app.
 readonly PROJECT_PATH="${PROJECT_PATH:-"$SCRIPT_DIR/../Podcasts.xcodeproj"}"
 readonly SCHEME="${SCHEME:-$(basename "$PROJECT_PATH" | sed -E 's/\.(xcodeproj|xcworkspace)$//')}"
-readonly CFGUTIL="${CFGUTIL:-/Applications/Apple Configurator.app/Contents/MacOS/cfgutil}"
 
 fail() {
     echo "Error: $*" >&2
@@ -19,83 +16,85 @@ case "$PROJECT_PATH" in
     *) fail "PROJECT_PATH must point to an .xcodeproj or .xcworkspace." ;;
 esac
 [[ -d "$PROJECT_PATH" ]] || fail "Project not found: $PROJECT_PATH"
-[[ -x "$CFGUTIL" ]] || fail "cfgutil not found at $CFGUTIL. Install Apple Configurator or set CFGUTIL."
 command -v xcodebuild >/dev/null || fail "xcodebuild not found; install and select Xcode."
+command -v python3 >/dev/null || fail "python3 not found; install and select Xcode."
 
 if [[ -n "${EXPORT_OPTIONS_PLIST:-}" ]]; then
-    [[ -f "$EXPORT_OPTIONS_PLIST" ]] || fail "Export options not found: $EXPORT_OPTIONS_PLIST"
-    method=$(/usr/libexec/PlistBuddy -c 'Print :method' "$EXPORT_OPTIONS_PLIST") || fail "Export options must specify a method."
-    [[ "$method" == "release-testing" || "$method" == "ad-hoc" ]] || fail "Export method must be release-testing."
-    destination=$(/usr/libexec/PlistBuddy -c 'Print :destination' "$EXPORT_OPTIONS_PLIST" 2>/dev/null || true)
-    [[ -z "$destination" || "$destination" == "export" ]] || fail "Export destination must be export."
+    fail "EXPORT_OPTIONS_PLIST is not used for direct builds. Unset it to continue."
 fi
 
-device_list="$(mktemp -t pheeds-devices.XXXXXXXX)"
-trap 'rm -f "$device_list"' EXIT
-"$CFGUTIL" --format plist list > "$device_list"
-devices=()
-index=0
-while ecid=$(/usr/libexec/PlistBuddy -c "Print :Devices:$index" "$device_list" 2>/dev/null); do
-    devices+=("$ecid")
-    index=$((index + 1))
-done
-(( ${#devices[@]} > 0 )) || fail "No devices found by Apple Configurator. Connect and trust your iPhone."
+device_list="$(mktemp -t podcasts-devices.XXXXXXXX)"
+build_settings="$(mktemp -t podcasts-settings.XXXXXXXX)"
+trap 'rm -f "$device_list" "$build_settings"' EXIT
 
-if [[ -z "${DEVICE_ECID:-}" ]]; then
-    if (( ${#devices[@]} == 1 )); then
-        DEVICE_ECID="${devices[0]}"
-    else
-        echo "Connected devices:"
-        "$CFGUTIL" list
-        [[ -t 0 ]] || fail "Set DEVICE_ECID when multiple devices are connected."
-        read -r -p "Device ECID to install on: " DEVICE_ECID
-    fi
-fi
-found=false
-for ecid in "${devices[@]}"; do
-    if [[ "$ecid" == "$DEVICE_ECID" ]]; then found=true; break; fi
-done
-[[ "$found" == true ]] || fail "Device ECID not found in Configurator's connected devices: $DEVICE_ECID"
+xcrun devicectl list devices --quiet --json-output "$device_list"
+device_id="$(python3 - "$device_list" "${DEVICE:-}" "${DEVICE_ECID:-}" <<'PY'
+import json
+import sys
 
-dist_directory="$SCRIPT_DIR/../dist"
-mkdir -p "$dist_directory"
-dist_directory="$(cd "$dist_directory" && pwd)"
-output_dir="$dist_directory/${SCHEME//\//-} $(date '+%Y-%m-%d %H-%M-%S')"
-mkdir "$output_dir" || fail "Output directory already exists: $output_dir"
-archive_path="$output_dir/App.xcarchive"
-export_path="$output_dir"
+with open(sys.argv[1]) as source:
+    devices = json.load(source)["result"]["devices"]
 
-if [[ -n "${EXPORT_OPTIONS_PLIST:-}" ]]; then
-    export_options="$EXPORT_OPTIONS_PLIST"
-else
-    export_options="$output_dir/ExportOptions.plist"
-    cat > "$export_options" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>destination</key><string>export</string>
-    <key>method</key><string>release-testing</string>
-    <key>signingStyle</key><string>automatic</string>
-    <key>stripSwiftSymbols</key><true/>
-    <key>thinning</key><string>&lt;none&gt;</string>
-</dict>
-</plist>
-PLIST
-fi
+available = []
+for device in devices:
+    properties = device.get("properties", {})
+    hardware = properties.get("hardware", {})
+    if (hardware.get("platform") == "iOS"
+            and hardware.get("reality") == "physical"
+            and properties.get("connection", {}).get("state") == "connected"):
+        available.append((hardware, properties.get("state", {}).get("name", "iPhone")))
 
-echo "Archiving $SCHEME to $archive_path"
-xcodebuild "$project_arg" "$PROJECT_PATH" -scheme "$SCHEME" \
-    -destination 'generic/platform=iOS' -archivePath "$archive_path" \
-    -allowProvisioningUpdates archive
+requested, ecid = sys.argv[2:]
+if requested and ecid:
+    sys.exit("Error: Set DEVICE or DEVICE_ECID, not both.")
+if ecid:
+    try:
+        ecid_value = int(ecid, 0)
+    except ValueError:
+        sys.exit("Error: DEVICE_ECID must be a decimal or 0x-prefixed ECID.")
+    available = [(hardware, name) for hardware, name in available
+                 if hardware.get("ecid") == ecid_value]
+elif requested:
+    available = [(hardware, name) for hardware, name in available
+                 if requested in (hardware.get("udid"), name)]
 
-echo "Exporting Release Testing IPA to $export_path"
-xcodebuild -exportArchive -archivePath "$archive_path" -exportPath "$export_path" \
-    -exportOptionsPlist "$export_options" -allowProvisioningUpdates
+if len(available) != 1:
+    if not available:
+        sys.exit("Error: No matching connected iPhone. Connect and trust your iPhone.")
+    print("Error: Multiple iPhones connected. Set DEVICE to a UDID:", file=sys.stderr)
+    for hardware, name in available:
+        print(f"  {name}: {hardware['udid']}", file=sys.stderr)
+    sys.exit(1)
+print(available[0][0]["udid"])
+PY
+)"
 
-shopt -s nullglob
-ipas=("$export_path"/*.ipa)
-(( ${#ipas[@]} == 1 )) || fail "Expected one IPA in $export_path; found ${#ipas[@]}."
-echo "Installing ${ipas[0]} on $DEVICE_ECID"
-"$CFGUTIL" --ecid "$DEVICE_ECID" install-app "${ipas[0]}"
-echo "Installed. Archive and IPA are in $output_dir"
+build_args=("$project_arg" "$PROJECT_PATH" -scheme "$SCHEME" -configuration Release
+    -destination "platform=iOS,id=$device_id" -allowProvisioningUpdates)
+
+xcodebuild "${build_args[@]}" -showBuildSettings -json > "$build_settings"
+app_path="$(python3 - "$build_settings" "$SCHEME" <<'PY'
+import json
+import os
+import sys
+
+with open(sys.argv[1]) as source:
+    targets = json.load(source)
+apps = [target for target in targets
+        if target["buildSettings"].get("PRODUCT_TYPE") == "com.apple.product-type.application"]
+matching = [target for target in apps if target.get("target") == sys.argv[2]]
+if len(matching) == 1:
+    apps = matching
+if len(apps) != 1:
+    sys.exit("Error: Could not identify a single application target in the scheme.")
+settings = apps[0]["buildSettings"]
+print(os.path.join(settings["TARGET_BUILD_DIR"], settings["FULL_PRODUCT_NAME"]))
+PY
+)"
+
+echo "Building $SCHEME (Release) for $device_id"
+xcodebuild "${build_args[@]}" build
+[[ -d "$app_path" ]] || fail "Built app not found: $app_path"
+echo "Installing $app_path on $device_id"
+xcrun devicectl device install app --device "$device_id" "$app_path"
+echo "Installed. No archive or IPA was created."

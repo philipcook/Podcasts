@@ -9,6 +9,8 @@ struct CarPlayEpisodeLists: Equatable {
         let title: String
         let show: String
         let playing: Bool
+        let artworkURL: String?
+        let refreshedArtworkID: ObjectIdentifier?
     }
 
     struct Section: Equatable {
@@ -23,8 +25,11 @@ struct CarPlayEpisodeLists: Equatable {
 
     @MainActor init(store: AppStore, playing: Bool, itemLimit: Int, sectionLimit: Int) {
         func row(for episode: Episode, playing: Bool = false) -> Row {
-            Row(id: episode.id, title: episode.title, show: store.podcast(for: episode)?.title ?? Branding.name,
-                playing: playing)
+            let podcast = store.podcast(for: episode)
+            let artworkURL = podcast?.artworkURL
+            let refreshed = artworkURL.flatMap { store.refreshedArtwork[$0] }
+            return Row(id: episode.id, title: episode.title, show: podcast?.title ?? Branding.name,
+                       playing: playing, artworkURL: artworkURL, refreshedArtworkID: refreshed.map(ObjectIdentifier.init))
         }
         func section(for episodes: [Episode], title: String? = nil, limit: Int) -> [Section] {
             let rows = episodes.prefix(limit).map { row(for: $0) }
@@ -45,7 +50,41 @@ struct CarPlayEpisodeLists: Equatable {
     }
 }
 
+struct CarPlayChapters: Equatable {
+    struct Row: Equatable {
+        let id: String
+        let title: String
+        let start: Double
+        let included: Bool
+    }
+
+    let episodeID: UUID?
+    let canSeek: Bool
+    let rows: [Row]
+
+    @MainActor init(store: AppStore, itemLimit: Int) {
+        guard let episode = store.current else {
+            episodeID = nil
+            canSeek = false
+            rows = []
+            return
+        }
+        episodeID = episode.id
+        canSeek = store.playback.canUseTimeline(for: episode)
+        rows = ChapterGroup.groups(for: episode.chapters).prefix(max(0, itemLimit)).map {
+            Row(id: $0.id, title: $0.displayTitle, start: $0.start, included: $0.isIncluded)
+        }
+    }
+}
+
 @MainActor final class CarPlayInterface: NSObject, CPNowPlayingTemplateObserver {
+    private struct Controls: Equatable {
+        let previous: Bool
+        let chapters: Bool
+        let markPlayed: Bool
+        let next: Bool
+    }
+
     private struct Selection {
         let id = UUID()
         let episodeID: UUID
@@ -64,6 +103,10 @@ struct CarPlayEpisodeLists: Equatable {
     private let inbox: CPListTemplate
     private let someday: CPListTemplate
     private let upNext: CPListTemplate
+    private let chapters: CPListTemplate
+    private var chapterButtons: [CPNowPlayingImageButton] = []
+    private var renderedControls: Controls?
+    private var renderedChapters: CarPlayChapters?
     private var rendered: CarPlayEpisodeLists?
     private var selection: Selection?
     private var selectionTimeout: Task<Void, Never>?
@@ -76,11 +119,14 @@ struct CarPlayEpisodeLists: Equatable {
         inbox = Self.list(title: "Inbox", icon: "tray", empty: "Inbox is Empty")
         someday = Self.list(title: "Someday", icon: "tray.2", empty: "No Saved Episodes")
         upNext = Self.list(title: "Up Next", empty: "No Upcoming Episodes")
+        chapters = Self.list(title: String(localized: "Chapters"), empty: String(localized: "No Chapters"))
         super.init()
         nowPlaying.isAlbumArtistButtonEnabled = false
         nowPlaying.upNextTitle = "Up Next"
         nowPlaying.add(self)
+        configureButtons()
         refresh()
+        observeControls()
         let root = CPTabBarTemplate(templates: [queue, inbox, someday])
         controller.setRootTemplate(root, animated: false, completion: Self.logTemplateResult)
     }
@@ -91,6 +137,8 @@ struct CarPlayEpisodeLists: Equatable {
         finish(.cancelled)
         nowPlaying.remove(self)
         nowPlaying.isUpNextButtonEnabled = false
+        nowPlaying.updateNowPlayingButtons([])
+        chapterButtons = []
     }
 
     nonisolated func nowPlayingTemplateUpNextButtonTapped(_ template: CPNowPlayingTemplate) {
@@ -114,15 +162,17 @@ struct CarPlayEpisodeLists: Equatable {
 
     private func refresh() {
         guard controller != nil else { return }
-        let lists = withObservationTracking {
+        let (lists, chapterList) = withObservationTracking {
             _ = store.playback.isStarting
             _ = store.playback.startFailed
-            return CarPlayEpisodeLists(store: store, playing: store.playback.hasStartedPlayback,
-                                       itemLimit: CPListTemplate.maximumItemCount, sectionLimit: CPListTemplate.maximumSectionCount)
+            return (CarPlayEpisodeLists(store: store, playing: store.playback.hasStartedPlayback,
+                                        itemLimit: CPListTemplate.maximumItemCount, sectionLimit: CPListTemplate.maximumSectionCount),
+                    CarPlayChapters(store: store, itemLimit: CPListTemplate.maximumItemCount))
         } onChange: { [weak self] in
             Task { @MainActor in self?.refresh() }
         }
         resolveSelection()
+        updateChapters(chapterList)
         // Keep the selected row in place while CarPlay displays its loading spinner.
         guard selection == nil else { return }
         update(queue, before: rendered?.queue, after: lists.queue)
@@ -137,7 +187,8 @@ struct CarPlayEpisodeLists: Equatable {
         guard before != after else { return }
         template.updateSections(after.map { section in
             let items = section.rows.map { row in
-                let item = CPListItem(text: row.title, detailText: row.show)
+                let item = CPListItem(text: row.title, detailText: row.show, image: artwork(for: row))
+                loadArtwork(for: row, into: item)
                 item.isPlaying = row.playing
                 item.handler = { [weak self] _, complete in
                     guard let self else { complete(); return }
@@ -147,6 +198,104 @@ struct CarPlayEpisodeLists: Equatable {
             }
             return CPListSection(items: items, header: section.title, sectionIndexTitle: nil)
         })
+    }
+
+    private func artwork(for row: CarPlayEpisodeLists.Row) -> UIImage? {
+        guard let raw = row.artworkURL, let url = URL(string: raw) else { return UIImage(systemName: "mic.fill") }
+        let size = artworkPixelSize
+        return store.refreshedArtwork[raw] ?? ArtworkCache.shared.cachedImage(for: url, pixelSize: size)
+            ?? UIImage(systemName: "mic.fill")
+    }
+
+    private var artworkPixelSize: Int {
+        let scale = controller?.carTraitCollection.displayScale ?? 2
+        return ArtworkCache.pixelSize(for: max(CPListItem.maximumImageSize.width, CPListItem.maximumImageSize.height),
+                                      scale: scale)
+    }
+
+    private func loadArtwork(for row: CarPlayEpisodeLists.Row, into item: CPListItem) {
+        guard let raw = row.artworkURL, let url = URL(string: raw),
+              store.refreshedArtwork[raw] == nil else { return }
+        let pixelSize = artworkPixelSize
+        guard ArtworkCache.shared.cachedImage(for: url, pixelSize: pixelSize) == nil else { return }
+        Task { [weak self, weak item] in
+            guard let image = await ArtworkCache.shared.image(for: url, pixelSize: pixelSize),
+                  let self, self.controller != nil, let item,
+                  let episode = self.store.episode(withID: row.id),
+                  self.store.podcast(for: episode)?.artworkURL == raw,
+                  self.store.refreshedArtwork[raw] == nil else { return }
+            item.setImage(image)
+        }
+    }
+
+    private func configureButtons() {
+        func button(_ symbol: String, action: @escaping (CarPlayInterface) -> Void) -> CPNowPlayingImageButton {
+            let image = UIImage(systemName: symbol) ?? UIImage()
+            return CPNowPlayingImageButton(image: image) { [weak self] _ in
+                guard let self, self.controller != nil else { return }
+                action(self)
+            }
+        }
+        chapterButtons = [
+            button("backward.end.fill") { $0.store.playback.previousChapter() },
+            button("list.bullet.rectangle") { $0.showChapters() },
+            button("checkmark.circle") { $0.markPlayed() },
+            button("forward.end.fill") { $0.store.playback.nextChapter() }
+        ]
+        nowPlaying.updateNowPlayingButtons(chapterButtons)
+    }
+
+    private func observeControls() {
+        guard controller != nil else { return }
+        let state = withObservationTracking {
+            Controls(previous: store.playback.canGoToPreviousChapter,
+                     chapters: store.current?.chapters.isEmpty == false,
+                     markPlayed: store.current != nil,
+                     next: store.playback.canGoToNextChapter)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeControls() }
+        }
+        guard chapterButtons.count == 4, renderedControls != state else { return }
+        renderedControls = state
+        chapterButtons[0].isEnabled = state.previous
+        chapterButtons[1].isEnabled = state.chapters
+        chapterButtons[2].isEnabled = state.markPlayed
+        chapterButtons[3].isEnabled = state.next
+    }
+
+    private func showChapters() {
+        guard let controller, controller.topTemplate !== chapters else { return }
+        AppLog.ui.notice("CarPlay chapters opened")
+        controller.pushTemplate(chapters, animated: true, completion: Self.logTemplateResult)
+    }
+
+    private func markPlayed() {
+        guard store.current != nil else { return }
+        AppLog.ui.notice("CarPlay mark current episode played")
+        store.completeCurrent()
+    }
+
+    private func updateChapters(_ snapshot: CarPlayChapters) {
+        guard renderedChapters != snapshot else { return }
+        renderedChapters = snapshot
+        let items = snapshot.rows.map { row in
+            let detail = snapshot.canSeek
+                ? (row.included ? TimeText.clock(row.start) : "\(TimeText.clock(row.start)) · \(String(localized: "Skipped"))")
+                : String(localized: "Unavailable for this audio")
+            let item = CPListItem(text: row.title, detailText: detail)
+            item.isEnabled = snapshot.canSeek
+            item.handler = { [weak self] _, complete in
+                defer { complete() }
+                guard let self, let episode = self.store.current, episode.id == snapshot.episodeID,
+                      self.store.playback.canUseTimeline(for: episode),
+                      let chapter = ChapterGroup.groups(for: episode.chapters).first(where: { $0.id == row.id }) else { return }
+                self.store.playback.seek(to: chapter, in: episode)
+                AppLog.ui.notice("CarPlay chapter selected")
+                self.controller?.popTemplate(animated: true, completion: Self.logTemplateResult)
+            }
+            return item
+        }
+        chapters.updateSections(items.isEmpty ? [] : [CPListSection(items: items)])
     }
 
     private func select(_ episodeID: UUID, complete: @escaping () -> Void) {
