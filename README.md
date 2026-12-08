@@ -31,7 +31,7 @@ in British English and **Analyze** in US English). Podcast content stays in its 
 | Tab | Behavior |
 | --- | --- |
 | Queue | Separate Now Playing and reorderable Up Next; rows show the podcast, episode title, publish date, and time left. Toolbar controls sort and whether playback continues. The Now Playing row fills as playback progresses. |
-| Inbox | Unplayed episodes outside Queue and Someday, including archived episodes; episode details, show notes, download and queue actions. |
+| Inbox | Unplayed episodes placed in Inbox; episode details, show notes, download and queue actions. |
 | Someday | Episodes saved for later, with the same context-menu actions as Queue. |
 | Library | Subscribed-show artwork grid; Search toolbar glyph opens Apple's public podcast search and validated direct HTTP(S) RSS subscriptions; podcast details with large centred artwork, publisher, expandable description, episode search and All/Unplayed/Played filters; per-podcast download/playback/retention settings. |
 | Settings | Playback preferences, **Swipe Actions**, subscription import/export, automatic chapter analysis, **Chapter Defaults**, **Chapters from Shortcut**, the chapter queue, **Shake to Debug**, and app version. |
@@ -70,8 +70,8 @@ Deselected chapters are not chapter-navigation targets.
 
 ### Episode lifecycle
 
-- Subscribing activates the latest existing episode; older unplayed feed episodes also appear in Inbox.
-- Newly discovered and archived unplayed episodes appear in Inbox unless they are in Queue, Now Playing, or Someday. Refresh preserves queue, Someday, archive, played, and progress state.
+- Subscribing adds existing feed episodes to Inbox.
+- Newly discovered episodes appear in Inbox. Refresh preserves queue, Someday, archive, played, and progress state.
 - Feed sync runs at most once per hour, including manual refresh, reopening, and background tasks.
   Attempts are remembered across launches, even if a feed fails. Concurrent refreshes share one job.
   Network/feed parsing and audio-file checks run off the UI thread; library updates are applied
@@ -83,14 +83,14 @@ Deselected chapters are not chapter-navigation targets.
   regardless of Auto Download, and follows the same analysis preference as other downloads.
   Saved episodes stay out of Inbox and Queue until moved or played, and are exempt from automatic
   inactivity and episode-limit archiving.
-- Archive removes an episode from the active queue and deletes its download, retaining metadata/progress. Unplayed archived episodes remain visible in Inbox.
+- Archive removes an episode from active lists and deletes its download, retaining metadata and progress in Library. Use Move to Inbox or Mark as Unplayed to restore it.
 - Mark as Played additionally sets its played status. Completion and Next Chapter from the final selected chapter mark played,
   delete local audio, and advance when Queue's **Continue Playing** is on (the default).
   Turn it off in the Queue toolbar to stop and leave the rest of the queue in place. The former
   Settings preference resets to on when upgrading; subsequent choices are remembered.
 - Inactivity uses last playback activity, or arrival if never played. Episode limits keep the newest
-  active Inbox/Up Next episodes. Archived unplayed episodes remain visible in Inbox but are not active
-  for retention or automatic downloads. Now Playing is excluded from both rules, including while paused.
+  active Inbox/Up Next episodes. Archived episodes are not active for retention or automatic downloads.
+  Now Playing is excluded from both rules, including while paused.
 - Defaults: Auto Download off; Skip First/Last zero; Inactive Episodes Never; Episode Limit No Limit.
 - Auto Download downloads newly received Inbox episodes for that podcast. Turning it on does not
   download episodes already in Inbox; moving an episode to Inbox also follows the setting.

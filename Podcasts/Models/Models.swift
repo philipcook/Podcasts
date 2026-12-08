@@ -14,6 +14,51 @@ enum HeadphoneControls: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum PodcastBackgroundStyle: String, CaseIterable, Identifiable {
+    case none, artwork, accent
+
+    var id: String { rawValue }
+}
+
+enum PodcastBackgroundSurface: String, CaseIterable, Identifiable {
+    case nowPlaying, episode, podcast, miniPlayer
+
+    var id: String { rawValue }
+}
+
+enum PodcastArtworkBackgroundSetting {
+    private static let legacyStyleKey = "appearance.backgroundStyle"
+    private static let legacySurfacesKey = "appearance.backgroundSurfaces"
+    private static let legacyArtworkKey = "appearance.podcastArtworkBackground"
+    private static let legacyDefaultSurfaces: Set<PodcastBackgroundSurface> = [.nowPlaying, .episode, .podcast]
+
+    static func key(for surface: PodcastBackgroundSurface) -> String {
+        "appearance.backgroundStyle.\(surface.rawValue)"
+    }
+
+    private static func surfaces(from rawValue: String) -> Set<PodcastBackgroundSurface> {
+        Set(rawValue.split(separator: ",").compactMap { PodcastBackgroundSurface(rawValue: String($0)) })
+    }
+
+    static func migrateLegacyValue(in defaults: UserDefaults) {
+        if defaults.object(forKey: legacyStyleKey) == nil,
+           let wasEnabled = defaults.object(forKey: legacyArtworkKey) as? Bool {
+            defaults.set((wasEnabled ? PodcastBackgroundStyle.artwork : .none).rawValue, forKey: legacyStyleKey)
+        }
+        guard let legacyStyle = defaults.string(forKey: legacyStyleKey)
+            .flatMap(PodcastBackgroundStyle.init(rawValue:)) else { return }
+        let selectedSurfaces = defaults.string(forKey: legacySurfacesKey)
+            .map(surfaces(from:)) ?? legacyDefaultSurfaces
+        for surface in PodcastBackgroundSurface.allCases where defaults.object(forKey: key(for: surface)) == nil {
+            let style = selectedSurfaces.contains(surface) ? legacyStyle : .none
+            defaults.set(style.rawValue, forKey: key(for: surface))
+        }
+        defaults.removeObject(forKey: legacyStyleKey)
+        defaults.removeObject(forKey: legacySurfacesKey)
+        defaults.removeObject(forKey: legacyArtworkKey)
+    }
+}
+
 enum PlaybackSkipInterval: Int, CaseIterable {
     case ten = 10, fifteen = 15, thirty = 30, fortyFive = 45, sixty = 60
 }

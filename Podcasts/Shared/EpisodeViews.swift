@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import WebKit
 
 struct PodcastArtwork: View {
@@ -27,12 +28,13 @@ struct PodcastArtwork: View {
             }
         }
         .task(id: key) {
-            guard let source, let key, loadedKey != key,
-                  ArtworkCache.shared.cachedImage(for: source, pixelSize: pixelSize) == nil else { return }
-            if let image = await ArtworkCache.shared.image(for: source, pixelSize: pixelSize) {
+            guard let source, let key, loadedKey != key else { return }
+            let image = await ArtworkCache.shared.image(for: source, pixelSize: pixelSize)
+            guard !Task.isCancelled else { return }
+            if let image {
                 loaded = image
                 loadedKey = key
-            } else if !Task.isCancelled {
+            } else {
                 failedKey = key
             }
         }
@@ -43,12 +45,173 @@ struct PodcastArtwork: View {
     }
 }
 
+struct PodcastArtworkBackground: View {
+    let url: String?
+    let surface: PodcastBackgroundSurface
+    private let artworkSize: CGFloat = 320
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage private var style: PodcastBackgroundStyle
+    @State private var accentColor = Color(uiColor: .systemBlue)
+
+    init(url: String?, surface: PodcastBackgroundSurface) {
+        self.url = url
+        self.surface = surface
+        _style = AppStorage(
+            wrappedValue: .none,
+            PodcastArtworkBackgroundSetting.key(for: surface)
+        )
+    }
+
+    private var accentTaskID: AccentTaskID {
+        AccentTaskID(
+            style: style,
+            url: url,
+            artworkID: url.flatMap { store.refreshedArtwork[$0] }.map(ObjectIdentifier.init)
+        )
+    }
+
+    var body: some View {
+        Group {
+            if style == .none {
+                EmptyView()
+            } else {
+                switch style {
+                case .none:
+                    EmptyView()
+                case .artwork:
+                    GeometryReader { geometry in
+                        let scale = max(geometry.size.width, geometry.size.height) / artworkSize * 1.2
+                        PodcastArtwork(url: url, size: artworkSize)
+                            .scaleEffect(scale)
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .blur(radius: 36)
+                            .overlay(.black.opacity(0.28))
+                            .clipped()
+                    }
+                case .accent:
+                    accentColor
+                        .overlay {
+                            LinearGradient(
+                                colors: [
+                                    .white.opacity(colorScheme == .dark ? 0.10 : 0.45),
+                                    .clear,
+                                    .black.opacity(colorScheme == .dark ? 0.20 : 0.06)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        }
+                        .task(id: accentTaskID) {
+                            await loadAccentColor()
+                        }
+                }
+            }
+        }
+        .ignoresSafeArea(edges: surface == .miniPlayer ? [] : .all)
+        .accessibilityHidden(true)
+    }
+
+    private func loadAccentColor() async {
+        accentColor = Color(uiColor: .systemBlue)
+        guard let url, let source = URL(string: url) else { return }
+        let image: UIImage?
+        if let refreshed = store.refreshedArtwork[url] {
+            image = refreshed
+        } else {
+            image = await ArtworkCache.shared.image(for: source, pixelSize: 256)
+        }
+        guard !Task.isCancelled, let image, let color = ArtworkAccent.backgroundColor(from: image) else { return }
+        accentColor = Color(uiColor: color)
+    }
+
+    private struct AccentTaskID: Hashable {
+        let style: PodcastBackgroundStyle
+        let url: String?
+        let artworkID: ObjectIdentifier?
+    }
+}
+
+enum ArtworkAccent {
+    static func color(from image: UIImage) -> UIColor? {
+        color(from: image, saturation: 0.78, lightBrightness: 0.62, darkBrightness: 0.82)
+    }
+
+    static func backgroundColor(from image: UIImage) -> UIColor? {
+        color(from: image, saturation: 0.2, lightBrightness: 0.95, darkBrightness: 0.18)
+    }
+
+    private static func color(
+        from image: UIImage,
+        saturation outputSaturation: CGFloat,
+        lightBrightness: CGFloat,
+        darkBrightness: CGFloat
+    ) -> UIColor? {
+        guard let source = image.cgImage else { return nil }
+        let width = 32
+        let height = 32
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let rendered = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard rendered else { return nil }
+
+        var weights = [CGFloat](repeating: 0, count: 24)
+        var hueX = [CGFloat](repeating: 0, count: 24)
+        var hueY = [CGFloat](repeating: 0, count: 24)
+        for offset in stride(from: 0, to: pixels.count, by: 4) {
+            let alpha = CGFloat(pixels[offset + 3]) / 255
+            guard alpha > 0.5 else { continue }
+            let color = UIColor(
+                red: CGFloat(pixels[offset]) / 255 / alpha,
+                green: CGFloat(pixels[offset + 1]) / 255 / alpha,
+                blue: CGFloat(pixels[offset + 2]) / 255 / alpha,
+                alpha: 1
+            )
+            var hue: CGFloat = 0
+            var saturation: CGFloat = 0
+            var brightness: CGFloat = 0
+            color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
+            guard saturation > 0.25, brightness > 0.18, brightness < 0.92 else { continue }
+            let bucket = min(23, Int(hue * 24))
+            weights[bucket] += saturation
+            hueX[bucket] += cos(hue * 2 * .pi) * saturation
+            hueY[bucket] += sin(hue * 2 * .pi) * saturation
+        }
+        guard let bucket = weights.indices.max(by: { weights[$0] < weights[$1] }),
+              weights[bucket] > 0 else { return nil }
+        let hue = atan2(hueY[bucket], hueX[bucket]) / (2 * .pi)
+        let normalizedHue = hue < 0 ? hue + 1 : hue
+        return UIColor { traits in
+            UIColor(
+                hue: normalizedHue,
+                saturation: outputSaturation,
+                brightness: traits.userInterfaceStyle == .dark ? darkBrightness : lightBrightness,
+                alpha: 1
+            )
+        }
+    }
+}
+
 struct EpisodeRow: View {
     enum Style { case compact, inbox, queue }
-    static let listInsets = EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16)
 
     @Environment(AppStore.self) private var store
-    @ScaledMetric(relativeTo: .headline) private var textHeight: CGFloat = 104
+    @ScaledMetric(relativeTo: .headline) private var headlineFontSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .subheadline) private var subheadlineFontSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .caption) private var captionFontSize: CGFloat = 12
+    @ScaledMetric(relativeTo: .caption2) private var caption2FontSize: CGFloat = 11
+    @AppStorage(EpisodeRowTextSizeSetting.key) private var textScale = EpisodeRowTextSizeSetting.defaultValue
     let episode: Episode
     var style: Style = .compact
     var showsArtwork = true
@@ -59,13 +222,13 @@ struct EpisodeRow: View {
             if showsArtwork { PodcastArtwork(url: podcast?.artworkURL, size: 56) }
             VStack(alignment: .leading, spacing: 4) {
                 if style == .compact {
-                    Text(episode.title).font(.headline).lineLimit(2).truncationMode(.tail)
-                    Text(TimeText.remaining(episode)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                    Text(podcast?.title ?? "Podcast").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(episode.title).font(rowFont(headlineFontSize, weight: .semibold)).lineLimit(2).truncationMode(.tail)
+                    Text(TimeText.remaining(episode)).font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(podcast?.title ?? "Podcast").font(rowFont(captionFontSize)).foregroundStyle(.secondary).lineLimit(1)
                 } else {
-                    Text(podcast?.title ?? "Podcast").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                    Text(episode.title).font(.headline.bold()).lineLimit(2).truncationMode(.tail)
-                    Text(metadata).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(podcast?.title ?? "Podcast").font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(episode.title).font(rowFont(headlineFontSize, weight: .bold)).lineLimit(2).truncationMode(.tail)
+                    Text(metadata).font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if style == .compact &&
                     (episode.downloadState == "Downloading" || episode.localFilename != nil || episode.placement == .history) {
@@ -73,20 +236,22 @@ struct EpisodeRow: View {
                         if episode.downloadState == "Downloading" {
                             ProgressView(value: episode.downloadProgress).accessibilityLabel("Downloading")
                         } else if episode.localFilename != nil {
-                            Label("Downloaded", systemImage: "arrow.down.circle.fill").font(.caption2).foregroundStyle(.secondary)
+                            Label("Downloaded", systemImage: "arrow.down.circle.fill").font(rowFont(caption2FontSize)).foregroundStyle(.secondary)
                         }
                         if episode.placement == .history {
-                            Text(episode.played ? "Played" : "Archived").font(.caption).foregroundStyle(.secondary)
+                            Text(episode.played ? "Played" : "Archived").font(rowFont(captionFontSize)).foregroundStyle(.secondary)
                         }
                     }
                     .lineLimit(1)
                 }
             }
-            .frame(height: textHeight, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 4)
         .contentShape(Rectangle())
+    }
+
+    private func rowFont(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: size * textScale, weight: weight)
     }
 
     private var metadata: String {
@@ -99,6 +264,12 @@ struct EpisodeRow: View {
         }
         return "\(published) • \(duration)"
     }
+}
+
+enum EpisodeRowTextSizeSetting {
+    static let key = "appearance.episodeRowTextSize"
+    static let range: ClosedRange<Double> = 0.75...1.5
+    static let defaultValue = 1.0
 }
 
 enum EpisodeSwipeSection: String, CaseIterable, Identifiable {
@@ -175,7 +346,7 @@ enum EpisodeAction: String, CaseIterable, Identifiable {
         case .playLast: "text.line.last.and.arrowtriangle.forward"
         case .archive: "archivebox"
         case .moveToInbox: "tray"
-        case .moveToSomeday: "tray.2"
+        case .moveToSomeday: "calendar.badge.clock"
         case .markUnplayed: "circle"
         case .markPlayed: "checkmark.circle"
         case .generateChapters: "sparkles"
@@ -389,7 +560,7 @@ struct ChapterSelectionRow: View {
             if progress > 0 {
                 GeometryReader { geometry in
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(Color.accentColor.opacity(0.16))
+                       .fill(store.backgroundAccentColor)
                         .frame(width: geometry.size.width * progress)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -470,7 +641,7 @@ struct EpisodeDetail: View {
                 }.font(.subheadline).foregroundStyle(.secondary)
                 HStack {
                     Button("Play", systemImage: "play.fill") { store.play(episode) }.buttonStyle(.borderedProminent)
-                    Menu { EpisodeActions(episode: episode, inbox: episode.placement == .history || episode.placement == .inbox) }
+                    Menu { EpisodeActions(episode: episode, inbox: episode.placement == .inbox) }
                         label: { Image(systemName: "ellipsis.circle").font(.title) }
                         .accessibilityLabel("Episode actions")
                 }
@@ -502,6 +673,9 @@ struct EpisodeDetail: View {
                 Text("Show Notes").font(.headline)
                 ShowNotes(html: episode.notes).frame(minHeight: 300)
             }.padding()
+        }
+        .background {
+            PodcastArtworkBackground(url: store.podcast(for: episode)?.artworkURL, surface: .episode)
         }
         .navigationTitle("Episode")
         .navigationBarTitleDisplayMode(.inline)

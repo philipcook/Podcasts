@@ -20,6 +20,7 @@ enum EpisodeList: String {
     var showPlayer = false { didSet { if showPlayer != oldValue { AppLog.ui.notice("Player sheet \(self.showPlayer ? "opened" : "closed", privacy: .public)") } } }
     var selectedTab = 0 { didSet { if selectedTab != oldValue { AppLog.ui.notice("Selected tab \(self.selectedTab)") } } }
     var accentColor = Color(uiColor: .systemBlue)
+    var backgroundAccentColor = Color(uiColor: .systemBackground)
     var refreshedArtwork: [String: UIImage] = [:]
     @ObservationIgnored lazy var downloads = DownloadManager(store: self)
     @ObservationIgnored lazy var playback = PlaybackController(store: self)
@@ -101,7 +102,7 @@ enum EpisodeList: String {
         }
     }
     var inbox: [Episode] {
-        sortedByPublication(episodes.filter { !$0.played && ($0.placement == .history || $0.placement == .inbox) },
+        sortedByPublication(episodes.filter { !$0.played && $0.placement == .inbox },
                             oldestFirst: inboxOldestFirst)
     }
     var someday: [Episode] {
@@ -264,7 +265,7 @@ enum EpisodeList: String {
                               artworkURL: feed.artworkURL, catalogID: catalogID, language: feed.language)
         context.insert(podcast)
         podcasts.append(podcast)
-        merge(feed, into: podcast, initial: true)
+        merge(feed, into: podcast)
         try save()
         logger.notice("Subscribed \(feed.title, privacy: .public) <\(feed.url, privacy: .public)>")
     }
@@ -337,12 +338,11 @@ enum EpisodeList: String {
 
         return OPMLImportSummary(imported: imported, skipped: skipped, failures: failures)
     }
-    private func merge(_ feed: PodcastFeed, into podcast: Podcast, initial: Bool) {
+    private func merge(_ feed: PodcastFeed, into podcast: Podcast) {
         var index = Dictionary(episodes.map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first })
         updatePodcast(feed, podcast: podcast)
-        let latest = feed.episodes.first?.key
         for item in feed.episodes {
-            _ = merge(item, into: podcast, initial: initial, latest: latest, index: &index)
+            _ = merge(item, into: podcast, index: &index)
         }
     }
     private func updatePodcast(_ feed: PodcastFeed, podcast: Podcast) {
@@ -357,8 +357,7 @@ enum EpisodeList: String {
         podcast.lastRefreshed = .now
     }
     @discardableResult
-    private func merge(_ item: FeedEpisode, into podcast: Podcast, initial: Bool, latest: String?,
-                       index: inout [String: Episode]) -> Episode? {
+    private func merge(_ item: FeedEpisode, into podcast: Podcast, index: inout [String: Episode]) -> Episode? {
         let identity = podcast.id.uuidString + "|" + item.key
         if let episode = index[identity] {
             if episode.enclosureURL != item.enclosureURL {
@@ -377,7 +376,7 @@ enum EpisodeList: String {
                                   enclosureURL: item.enclosureURL, published: item.published,
                                   duration: item.duration, notes: item.notes)
             episode.fileSize = item.fileSize
-            episode.placement = !initial || item.key == latest ? .inbox : .history
+            episode.placement = .inbox
             context.insert(episode)
             episodes.append(episode)
             episodesByID[episode.id] = episode
@@ -470,7 +469,7 @@ enum EpisodeList: String {
             updatePodcast(feed, podcast: podcast)
             var batchStart = ContinuousClock.now
             for (offset, item) in feed.episodes.enumerated() {
-                if let episode = merge(item, into: podcast, initial: false, latest: nil, index: &index),
+                if let episode = merge(item, into: podcast, index: &index),
                    podcast.autoDownload {
                     receivedForDownload.append(episode.id)
                 }
@@ -628,6 +627,12 @@ enum EpisodeList: String {
     }
 
     func markUnplayed(_ episode: Episode) {
+        logger.notice("Mark unplayed: \(episode.title, privacy: .public)")
+        if episode.placement == .history {
+            episode.progress = 0
+            moveToInbox(episode)
+            return
+        }
         episode.played = false
         episode.progress = 0
         persist()
@@ -653,6 +658,7 @@ enum EpisodeList: String {
             accentArtworkTask?.cancel()
             accentArtworkKey = nil
             accentColor = Color(uiColor: .systemBlue)
+            backgroundAccentColor = Color(uiColor: .systemBackground)
             return
         }
 
@@ -662,6 +668,7 @@ enum EpisodeList: String {
         accentArtworkTask?.cancel()
         accentArtworkKey = key
         accentColor = Color(uiColor: .systemBlue)
+        backgroundAccentColor = Color(uiColor: .systemBackground)
         accentArtworkTask = Task { [weak self] in
             do {
                 guard let image = await ArtworkCache.shared.image(for: url, pixelSize: 256) else {
@@ -669,9 +676,11 @@ enum EpisodeList: String {
                 }
                 try Task.checkCancellation()
                 guard let color = ArtworkAccent.color(from: image),
+                      let backgroundColor = ArtworkAccent.backgroundColor(from: image),
                       let self,
                       self.accentArtworkKey == key else { return }
                 self.accentColor = Color(uiColor: color)
+                self.backgroundAccentColor = Color(uiColor: backgroundColor)
             } catch is CancellationError {
             } catch {
                 self?.logger.error("Artwork accent color: \(error.localizedDescription, privacy: .public)")
@@ -686,63 +695,6 @@ enum EpisodeList: String {
         removeAudio(episode)
     }
 
-    private enum ArtworkAccent {
-        static func color(from image: UIImage) -> UIColor? {
-            guard let source = image.cgImage else { return nil }
-            let width = 32
-            let height = 32
-            var pixels = [UInt8](repeating: 0, count: width * height * 4)
-            let rendered = pixels.withUnsafeMutableBytes { buffer -> Bool in
-                guard let context = CGContext(
-                    data: buffer.baseAddress,
-                    width: width,
-                    height: height,
-                    bitsPerComponent: 8,
-                    bytesPerRow: width * 4,
-                    space: CGColorSpaceCreateDeviceRGB(),
-                    bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
-                ) else { return false }
-                context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
-                return true
-            }
-            guard rendered else { return nil }
-
-            var weights = [CGFloat](repeating: 0, count: 24)
-            var hueX = [CGFloat](repeating: 0, count: 24)
-            var hueY = [CGFloat](repeating: 0, count: 24)
-            for offset in stride(from: 0, to: pixels.count, by: 4) {
-                let alpha = CGFloat(pixels[offset + 3]) / 255
-                guard alpha > 0.5 else { continue }
-                let color = UIColor(
-                    red: CGFloat(pixels[offset]) / 255 / alpha,
-                    green: CGFloat(pixels[offset + 1]) / 255 / alpha,
-                    blue: CGFloat(pixels[offset + 2]) / 255 / alpha,
-                    alpha: 1
-                )
-                var hue: CGFloat = 0
-                var saturation: CGFloat = 0
-                var brightness: CGFloat = 0
-                color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
-                guard saturation > 0.25, brightness > 0.18, brightness < 0.92 else { continue }
-                let bucket = min(23, Int(hue * 24))
-                weights[bucket] += saturation
-                hueX[bucket] += cos(hue * 2 * .pi) * saturation
-                hueY[bucket] += sin(hue * 2 * .pi) * saturation
-            }
-            guard let bucket = weights.indices.max(by: { weights[$0] < weights[$1] }),
-                  weights[bucket] > 0 else { return nil }
-            let hue = atan2(hueY[bucket], hueX[bucket]) / (2 * .pi)
-            let normalizedHue = hue < 0 ? hue + 1 : hue
-            return UIColor { traits in
-                UIColor(
-                    hue: normalizedHue,
-                    saturation: 0.78,
-                    brightness: traits.userInterfaceStyle == .dark ? 0.82 : 0.62,
-                    alpha: 1
-                )
-            }
-        }
-    }
     func completeCurrent() {
         guard let current else { return }
         let next = continuePlayingUpNext ? queue.first : nil

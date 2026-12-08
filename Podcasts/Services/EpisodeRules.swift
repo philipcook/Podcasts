@@ -32,16 +32,27 @@ enum EpisodeRules {
         return min(position, completionBoundary(duration: duration, skipLast: skipLast))
     }
 
-    static func excludedChapter(at time: Double, chapters: [Chapter], bypassIDs: Set<String>,
-                                transcript: [TranscriptSegment] = []) -> Chapter? {
-        guard var chapter = chapters.first(where: {
-            !bypassIDs.contains($0.id) && time >= $0.start && time < $0.end && !$0.isIncluded
-        }) else { return nil }
-        if chapter.kind == .content {
-            guard let speech = transcript.first(where: { time >= $0.start && time < $0.end }) else { return nil }
-            chapter.end = min(chapter.end, speech.end)
-        }
-        return chapter
+    struct ChapterSkip {
+        let chapter: Chapter
+        /// Start of the next selected chapter, or nil when no selected chapter follows and the episode is complete.
+        let target: Double?
+    }
+
+    /// Skips from a deselected chapter straight to the start of the next selected (or replayed) chapter,
+    /// passing over any further deselected chapters and gaps in one seek.
+    static func chapterSkip(at time: Double, chapters: [Chapter], bypassIDs: Set<String>) -> ChapterSkip? {
+        guard time.isFinite else { return nil }
+        func plays(_ chapter: Chapter) -> Bool { chapter.isIncluded || bypassIDs.contains(chapter.id) }
+        func contains(_ chapter: Chapter) -> Bool { chapter.start <= time && time < chapter.end }
+        guard !chapters.contains(where: { plays($0) && contains($0) }),
+              let chapter = chapters.first(where: { !plays($0) && contains($0) }) else { return nil }
+        let next = chapters.filter { plays($0) && $0.start > time }.min { $0.start < $1.start }
+        return ChapterSkip(chapter: chapter, target: next?.start)
+    }
+
+    /// Chapter start times at which playback must leave a deselected chapter.
+    static func skipBoundaries(chapters: [Chapter]) -> [Double] {
+        Array(Set(chapters.filter { !$0.isIncluded && $0.end - $0.start > 0.05 }.map(\.start))).sorted()
     }
 
     static func previousChapter(at time: Double, chapters: [Chapter]) -> ChapterGroup? {

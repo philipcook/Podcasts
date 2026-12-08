@@ -18,7 +18,7 @@ struct RootView: View {
                 TabView(selection: $store.selectedTab) {
                     Tab("Queue", systemImage: "text.line.first.and.arrowtriangle.forward", value: 0) { withMiniPlayer(QueueView()) }
                     Tab("Inbox", systemImage: "tray", value: 1) { withMiniPlayer(InboxView()) }
-                    Tab("Someday", systemImage: "tray.2", value: 2) { withMiniPlayer(SomedayView()) }
+                    Tab("Someday", systemImage: "calendar.badge.clock", value: 2) { withMiniPlayer(SomedayView()) }
                     Tab("Library", systemImage: "books.vertical", value: 3) { withMiniPlayer(LibraryView()) }
                     Tab("Settings", systemImage: "gearshape", value: 4) { withMiniPlayer(SettingsView()) }
                 }
@@ -224,7 +224,7 @@ struct SomedayView: View {
             .listRowSpacing(8)
             .overlay {
                 if store.someday.isEmpty {
-                    ContentUnavailableView("Someday Is Empty", systemImage: "tray.2",
+                    ContentUnavailableView("Someday Is Empty", systemImage: "calendar.badge.clock",
                                            description: Text("Move episodes here to save them for later."))
                 }
             }
@@ -291,8 +291,7 @@ private struct InboxEpisodeActionGlyph: View {
 
 private extension View {
     func episodeListRow(currentEpisode: Episode? = nil) -> some View {
-        listRowInsets(EpisodeRow.listInsets)
-            .listRowSeparator(.hidden)
+        listRowSeparator(.hidden)
             .listRowBackground(EpisodeListRowBackground(currentEpisode: currentEpisode))
     }
 }
@@ -308,7 +307,7 @@ private struct EpisodeListRowBackground: View {
                 if let currentEpisode, let fraction = store.playback.progress(for: currentEpisode)?.fraction, fraction > 0 {
                     GeometryReader { geometry in
                         RoundedRectangle(cornerRadius: 6)
-                            .fill(Color.accentColor.opacity(0.16))
+                            .fill(store.backgroundAccentColor)
                             .frame(width: geometry.size.width * fraction)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }

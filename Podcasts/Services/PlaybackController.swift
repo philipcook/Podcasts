@@ -16,6 +16,8 @@ import UIKit
     @ObservationIgnored private weak var store: AppStore?
     @ObservationIgnored private let player = AVPlayer()
     @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var skipBoundaryObserver: Any?
+    @ObservationIgnored private var skipBoundaryTimes: [Double] = []
     @ObservationIgnored private var statusObserver: NSKeyValueObservation?
     @ObservationIgnored private var playbackObserver: NSKeyValueObservation?
     @ObservationIgnored private var notifications: [NSObjectProtocol] = []
@@ -48,6 +50,7 @@ import UIKit
     }
     deinit {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
+        if let skipBoundaryObserver { player.removeTimeObserver(skipBoundaryObserver) }
         notifications.forEach(NotificationCenter.default.removeObserver)
         loadTask?.cancel()
     }
@@ -120,6 +123,7 @@ import UIKit
                 AppLog.playback.notice("Ready at \(Int(initial))s of \(Int(self.duration))s")
                 store?.persist()
                 updateNowPlaying()
+                updateSkipBoundaries(for: episode)
                 if playWhenReady { resume() }
                 await updateArtwork(episode)
             } catch is CancellationError { }
@@ -194,6 +198,7 @@ import UIKit
         loading = false
         seekInProgress = false
         statusObserver = nil
+        updateSkipBoundaries(for: nil)
         player.replaceCurrentItem(with: nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
@@ -269,6 +274,7 @@ import UIKit
         guard !loading, !seekInProgress, let loadedID, let episode = store?.current, episode.id == loadedID,
               seconds.isFinite else { return }
         position = max(0, seconds)
+        updateSkipBoundaries(for: episode)
         if let replayEnd, position >= replayEnd {
             replayIDs.removeAll()
             self.replayEnd = nil
@@ -280,16 +286,42 @@ import UIKit
             store?.completeCurrent()
             return
         }
-        if canUseTimeline(for: episode),
-           let chapter = EpisodeRules.excludedChapter(at: position, chapters: episode.chapters,
-                                                      bypassIDs: replayIDs,
-                                                      transcript: episode.savedTranscriptMediaID == episode.analysisMediaID
-                                                        ? episode.savedTranscript : []) {
-            AppLog.playback.notice("Auto-skip \(chapter.title, privacy: .public) (\(String(describing: chapter.kind), privacy: .public))")
-            seek(chapter.end)
-            return
-        }
+        if skipDeselectedChapter(in: episode) { return }
         if abs(position - lastSaved) >= 5 { saveProgress(); updateNowPlaying() }
+    }
+    private func skipBoundaryReached() {
+        guard !loading, !seekInProgress, let loadedID, let episode = store?.current, episode.id == loadedID else { return }
+        let seconds = player.currentTime().seconds
+        guard seconds.isFinite else { return }
+        position = max(0, seconds)
+        skipDeselectedChapter(in: episode)
+    }
+    @discardableResult private func skipDeselectedChapter(in episode: Episode) -> Bool {
+        guard playing, canUseTimeline(for: episode),
+              let skip = EpisodeRules.chapterSkip(at: position, chapters: episode.chapters, bypassIDs: replayIDs)
+        else { return false }
+        let end = EpisodeRules.completionBoundary(duration: duration, skipLast: store?.podcast(for: episode)?.skipLast ?? 0)
+        if let target = skip.target, duration <= 0 || target < end {
+            AppLog.playback.notice("Auto-skip \(skip.chapter.displayTitle, privacy: .public) (\(String(describing: skip.chapter.kind), privacy: .public)) → \(Int(target))s")
+            seek(target)
+        } else {
+            AppLog.playback.notice("Auto-skip \(skip.chapter.displayTitle, privacy: .public) (\(String(describing: skip.chapter.kind), privacy: .public)) completes episode")
+            store?.completeCurrent()
+        }
+        return true
+    }
+    private func updateSkipBoundaries(for episode: Episode?) {
+        let times = episode.map { canUseTimeline(for: $0) ? EpisodeRules.skipBoundaries(chapters: $0.chapters) : [] } ?? []
+        guard times != skipBoundaryTimes else { return }
+        if let skipBoundaryObserver { player.removeTimeObserver(skipBoundaryObserver) }
+        skipBoundaryObserver = nil
+        skipBoundaryTimes = times
+        guard !times.isEmpty else { return }
+        skipBoundaryObserver = player.addBoundaryTimeObserver(
+            forTimes: times.map { NSValue(time: CMTime(seconds: $0, preferredTimescale: 600)) }, queue: .main) {
+            [weak self] in
+            Task { @MainActor in self?.skipBoundaryReached() }
+        }
     }
     private func saveProgress() {
         guard let current = store?.current, current.id == loadedID else { return }

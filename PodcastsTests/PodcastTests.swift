@@ -375,7 +375,7 @@ private actor RefreshLoader {
         let second = episode(2, placement: .queued, order: 2)
         let first = episode(3, placement: .queued, order: 1)
         let older = episode(4, placement: .inbox)
-        let newest = episode(5, placement: .history)
+        let newest = episode(5, placement: .inbox)
         episode(6, placement: .history).played = true
         let saved = episode(7, placement: .someday)
 
@@ -599,8 +599,9 @@ private actor RefreshLoader {
         XCTAssertEqual(savedExisting.chapters.map(\.isIncluded), [false, false, true, false, false])
         let chapters = try reopened.importShortcutChapters(text, into: savedNext)
         XCTAssertEqual(chapters.map(\.isIncluded), [true, true, true, true, false])
-        XCTAssertEqual(EpisodeRules.excludedChapter(at: 15, chapters: savedExisting.chapters, bypassIDs: [])?.kind, .advert)
-        XCTAssertNil(EpisodeRules.excludedChapter(at: 15, chapters: chapters, bypassIDs: []))
+        XCTAssertEqual(EpisodeRules.chapterSkip(at: 15, chapters: savedExisting.chapters, bypassIDs: [])?.chapter.kind, .advert)
+        XCTAssertEqual(EpisodeRules.chapterSkip(at: 15, chapters: savedExisting.chapters, bypassIDs: [])?.target, 20)
+        XCTAssertNil(EpisodeRules.chapterSkip(at: 15, chapters: chapters, bypassIDs: []))
     }
     func testSubscriptionShowsUnplayedEpisodesAndRejectsDuplicate() throws {
         let store = try store()
@@ -702,24 +703,24 @@ private actor RefreshLoader {
         XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 4)
         wait(for: [invalidated], timeout: 0.01)
     }
-    func testMarkUnplayedResetsProgressAndPreservesHistory() throws {
+    func testMarkUnplayedRestoresArchivedEpisodeToInbox() throws {
         let store = try store()
         try store.subscribe(feed())
         let episode = try XCTUnwrap(store.episodes.first)
         store.archive(episode, played: true)
         episode.progress = 120
 
-        store.markUnplayed(episode)
+        EpisodeAction.markUnplayed.perform(episode, store: store, inbox: false, onGoToPodcast: nil)
 
         XCTAssertFalse(episode.played)
         XCTAssertEqual(episode.progress, 0)
-        XCTAssertEqual(episode.placement, .history)
+        XCTAssertEqual(episode.placement, .inbox)
         XCTAssertTrue(store.inbox.contains { $0.id == episode.id })
         let reloaded = try AppStore(context: ModelContext(store.container))
         let saved = try XCTUnwrap(reloaded.episode(withID: episode.id))
         XCTAssertFalse(saved.played)
         XCTAssertEqual(saved.progress, 0)
-        XCTAssertEqual(saved.placement, .history)
+        XCTAssertEqual(saved.placement, .inbox)
         XCTAssertTrue(reloaded.inbox.contains { $0.id == episode.id })
     }
     func testInboxExcludesPlayedQueuedAndCurrentEpisodes() throws {
@@ -846,6 +847,7 @@ private actor RefreshLoader {
         current.placement = .current
         current.progress = 42
         let archived = try XCTUnwrap(store.episodes.first { $0.identity.hasSuffix("|0") })
+        archived.placement = .history
         archived.played = true
         archived.progress = 60
         var updated = original
@@ -1133,6 +1135,8 @@ private actor RefreshLoader {
         try store.subscribe(feed())
         let podcast = try XCTUnwrap(store.podcasts.first)
         let rows = store.episodes.sorted { $0.title < $1.title }
+        rows[0].placement = .history
+        rows[1].placement = .history
         rows[0].enclosureURL = "http://127.0.0.1:1/off.mp3"
         rows[1].enclosureURL = "http://127.0.0.1:1/on.mp3"
         store.moveToInbox(rows[0])
@@ -1247,14 +1251,14 @@ private actor RefreshLoader {
         rows[3].arrived = .distantPast
         podcast.episodeLimit = 1
         store.enforceRetention(now: now)
-        XCTAssertEqual(store.inbox.map(\.id), [rows[0].id, rows[1].id, rows[2].id])
+        XCTAssertEqual(store.inbox.map(\.id), [rows[0].id])
         XCTAssertEqual(rows[1].placement, .history)
         XCTAssertEqual(rows[2].placement, .history)
         XCTAssertEqual(store.current?.id, rows[3].id)
         podcast.inactiveDays = 1
         rows[0].lastActivity = now.addingTimeInterval(-86400)
         store.enforceRetention(now: now)
-        XCTAssertEqual(store.inbox.map(\.id), [rows[0].id, rows[1].id, rows[2].id])
+        XCTAssertTrue(store.inbox.isEmpty)
         XCTAssertEqual(rows[0].placement, .history)
         XCTAssertEqual(store.current?.id, rows[3].id)
     }
@@ -1276,6 +1280,35 @@ private actor RefreshLoader {
         XCTAssertEqual(episode.chapters.count, 1)
         XCTAssertTrue(episode.played)
         XCTAssertEqual(episode.placement, .history)
+    }
+    func testArchiveActionRemovesEpisodesFromActiveListsAndCanRestoreThem() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let rows = store.episodes.sorted { $0.title < $1.title }
+        for (episode, placement) in zip(rows, [Placement.inbox, .queued, .someday, .current]) {
+            episode.placement = placement
+            episode.progress = 42
+            EpisodeAction.archive.perform(episode, store: store, inbox: placement == .inbox, onGoToPodcast: nil)
+            XCTAssertEqual(episode.placement, .history)
+            XCTAssertFalse(episode.played)
+            XCTAssertEqual(episode.progress, 42)
+            XCTAssertFalse(store.inbox.contains { $0.id == episode.id })
+            XCTAssertFalse(store.queue.contains { $0.id == episode.id })
+            XCTAssertFalse(store.someday.contains { $0.id == episode.id })
+            XCTAssertNotEqual(store.current?.id, episode.id)
+            XCTAssertTrue(store.episodes.contains { $0.id == episode.id })
+            XCTAssertTrue(EpisodeAction.moveToInbox.isVisible(for: episode, inbox: false, canGoToPodcast: false))
+        }
+
+        let reloaded = try AppStore(context: ModelContext(store.container))
+        XCTAssertTrue(reloaded.inbox.isEmpty)
+        XCTAssertTrue(reloaded.queue.isEmpty)
+        XCTAssertTrue(reloaded.someday.isEmpty)
+        XCTAssertNil(reloaded.current)
+        let archived = try XCTUnwrap(reloaded.episode(withID: rows[0].id))
+        XCTAssertEqual(archived.placement, .history)
+        reloaded.moveToInbox(archived)
+        XCTAssertEqual(reloaded.inbox.map(\.id), [archived.id])
     }
     func testDownloadCompletionCannotResurrectCanceledOrSupersededDownload() throws {
         let store = try store()
@@ -1733,7 +1766,9 @@ final class AnalysisPolicyTests: XCTestCase {
         XCTAssertFalse(groups[0].containsUnclassifiedSpeech)
         XCTAssertTrue(groups[1].containsUnclassifiedSpeech)
         XCTAssertEqual(groups[2].memberIDs, ["c", "d"])
-        XCTAssertNil(EpisodeRules.excludedChapter(at: 45.25, chapters: chapters, bypassIDs: []))
+        XCTAssertEqual(EpisodeRules.chapterSkip(at: 40, chapters: chapters, bypassIDs: [])?.target, 51)
+        XCTAssertEqual(EpisodeRules.chapterSkip(at: 40, chapters: chapters, bypassIDs: ["d"])?.target, 45.5)
+        XCTAssertNil(EpisodeRules.chapterSkip(at: 45.25, chapters: chapters, bypassIDs: []))
         XCTAssertEqual(EpisodeRules.previousChapter(at: 54, chapters: chapters)?.id, "b")
     }
 
@@ -1744,7 +1779,7 @@ final class AnalysisPolicyTests: XCTestCase {
         let chapters = try ChapterValidation.classify(markers, body: transcript, duration: 60)
         XCTAssertEqual(chapters.map(\.kind), [.content, .advert, .advert, .content])
         XCTAssertEqual(chapters.map(\.isIncluded), [true, false, false, true])
-        XCTAssertNil(EpisodeRules.excludedChapter(at: 30.5, chapters: chapters, bypassIDs: []))
+        XCTAssertNil(EpisodeRules.chapterSkip(at: 30.5, chapters: chapters, bypassIDs: []))
         XCTAssertThrowsError(try ChapterValidation.classify(markers + markers, body: transcript, duration: 60))
         XCTAssertEqual(try ChapterValidation.classify([], body: transcript, duration: 60).map(\.kind), [.content])
     }
@@ -1784,39 +1819,36 @@ final class AnalysisPolicyTests: XCTestCase {
         for kind in [ChapterKind.intro, .advert, .promotion, .outro] {
             var chapter = Chapter(id: "marker", title: "Marker", start: 10, end: 20,
                                   isAdvertisement: kind == .advert, marker: kind)
-            func excluded(at time: Double, bypass: Set<String> = []) -> Chapter? {
-                EpisodeRules.excludedChapter(at: time, chapters: [chapter], bypassIDs: bypass)
+            let following = Chapter(id: "next", title: "Next", start: 25, end: 40, isAdvertisement: false)
+            func skip(at time: Double, bypass: Set<String> = []) -> EpisodeRules.ChapterSkip? {
+                EpisodeRules.chapterSkip(at: time, chapters: [chapter, following], bypassIDs: bypass)
             }
             XCTAssertFalse(chapter.isIncluded)
-            XCTAssertNil(excluded(at: 9.99))
-            XCTAssertEqual(excluded(at: 10)?.end, 20)
-            XCTAssertNil(excluded(at: 20))
-            XCTAssertNil(excluded(at: 15, bypass: [chapter.id]))
+            XCTAssertNil(skip(at: 9.99))
+            XCTAssertEqual(skip(at: 10)?.target, 25)
+            XCTAssertNil(skip(at: 20))
+            XCTAssertNil(skip(at: 15, bypass: [chapter.id]))
             chapter.inclusionOverride = true
-            XCTAssertNil(excluded(at: 15))
+            XCTAssertNil(skip(at: 15))
             chapter.inclusionOverride = false
-            XCTAssertEqual(excluded(at: 15)?.end, 20)
+            XCTAssertEqual(skip(at: 15)?.target, 25)
         }
     }
-    func testExcludedEditorialChapterSkipsOnlyMatchingSpeech() {
-        var chapter = Chapter(id: "content", title: "Content", start: 0, end: 30, isAdvertisement: false)
-        let transcript = [
-            TranscriptSegment(id: 0, start: 2, end: 5, text: "First"),
-            TranscriptSegment(id: 1, start: 10, end: 15, text: "Second")
+    func testExcludedChaptersSkipToNextSelectedChapterOrComplete() {
+        var chapters = [
+            Chapter(id: "a", title: "Topic", start: 0, end: 30, isAdvertisement: false),
+            Chapter(id: "b", title: "Sponsor", start: 32, end: 40, isAdvertisement: true),
+            Chapter(id: "c", title: "Topic", start: 45, end: 60, isAdvertisement: false),
+            Chapter(id: "d", title: "Outro", start: 60, end: 70, isAdvertisement: false, marker: .outro)
         ]
-        XCTAssertTrue(chapter.isIncluded)
-        chapter.inclusionOverride = false
-        func excluded(at time: Double, bypass: Set<String> = [], speech: [TranscriptSegment]? = nil) -> Chapter? {
-            EpisodeRules.excludedChapter(at: time, chapters: [chapter], bypassIDs: bypass, transcript: speech ?? transcript)
-        }
-        XCTAssertNil(excluded(at: 1))
-        XCTAssertEqual(excluded(at: 3)?.end, 5)
-        XCTAssertNil(excluded(at: 7))
-        XCTAssertEqual(excluded(at: 12)?.end, 15)
-        XCTAssertNil(excluded(at: 12, bypass: [chapter.id]))
-        XCTAssertNil(excluded(at: 12, speech: []))
-        chapter.inclusionOverride = true
-        XCTAssertNil(excluded(at: 12))
+        chapters[0].inclusionOverride = false
+        XCTAssertEqual(EpisodeRules.chapterSkip(at: 7, chapters: chapters, bypassIDs: [])?.target, 45)
+        XCTAssertEqual(EpisodeRules.chapterSkip(at: 7, chapters: chapters, bypassIDs: [])?.chapter.id, "a")
+        XCTAssertNil(EpisodeRules.chapterSkip(at: 31, chapters: chapters, bypassIDs: []))
+        let final = EpisodeRules.chapterSkip(at: 60, chapters: chapters, bypassIDs: [])
+        XCTAssertEqual(final?.chapter.id, "d")
+        XCTAssertNil(final?.target)
+        XCTAssertEqual(EpisodeRules.skipBoundaries(chapters: chapters), [0, 32, 60])
     }
     func testReconciliationProtectsEditorialSpeechFromSmallTimingOverlap() throws {
         let intro = Chapter(id: "intro", title: "Intro", start: 0, end: 10.03, isAdvertisement: false, marker: .intro)

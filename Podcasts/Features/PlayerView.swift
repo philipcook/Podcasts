@@ -4,6 +4,16 @@ import UIKit
 struct MiniPlayer: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
+    @AppStorage private var backgroundStyle: PodcastBackgroundStyle
+
+    init(episode: Episode) {
+        self.episode = episode
+        _backgroundStyle = AppStorage(
+            wrappedValue: .none,
+            PodcastArtworkBackgroundSetting.key(for: .miniPlayer)
+        )
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             Button { store.showPlayer = true } label: {
@@ -29,7 +39,18 @@ struct MiniPlayer: View {
         }
         .padding(.horizontal)
         .foregroundStyle(.primary)
-        .glassEffect(.regular.tint(store.accentColor.opacity(0.2)))
+        .background {
+            if backgroundStyle == .artwork {
+                PodcastArtworkBackground(
+                    url: store.podcast(for: episode)?.artworkURL,
+                    surface: .miniPlayer
+                )
+                .clipShape(Capsule())
+            }
+        }
+        .glassEffect(.regular.tint(
+            backgroundStyle == .accent ? store.backgroundAccentColor.opacity(0.65) : .clear
+        ))
     }
 }
 
@@ -78,12 +99,16 @@ struct PlayerView: View {
                             case .transcript: TranscriptView(episode: episode)
                             case .queue:
                                 List(store.queue) { next in
-                                    Button { store.play(next); destination = nil } label: { EpisodeRow(episode: next) }.buttonStyle(.plain)
+                                    Button { store.play(next); destination = nil } label: { EpisodeRow(episode: next) }
+                                        .buttonStyle(.plain)
                                 }.navigationTitle("Up Next")
                             case .episode: EpisodeDetail(episode: episode)
                             }
                         }.toolbar { Button("Done") { destination = nil } }
                     }
+                }
+                .background {
+                    PodcastArtworkBackground(url: store.podcast(for: episode)?.artworkURL, surface: .nowPlaying)
                 }
             } else {
                 ContentUnavailableView("Nothing Playing", systemImage: "play.circle")

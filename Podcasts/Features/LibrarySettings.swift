@@ -200,16 +200,20 @@ struct PodcastDetail: View {
                         EpisodeRow(episode: episode, style: .queue, showsArtwork: false)
                     }
                     .buttonStyle(.plain)
-                    .contextMenu { EpisodeActions(episode: episode, inbox: episode.placement == .history || episode.placement == .inbox) }
+                    .contextMenu { EpisodeActions(episode: episode, inbox: episode.placement == .inbox) }
                     .modifier(EpisodeSwipeActions(episode: episode, section: .library,
-                                                  inbox: episode.placement == .history || episode.placement == .inbox))
-                    .listRowInsets(EpisodeRow.listInsets)
+                                                  inbox: episode.placement == .inbox))
                     .listRowSeparator(.hidden)
                 }
             }
         }
         .listStyle(.insetGrouped)
         .listRowSpacing(8)
+        .scrollContentBackground(.hidden)
+        .listRowBackground(Rectangle().fill(.regularMaterial))
+        .background {
+            PodcastArtworkBackground(url: podcast.artworkURL, surface: .podcast)
+        }
         .navigationTitle(podcast.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
@@ -424,6 +428,7 @@ struct SettingsView: View {
     @AppStorage(DebugReporter.settingKey) private var shakeToDebug = false
     @AppStorage(ChapterAutomation.settingKey) private var shortcutChapters = false
     @AppStorage(HeadphoneControls.settingKey) private var headphoneControls = HeadphoneControls.previousAndNextChapter
+    @AppStorage(EpisodeRowTextSizeSetting.key) private var episodeRowTextScale = EpisodeRowTextSizeSetting.defaultValue
     var body: some View {
         @Bindable var store = store
         NavigationStack {
@@ -466,6 +471,32 @@ struct SettingsView: View {
                         AppLog.playback.notice("Headphone controls: \(selection.rawValue, privacy: .public)")
                         store.playback.refreshRemoteCommandAvailability()
                     }
+                }
+                Section {
+                    Text("Background").font(.headline)
+                    PodcastBackgroundStylePicker(surface: .nowPlaying)
+                    PodcastBackgroundStylePicker(surface: .episode)
+                    PodcastBackgroundStylePicker(surface: .podcast)
+                    PodcastBackgroundStylePicker(surface: .miniPlayer)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Text Size")
+                        Slider(
+                            value: $episodeRowTextScale,
+                            in: EpisodeRowTextSizeSetting.range,
+                            step: 0.05,
+                            label: { Text("Text Size") },
+                            tick: { SliderTick($0) },
+                            onEditingChanged: { isEditing in
+                                guard !isEditing else { return }
+                                AppLog.ui.notice("Episode row text size \(Int((episodeRowTextScale * 100).rounded()), privacy: .public)%")
+                            }
+                        )
+                        .accessibilityValue(Text(episodeRowTextScale, format: .percent.precision(.fractionLength(0))))
+                    }
+                } header: {
+                        Text("Appearance")
+                } footer: {
+                    Text("Adjusts text size in episode rows throughout the app.")
                 }
                 Section {
                     NavigationLink("Swipe Actions") { SwipeActionSettings() }
@@ -606,6 +637,42 @@ struct SettingsView: View {
             } catch {
                 opmlMessage = "Import failed: \(error.localizedDescription)"
             }
+        }
+
+    }
+}
+
+private struct PodcastBackgroundStylePicker: View {
+    let surface: PodcastBackgroundSurface
+    @AppStorage private var style: PodcastBackgroundStyle
+
+    init(surface: PodcastBackgroundSurface) {
+        self.surface = surface
+        _style = AppStorage(
+            wrappedValue: .none,
+            PodcastArtworkBackgroundSetting.key(for: surface)
+        )
+    }
+
+    var body: some View {
+        Picker(surface.localizedTitle, selection: $style) {
+            Text("None").tag(PodcastBackgroundStyle.none)
+            Text("Artwork").tag(PodcastBackgroundStyle.artwork)
+            Text("Accent").tag(PodcastBackgroundStyle.accent)
+        }
+        .onChange(of: style) { _, selection in
+            AppLog.ui.notice("Background \(surface.rawValue) style: \(selection.rawValue, privacy: .public)")
+        }
+    }
+}
+
+private extension PodcastBackgroundSurface {
+    var localizedTitle: LocalizedStringKey {
+        switch self {
+        case .nowPlaying: "Now Playing"
+        case .episode: "Episode"
+        case .podcast: "Podcast"
+        case .miniPlayer: "Mini-Player"
         }
     }
 }

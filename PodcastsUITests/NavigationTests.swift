@@ -179,6 +179,31 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.buttons["Download"].firstMatch.exists)
     }
 
+    func testArchiveFromInboxKeepsEpisodeInLibrary() {
+        let app = launch()
+        app.tabBars.buttons["Inbox"].tap()
+        let episode = app.staticTexts["Episode 3"].firstMatch
+        XCTAssertTrue(episode.waitForExistence(timeout: 10))
+        episode.press(forDuration: 1.2)
+        app.buttons["Archive"].firstMatch.tap()
+        XCTAssertFalse(episode.waitForExistence(timeout: 2))
+        app.tabBars.buttons["Queue"].tap()
+        XCTAssertFalse(app.staticTexts["Episode 3"].exists)
+        app.tabBars.buttons["Someday"].tap()
+        XCTAssertFalse(app.staticTexts["Episode 3"].exists)
+        app.tabBars.buttons["Library"].tap()
+        let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast-card-")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.tap()
+        let archived = app.staticTexts["Episode 3"].firstMatch
+        if !archived.isHittable { app.swipeUp() }
+        XCTAssertTrue(archived.waitForExistence(timeout: 5))
+        archived.press(forDuration: 1.2)
+        app.buttons["Move to Inbox"].firstMatch.tap()
+        app.tabBars.buttons["Inbox"].tap()
+        XCTAssertTrue(app.staticTexts["Episode 3"].waitForExistence(timeout: 5))
+    }
+
     func testQueueAndSomedayEpisodeDetailsUseNavigation() {
         let app = launch()
         let queued = app.cells.containing(.staticText, identifier: "Episode 2").firstMatch.staticTexts["Episode 2"]

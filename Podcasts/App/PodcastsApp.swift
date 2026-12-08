@@ -36,6 +36,7 @@ import UserNotifications
             #else
             let defaults = UserDefaults.standard
             #endif
+            PodcastArtworkBackgroundSetting.migrateLegacyValue(in: defaults)
             let library = try AppStore(context: container.mainContext, defaults: defaults)
             #if DEBUG
             if testing { try UITestFixtures.seed(library) }

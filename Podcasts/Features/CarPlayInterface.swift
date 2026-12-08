@@ -117,7 +117,7 @@ struct CarPlayChapters: Equatable {
         nowPlaying = .shared
         queue = Self.list(title: "Queue", icon: "list.bullet", empty: "Queue is Empty")
         inbox = Self.list(title: "Inbox", icon: "tray", empty: "Inbox is Empty")
-        someday = Self.list(title: "Someday", icon: "tray.2", empty: "No Saved Episodes")
+        someday = Self.list(title: "Someday", icon: "calendar.badge.clock", empty: "No Saved Episodes")
         upNext = Self.list(title: "Up Next", empty: "No Upcoming Episodes")
         chapters = Self.list(title: String(localized: "Chapters"), empty: String(localized: "No Chapters"))
         super.init()
