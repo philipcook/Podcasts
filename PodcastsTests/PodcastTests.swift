@@ -8,6 +8,42 @@ import UIKit
 import XCTest
 @testable import Podcasts
 
+final class PodcastBackgroundSettingTests: XCTestCase {
+    func testMigratesPerSurfaceAccentWithoutChangingOtherSelections() throws {
+        let domain = "PodcastBackgroundSettingTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        defaults.set("accent", forKey: PodcastArtworkBackgroundSetting.key(for: .episode))
+        defaults.set("gradient", forKey: PodcastArtworkBackgroundSetting.key(for: .podcast))
+        defaults.set("artwork", forKey: PodcastArtworkBackgroundSetting.key(for: .miniPlayer))
+
+        PodcastArtworkBackgroundSetting.migrateLegacyValue(in: defaults)
+        PodcastArtworkBackgroundSetting.migrateLegacyValue(in: defaults)
+
+        XCTAssertEqual(defaults.string(forKey: PodcastArtworkBackgroundSetting.key(for: .episode)), "colourWash")
+        XCTAssertEqual(defaults.string(forKey: PodcastArtworkBackgroundSetting.key(for: .podcast)), "gradient")
+        XCTAssertEqual(defaults.string(forKey: PodcastArtworkBackgroundSetting.key(for: .miniPlayer)), "artwork")
+        XCTAssertNil(defaults.string(forKey: PodcastArtworkBackgroundSetting.key(for: .nowPlaying)))
+    }
+
+    func testMigratesLegacyAccentAndPreservesExistingSurfaceSetting() throws {
+        let domain = "PodcastBackgroundSettingTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        defaults.set("accent", forKey: "appearance.backgroundStyle")
+        defaults.set("episode,miniPlayer", forKey: "appearance.backgroundSurfaces")
+        defaults.set("gradient", forKey: PodcastArtworkBackgroundSetting.key(for: .episode))
+
+        PodcastArtworkBackgroundSetting.migrateLegacyValue(in: defaults)
+
+        XCTAssertEqual(defaults.string(forKey: PodcastArtworkBackgroundSetting.key(for: .episode)), "gradient")
+        XCTAssertEqual(defaults.string(forKey: PodcastArtworkBackgroundSetting.key(for: .miniPlayer)), "colourWash")
+        XCTAssertEqual(defaults.string(forKey: PodcastArtworkBackgroundSetting.key(for: .podcast)), "none")
+        XCTAssertEqual(defaults.string(forKey: PodcastArtworkBackgroundSetting.key(for: .nowPlaying)), "none")
+        XCTAssertNil(defaults.string(forKey: "appearance.backgroundStyle"))
+    }
+}
+
 final class FeedTests: XCTestCase {
     func testRSSParsesPodcastArtworkAudioDurationNotesAndDates() throws {
         let feed = try RSSReader.parse(Data("""

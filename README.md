@@ -54,7 +54,11 @@ Library badges share cached unplayed counts, including archived episodes, and up
 episodes are added, removed or marked played/unplayed. Podcast episode lists load only when opened.
 Artwork is downsampled off the main thread to its displayed size, cached in memory, and retained in a bounded disk cache for scrolling and later launches. Refreshing artwork replaces cached copies.
 
-The mini-player stays above the tab bar while an episode is in Now Playing and is tinted using the podcast artwork. Tap its artwork or title
+**Settings › Background** independently selects None, Artwork, Gradient or Color Wash for
+Now Playing, episode, podcast and mini-player backgrounds. Gradient and Color Wash use the
+podcast artwork's colour; existing Accent selections become Color Wash.
+
+The mini-player stays above the tab bar while an episode is in Now Playing. Tap its artwork or title
 to open the full player. Full player controls (previous chapter, rewind,
 play/pause, forward, and next chapter) sit between the seek bar and the bottom
 row with **Chapters**, **Transcript**, and **Up Next**. Chapter generation status is shown in detail views.

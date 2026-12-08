@@ -658,7 +658,8 @@ private struct PodcastBackgroundStylePicker: View {
         Picker(surface.localizedTitle, selection: $style) {
             Text("None").tag(PodcastBackgroundStyle.none)
             Text("Artwork").tag(PodcastBackgroundStyle.artwork)
-            Text("Accent").tag(PodcastBackgroundStyle.accent)
+            Text("Gradient").tag(PodcastBackgroundStyle.gradient)
+            Text("Color Wash").tag(PodcastBackgroundStyle.colourWash)
         }
         .onChange(of: style) { _, selection in
             AppLog.ui.notice("Background \(surface.rawValue) style: \(selection.rawValue, privacy: .public)")

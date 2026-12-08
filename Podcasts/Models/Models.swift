@@ -1,5 +1,6 @@
 import Foundation
 import FoundationModels
+import OSLog
 import SwiftData
 
 enum HeadphoneControls: String, CaseIterable, Identifiable {
@@ -15,7 +16,7 @@ enum HeadphoneControls: String, CaseIterable, Identifiable {
 }
 
 enum PodcastBackgroundStyle: String, CaseIterable, Identifiable {
-    case none, artwork, accent
+    case none, artwork, gradient, colourWash
 
     var id: String { rawValue }
 }
@@ -45,17 +46,26 @@ enum PodcastArtworkBackgroundSetting {
            let wasEnabled = defaults.object(forKey: legacyArtworkKey) as? Bool {
             defaults.set((wasEnabled ? PodcastBackgroundStyle.artwork : .none).rawValue, forKey: legacyStyleKey)
         }
-        guard let legacyStyle = defaults.string(forKey: legacyStyleKey)
-            .flatMap(PodcastBackgroundStyle.init(rawValue:)) else { return }
-        let selectedSurfaces = defaults.string(forKey: legacySurfacesKey)
-            .map(surfaces(from:)) ?? legacyDefaultSurfaces
-        for surface in PodcastBackgroundSurface.allCases where defaults.object(forKey: key(for: surface)) == nil {
-            let style = selectedSurfaces.contains(surface) ? legacyStyle : .none
-            defaults.set(style.rawValue, forKey: key(for: surface))
+        if let legacyValue = defaults.string(forKey: legacyStyleKey),
+           let legacyStyle = legacyValue == "accent"
+               ? PodcastBackgroundStyle.colourWash : PodcastBackgroundStyle(rawValue: legacyValue) {
+            let selectedSurfaces = defaults.string(forKey: legacySurfacesKey)
+                .map(surfaces(from:)) ?? legacyDefaultSurfaces
+            for surface in PodcastBackgroundSurface.allCases where defaults.object(forKey: key(for: surface)) == nil {
+                let style = selectedSurfaces.contains(surface) ? legacyStyle : .none
+                defaults.set(style.rawValue, forKey: key(for: surface))
+                if legacyValue == "accent", style == .colourWash {
+                    AppLog.ui.notice("Migrated background \(surface.rawValue, privacy: .public) from accent to colour wash")
+                }
+            }
+            defaults.removeObject(forKey: legacyStyleKey)
+            defaults.removeObject(forKey: legacySurfacesKey)
+            defaults.removeObject(forKey: legacyArtworkKey)
         }
-        defaults.removeObject(forKey: legacyStyleKey)
-        defaults.removeObject(forKey: legacySurfacesKey)
-        defaults.removeObject(forKey: legacyArtworkKey)
+        for surface in PodcastBackgroundSurface.allCases where defaults.string(forKey: key(for: surface)) == "accent" {
+            defaults.set(PodcastBackgroundStyle.colourWash.rawValue, forKey: key(for: surface))
+            AppLog.ui.notice("Migrated background \(surface.rawValue, privacy: .public) from accent to colour wash")
+        }
     }
 }
 

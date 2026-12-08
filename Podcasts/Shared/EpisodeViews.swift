@@ -53,6 +53,7 @@ struct PodcastArtworkBackground: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage private var style: PodcastBackgroundStyle
     @State private var accentColor = Color(uiColor: .systemBlue)
+    @State private var washColor = Color(uiColor: .systemBlue)
 
     init(url: String?, surface: PodcastBackgroundSurface) {
         self.url = url
@@ -89,7 +90,7 @@ struct PodcastArtworkBackground: View {
                             .overlay(.black.opacity(0.28))
                             .clipped()
                     }
-                case .accent:
+                case .gradient:
                     accentColor
                         .overlay {
                             LinearGradient(
@@ -105,6 +106,15 @@ struct PodcastArtworkBackground: View {
                         .task(id: accentTaskID) {
                             await loadAccentColor()
                         }
+                case .colourWash:
+                    LinearGradient(
+                        colors: [accentColor, washColor],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .task(id: accentTaskID) {
+                        await loadAccentColor()
+                    }
                 }
             }
         }
@@ -114,6 +124,7 @@ struct PodcastArtworkBackground: View {
 
     private func loadAccentColor() async {
         accentColor = Color(uiColor: .systemBlue)
+        washColor = Color(uiColor: .systemBlue)
         guard let url, let source = URL(string: url) else { return }
         let image: UIImage?
         if let refreshed = store.refreshedArtwork[url] {
@@ -123,6 +134,7 @@ struct PodcastArtworkBackground: View {
         }
         guard !Task.isCancelled, let image, let color = ArtworkAccent.backgroundColor(from: image) else { return }
         accentColor = Color(uiColor: color)
+        washColor = Color(uiColor: ArtworkAccent.relatedBackgroundColor(from: color))
     }
 
     private struct AccentTaskID: Hashable {
@@ -139,6 +151,25 @@ enum ArtworkAccent {
 
     static func backgroundColor(from image: UIImage) -> UIColor? {
         color(from: image, saturation: 0.2, lightBrightness: 0.95, darkBrightness: 0.18)
+    }
+
+    static func relatedBackgroundColor(from color: UIColor) -> UIColor {
+        UIColor { traits in
+            let resolved = color.resolvedColor(with: traits)
+            var hue: CGFloat = 0
+            var saturation: CGFloat = 0
+            var brightness: CGFloat = 0
+            var alpha: CGFloat = 0
+            guard resolved.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha) else {
+                return resolved
+            }
+            return UIColor(
+                hue: (hue + 0.12).truncatingRemainder(dividingBy: 1),
+                saturation: saturation,
+                brightness: brightness,
+                alpha: alpha
+            )
+        }
     }
 
     private static func color(
@@ -645,7 +676,6 @@ struct EpisodeDetail: View {
                         label: { Image(systemName: "ellipsis.circle").font(.title) }
                         .accessibilityLabel("Episode actions")
                 }
-                AnalysisStatus(episode: episode, episodePage: true)
                 if !episode.chapters.isEmpty {
                     let chapters = ChapterGroup.groups(for: episode.chapters)
                     let position = store.current?.id == episode.id && store.playback.canUseTimeline(for: episode)

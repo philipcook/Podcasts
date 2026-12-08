@@ -4,16 +4,6 @@ import UIKit
 struct MiniPlayer: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
-    @AppStorage private var backgroundStyle: PodcastBackgroundStyle
-
-    init(episode: Episode) {
-        self.episode = episode
-        _backgroundStyle = AppStorage(
-            wrappedValue: .none,
-            PodcastArtworkBackgroundSetting.key(for: .miniPlayer)
-        )
-    }
-
     var body: some View {
         HStack(spacing: 12) {
             Button { store.showPlayer = true } label: {
@@ -32,25 +22,21 @@ struct MiniPlayer: View {
             }.buttonStyle(.plain).accessibilityLabel("Open player")
             Button { store.playback.toggle() } label: {
                 Image(systemName: store.playback.playing ? "pause.fill" : "play.fill").font(.title3)
-            }.buttonStyle(.borderless).accessibilityLabel(store.playback.playing ? "Pause" : "Play")
+            }.buttonStyle(.borderless).foregroundStyle(.tint).accessibilityLabel(store.playback.playing ? "Pause" : "Play")
             Button { store.playback.skipForward() } label: {
                 Image(systemName: "goforward.\(store.forwardInterval.rawValue)").font(.title3)
-            }.buttonStyle(.borderless).accessibilityLabel("Forward \(store.forwardInterval.rawValue) seconds")
+            }.buttonStyle(.borderless).foregroundStyle(.tint).accessibilityLabel("Forward \(store.forwardInterval.rawValue) seconds")
         }
         .padding(.horizontal)
         .foregroundStyle(.primary)
         .background {
-            if backgroundStyle == .artwork {
-                PodcastArtworkBackground(
-                    url: store.podcast(for: episode)?.artworkURL,
-                    surface: .miniPlayer
-                )
-                .clipShape(Capsule())
-            }
+            PodcastArtworkBackground(
+                url: store.podcast(for: episode)?.artworkURL,
+                surface: .miniPlayer
+            )
+            .clipShape(Capsule())
         }
-        .glassEffect(.regular.tint(
-            backgroundStyle == .accent ? store.backgroundAccentColor.opacity(0.65) : .clear
-        ))
+        .glassEffect(.regular)
     }
 }
 

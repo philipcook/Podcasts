@@ -1,12 +1,12 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Accent" : {
+    "Color Wash" : {
       "localizations" : {
         "en-GB" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Accent"
+            "value" : "Colour Wash"
           }
         }
       }
@@ -67,6 +67,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Episode"
+          }
+        }
+      }
+    },
+    "Gradient" : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gradient"
           }
         }
       }
