@@ -12,7 +12,11 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
         return URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
     }()
 
-    private lazy var session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
+    private lazy var session: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.waitsForConnectivity = true
+        return URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+    }()
     private let finalisations = DispatchGroup()
     @MainActor private var validating = Set<String>()
     // Accessed only on the serial delegate queue of the new transfer session.
@@ -28,11 +32,39 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
             .appendingPathComponent("Audio", isDirectory: true)
     }
 
+    static func prepareDirectory() throws {
+        var directory = Self.directory
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try directory.setResourceValues(values)
+    }
+
     @MainActor func start(_ episode: Episode) throws {
         guard episode.localFilename == nil, episode.downloadState != "Downloading" else { return }
         let url = try FeedService.canonicalURL(episode.enclosureURL)
-        try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-        let task = session.downloadTask(with: url)
+        let wifiOnly = store?.defaults.bool(forKey: "downloads.wifiOnly") == true
+        if wifiOnly && store?.usesMobileData == true {
+            guard episode.downloadState != "Waiting for Wi-Fi" else { return }
+            episode.downloadState = "Waiting for Wi-Fi"
+            episode.downloadProgress = 0
+            try store?.save()
+            return
+        }
+        if store?.deferNetworkWork == true {
+            if episode.downloadState != "Waiting for connection" {
+                episode.downloadToken = nil
+                episode.downloadProgress = 0
+                episode.downloadState = "Waiting for connection"
+                AppLog.downloads.notice("Download waiting for connection")
+                try store?.save()
+            }
+            return
+        }
+        try Self.prepareDirectory()
+        var request = URLRequest(url: url)
+        request.allowsCellularAccess = !wifiOnly
+        let task = session.downloadTask(with: request)
         let token = UUID().uuidString
         task.taskDescription = "\(episode.id.uuidString)|\(token)"
         let previousAnalysis = (episode.analysisState, episode.analysisError)
@@ -51,7 +83,7 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
             (episode.analysisState, episode.analysisError) = previousAnalysis
             throw error
         }
-        AppLog.downloads.notice("Download started: \(episode.title, privacy: .public) <\(url.absoluteString, privacy: .public)>")
+        AppLog.downloads.notice("Download started: \(episode.id.uuidString, privacy: .public)")
         task.resume()
     }
 
@@ -65,6 +97,7 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
     }
 
     @MainActor func reconnect() {
+        do { try Self.prepareDirectory() } catch { store?.report(error) }
         let pending = store?.episodes.compactMap { episode -> (Episode, String)? in
             guard episode.downloadState == "Downloading", let token = episode.downloadToken else { return nil }
             return (episode, token)
@@ -120,7 +153,7 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
             }
             let ext = downloadTask.originalRequest?.url?.pathExtension ?? ""
             let destination = Self.directory.appendingPathComponent(String(token)).appendingPathExtension(ext.isEmpty ? "mp3" : ext)
-            try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
+            try Self.prepareDirectory()
             try FileManager.default.moveItem(at: location, to: destination)
             finalisations.enter()
             Task { @MainActor in

@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import OSLog
 import UserNotifications
 
@@ -18,15 +19,19 @@ import UserNotifications
             let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
             logger.notice("Shortcut notification authorization: \(granted ? "granted" : "denied", privacy: .public)")
         } catch {
-            logger.error("Shortcut notification authorization failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("Shortcut notification authorization failed: \((error as NSError).code, privacy: .public)")
         }
     }
 
     static func transcriptAvailable(for episode: Episode) async throws {
-        let title = episode.title
+        guard let store = AppDelegate.store, let job = store.shortcutChapterJobs.first(where: {
+            $0.episodeID == episode.id && $0.status == .processing && $0.mediaID == episode.localFilename
+        }), let reference = store.shortcutReference(job, episode: episode) else {
+            throw AppFailure.message("Chapter request expired.")
+        }
         let content = UNMutableNotificationContent()
         content.title = notificationTitle
-        content.body = episode.enclosureURL
+        content.body = reference.absoluteString
         content.interruptionLevel = .passive
         content.categoryIdentifier = category
         content.userInfo = ["episodeID": episode.id.uuidString]
@@ -38,7 +43,7 @@ import UserNotifications
             throw AppFailure.message("Notifications are not enabled for Shortcut chapters.")
         }
         try await center.add(request)
-        logger.notice("Posted Transcript Available notification: \(title, privacy: .public)")
+        logger.notice("Posted Transcript Available notification: \(episode.id.uuidString, privacy: .public)")
         Task {
             // The automation only needs the delivery; don't leave it in Notification Centre.
             try? await Task.sleep(for: .seconds(30))
@@ -121,12 +126,29 @@ enum ShortcutChapters {
         for entry in entries {
             let index = segmentIndex(for: entry.time, in: transcript)
             if let last = starts.last, last.index >= index { continue }
-            starts.append((index, entry))
+            var validated = entry
+            if entry.kind != .content && entry.time > 0 && abs(transcript[index].start - entry.time) > 2 {
+                validated.kind = .content
+            }
+            starts.append((index, validated))
         }
-        // The first chapter covers any speech before its timestamp.
-        starts[0].index = 0
+        // Preserve speech before the first marker as editorial content.
+        if starts[0].index > 0 {
+            starts.insert((0, Entry(time: 0, kind: .content, title: "")), at: 0)
+        }
+        let edge = min(120, end * 0.1)
+        var seenIntro = false
+        for index in starts.indices {
+            let kind = starts[index].entry.kind
+            if kind == .intro {
+                if seenIntro || starts[index].entry.time > edge { starts[index].entry.kind = .content }
+                seenIntro = true
+            } else if kind == .outro && (index != starts.count - 1 || starts[index].entry.time < end - edge) {
+                starts[index].entry.kind = .content
+            }
+        }
         var contentNumber = 0
-        return starts.enumerated().map { position, item in
+        var chapters = starts.enumerated().map { position, item in
             let isLast = position == starts.count - 1
             let lastIndex = isLast ? transcript.count - 1 : starts[position + 1].index - 1
             var title = item.entry.title
@@ -135,10 +157,15 @@ enum ShortcutChapters {
                 if title.isEmpty { title = "Chapter \(contentNumber)" }
             }
             return Chapter(id: "\(transcript[item.index].id)-\(transcript[lastIndex].id)", title: title,
-                           start: position == 0 ? 0 : transcript[item.index].start,
+                           start: position == 0 && (item.entry.kind == .content || item.entry.time < 1) ? 0 : transcript[item.index].start,
                            end: isLast ? end : transcript[starts[position + 1].index].start,
                            isAdvertisement: item.entry.kind == .advert, marker: item.entry.kind, imported: true)
         }
+        if let first = chapters.first, first.start > 0 {
+            chapters.insert(Chapter(id: "leading-content", title: "Editorial content", start: 0, end: first.start,
+                                    isAdvertisement: false, marker: .content, imported: true), at: 0)
+        }
+        return chapters
     }
 
     /// Model timestamps usually truncate a transcript line's time to whole seconds.
@@ -156,8 +183,33 @@ extension Episode {
 }
 
 extension AppStore {
+    private func attemptKey(_ job: ShortcutChapterJob) -> String { "shortcut.attempt." + job.id.uuidString }
+    private func expiryKey(_ job: ShortcutChapterJob) -> String { "shortcut.expiry." + job.id.uuidString }
+
+    private func transcriptDigest(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func transcriptReference(for episode: Episode, text: String, requestedURL: URL?) -> URL? {
+        if requestedURL?.host == "chapter-request.invalid" { return requestedURL }
+        guard let media = episode.localFilename else { return nil }
+        let revision = transcriptDigest(media + "\n" + text)
+        let nonce = UUID().uuidString
+        defaults.set(nonce, forKey: "shortcut.manual.\(episode.id)")
+        return URL(string: "https://transcript-request.invalid/\(episode.id)/\(nonce)/\(revision)")
+    }
+
+    func shortcutReference(_ job: ShortcutChapterJob, episode: Episode) -> URL? {
+        guard defaults.double(forKey: expiryKey(job)) > Date.now.timeIntervalSince1970,
+              job.status == .processing, job.mediaID == episode.localFilename,
+              let attempt = defaults.string(forKey: attemptKey(job)),
+              let transcript = shortcutTranscript(for: episode) else { return nil }
+        let digest = transcriptDigest(transcript)
+        return URL(string: "https://chapter-request.invalid/\(job.id)/\(attempt)/\(digest)")
+    }
+
     func clearShortcutRequest(_ id: UUID) -> Bool {
-        let requests = shortcutChapterJobs.filter { $0.episodeID == id && $0.state == "Direct" }
+        let requests = shortcutChapterJobs.filter { $0.episodeID == id && $0.status == .direct }
         for request in requests {
             context.delete(request)
             shortcutChapterJobs.removeAll { $0.id == request.id }
@@ -179,7 +231,7 @@ extension AppStore {
         shortcutChapterJobs.append(job)
         do {
             try save()
-            AppLog.chapters.notice("Queued Shortcut chapters: \(episode.title, privacy: .public)")
+            AppLog.chapters.notice("Queued Shortcut chapters: \(episode.id.uuidString, privacy: .public)")
             if dispatch { dispatchShortcutChapters() }
         } catch {
             shortcutChapterJobs.removeAll { $0.id == job.id }
@@ -191,8 +243,8 @@ extension AppStore {
     func dispatchShortcutChapters() {
         guard ChapterAutomation.isEnabled else { return }
         let invalid = shortcutChapterJobs.filter { job in
-            if job.state == "Direct" { return false }
-            if job.state == "Completed" { return true }
+            if job.status == .direct { return false }
+            if job.status == .completed { return true }
             guard let episode = episode(withID: job.episodeID) else { return true }
             return episode.localFilename != job.mediaID
         }
@@ -204,22 +256,39 @@ extension AppStore {
             do { try save() }
             catch { report(error); return }
         }
-        guard !shortcutChapterJobs.contains(where: { $0.state == "Processing" || $0.state == "Failed" }),
-              let job = shortcutChapterJobs.filter({ $0.state == "Queued" }).sorted(by: { $0.order < $1.order }).first,
+        for job in shortcutChapterJobs where job.status == .processing {
+            if defaults.double(forKey: expiryKey(job)) <= Date.now.timeIntervalSince1970 {
+                job.status = .failed
+                job.error = "The Shortcut did not return chapters in time."
+                persist()
+            }
+        }
+        guard !shortcutChapterJobs.contains(where: { $0.status == .processing }) else { return }
+        let ready = shortcutChapterJobs.filter { job in
+            guard job.status == .queued, let episode = episode(withID: job.episodeID) else { return false }
+            return episode.savedTranscriptMediaID == job.mediaID && !episode.savedTranscript.isEmpty
+        }
+        guard let job = ready.min(by: { $0.order < $1.order }),
               let episode = episode(withID: job.episodeID) else { return }
         guard shortcutTranscript(for: episode) != nil else { return }
-        job.state = "Processing"
+        job.status = .processing
         job.error = nil
         do { try save() }
         catch {
-            job.state = "Queued"
+            job.status = .queued
             report(error)
             return
         }
         let jobID = job.id
         let attemptID = UUID()
+        defaults.set(attemptID.uuidString, forKey: attemptKey(job))
+        defaults.set(Date.now.addingTimeInterval(900).timeIntervalSince1970, forKey: expiryKey(job))
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(900))
+            self?.dispatchShortcutChapters()
+        }
         shortcutDispatchAttempts[jobID] = attemptID
-        AppLog.chapters.notice("Dispatching Shortcut chapters: \(episode.title, privacy: .public)")
+        AppLog.chapters.notice("Dispatching Shortcut chapters: \(episode.id.uuidString, privacy: .public)")
         Task {
             guard shortcutDispatchAttempts[jobID] == attemptID else { return }
             do {
@@ -230,21 +299,22 @@ extension AppStore {
                 guard shortcutDispatchAttempts[jobID] == attemptID else { return }
                 shortcutDispatchAttempts[jobID] = nil
                 guard let current = shortcutChapterJobs.first(where: { $0.id == jobID }),
-                      current.state == "Processing" else { return }
-                current.state = "Failed"
+                      current.status == .processing else { return }
+                current.status = .failed
                 current.error = error.localizedDescription
                 do { try save() }
                 catch { report(error); return }
                 report(error)
+                dispatchShortcutChapters()
             }
         }
     }
 
     func retryShortcutChapters(_ job: ShortcutChapterJob) {
         guard shortcutChapterJobs.contains(where: { $0.id == job.id }),
-              job.state == "Processing" || job.state == "Failed" else { return }
+              job.status == .processing || job.status == .failed else { return }
         shortcutDispatchAttempts[job.id] = nil
-        job.state = "Queued"
+        job.status = .queued
         job.error = nil
         do { try save() }
         catch { report(error); return }
@@ -255,6 +325,8 @@ extension AppStore {
     func removeShortcutChapterJob(_ job: ShortcutChapterJob) {
         guard shortcutChapterJobs.contains(where: { $0.id == job.id }) else { return }
         shortcutDispatchAttempts[job.id] = nil
+        defaults.removeObject(forKey: attemptKey(job))
+        defaults.removeObject(forKey: expiryKey(job))
         context.delete(job)
         shortcutChapterJobs.removeAll { $0.id == job.id }
         persist()
@@ -266,6 +338,25 @@ extension AppStore {
         guard let url else {
             guard let current else { throw AppFailure.message("Nothing is playing. Pass the episode URL from the Transcript Available notification.") }
             return current
+        }
+        if url.host == "transcript-request.invalid" {
+            let parts = url.path.split(separator: "/")
+            guard parts.count == 3, let id = UUID(uuidString: String(parts[0])), let episode = episode(withID: id),
+                  let media = episode.localFilename, let text = shortcutTranscript(for: episode),
+                  defaults.string(forKey: "shortcut.manual.\(id)") == String(parts[1]),
+                  transcriptDigest(media + "\n" + text) == String(parts[2]) else {
+                throw AppFailure.message("The transcript has changed or this request has already been used.")
+            }
+            return episode
+        }
+        if url.host == "chapter-request.invalid" {
+            guard let id = UUID(uuidString: String(url.path.split(separator: "/").first ?? "")),
+                  let job = shortcutChapterJobs.first(where: { $0.id == id }),
+                  let episode = episode(withID: job.episodeID),
+                  shortcutReference(job, episode: episode) == url else {
+                throw AppFailure.message("This chapter request belongs to an earlier download or attempt.")
+            }
+            return episode
         }
         let text = url.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines)
         if let episode = episodes.first(where: { $0.enclosureURL == text || URL(string: $0.enclosureURL) == url }) {
@@ -302,14 +393,14 @@ extension AppStore {
     /// Downloads and transcribes the episode if needed.
     func requestShortcutTranscript(_ episode: Episode) {
         guard shortcutTranscript(for: episode) == nil else { return }
-        AppLog.chapters.notice("Shortcut requested transcript: \(episode.title, privacy: .public)")
+        AppLog.chapters.notice("Shortcut requested transcript: \(episode.id.uuidString, privacy: .public)")
         if episode.localFilename == nil {
             episode.pendingGeneration = true
             episode.analysisError = nil
-            if !shortcutChapterJobs.contains(where: { $0.episodeID == episode.id && $0.state == "Direct" }) {
+            if !shortcutChapterJobs.contains(where: { $0.episodeID == episode.id && $0.status == .direct }) {
                 let request = ShortcutChapterJob(episodeID: episode.id, mediaID: "",
                                                  order: (shortcutChapterJobs.map(\.order).max() ?? 0) + 1)
-                request.state = "Direct"
+                request.status = .direct
                 context.insert(request)
                 shortcutChapterJobs.append(request)
             }
@@ -348,12 +439,12 @@ extension AppStore {
         }
         let imported = try ShortcutChapters.chapters(from: text, transcript: episode.savedTranscript,
                                                      duration: episode.duration)
-        let chapters = applyingChapterDefaults(to: imported)
+        let chapters = applyingChapterDefaults(to: EpisodeBookends(speech: episode.savedTranscript, show: podcast(for: episode)?.title ?? "", duration: episode.duration ?? 0).repairing(imported) ?? imported, podcastID: episode.podcastID)
         analysis.cancel(episode.id)
         let job = shortcutChapterJobs.first(where: {
-            $0.episodeID == episode.id && $0.mediaID == mediaID && $0.state != "Completed"
+            $0.episodeID == episode.id && $0.mediaID == mediaID && $0.status != .completed
         })
-        let previousJobState = job?.state
+        let previousJobState = job?.status
         let previous = (episode.chapters, episode.analysisMediaID, episode.analysisPrompt, episode.analysisState,
                         episode.analysisError, episode.pendingGeneration)
         episode.chapters = chapters
@@ -362,16 +453,16 @@ extension AppStore {
         episode.analysisState = "Chapters ready"
         episode.analysisError = nil
         episode.pendingGeneration = false
-        job?.state = "Completed"
+        job?.status = .completed
         do { try save() }
         catch {
             (episode.chapters, episode.analysisMediaID, episode.analysisPrompt, episode.analysisState,
              episode.analysisError, episode.pendingGeneration) = previous
-            if let previousJobState { job?.state = previousJobState }
+            if let previousJobState { job?.status = previousJobState }
             throw error
         }
         let markers = chapters.filter { $0.kind != .content }.count
-        AppLog.chapters.notice("Imported \(chapters.count) Shortcut chapters (\(markers) markers): \(episode.title, privacy: .public)")
+        AppLog.chapters.notice("Imported \(chapters.count) Shortcut chapters (\(markers) markers): \(episode.id.uuidString, privacy: .public)")
         if let job {
             removeShortcutChapterJob(job)
         }

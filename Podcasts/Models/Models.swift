@@ -143,8 +143,8 @@ enum Inactivity: Int, CaseIterable, Identifiable {
         autoDownload = false
         skipFirst = 0
         skipLast = 0
-        inactiveDays = 0
-        episodeLimit = 0
+        inactiveDays = -1
+        episodeLimit = -1
     }
 }
 
@@ -327,6 +327,17 @@ struct EpisodePlaybackProgress {
 
     var fraction: Double { elapsed / duration }
     var remaining: Double { duration - elapsed }
+}
+
+enum ShortcutJobState: String {
+    case queued = "Queued", processing = "Processing", failed = "Failed", completed = "Completed", direct = "Direct"
+}
+
+extension ShortcutChapterJob {
+    var status: ShortcutJobState {
+        get { ShortcutJobState(rawValue: state) ?? .failed }
+        set { state = newValue.rawValue }
+    }
 }
 
 @Model final class ShortcutChapterJob {

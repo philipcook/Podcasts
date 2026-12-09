@@ -70,12 +70,16 @@ private struct LibraryPodcastCard: View {
                         .overlay(alignment: .topTrailing) {
                             if unplayedCount > 0 {
                                 Text(unplayedCount.formatted())
-                                    .font(.caption2.weight(.bold))
+                                    .font(.caption.weight(.bold))
                                     .foregroundStyle(.white)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 5)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
                                     .background(.red, in: Capsule())
-                                    .padding(8)
+                                    .overlay {
+                                        Capsule().strokeBorder(.white.opacity(0.9), lineWidth: 1.5)
+                                    }
+                                    .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+                                    .padding(4)
                             }
                         }
                 }.aspectRatio(1, contentMode: .fit)
@@ -285,6 +289,7 @@ struct PodcastSettings: View {
             } footer: {
                 Text("Auto-Download downloads new Inbox episodes. Moving an episode to Queue or Someday downloads it regardless of this setting. Analyze Downloads controls whether downloads are transcribed and queued for chapters.")
             }
+            PodcastPlaybackPreferences(podcast: podcast)
             Section("Playback") {
                 LabeledContent("Skip First (seconds)") {
                     TextField("0", text: $firstText).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
@@ -299,12 +304,15 @@ struct PodcastSettings: View {
             }
             Section {
                 Picker("Inactive Episodes", selection: $podcast.inactiveDays) {
+                    Text("Use App Default").tag(-1)
                     ForEach(Inactivity.allCases) { Text($0.label).tag($0.rawValue) }
                 }.onChange(of: podcast.inactiveDays) { store.settingsChanged() }
                 Picker("Episode Limit", selection: $podcast.episodeLimit) {
                     Text("No Limit").tag(0)
                     Text("1 most recent").tag(1)
                     Text("2 most recent").tag(2)
+                    Text("Use App Default").tag(-1)
+                    ForEach([5, 10, 20], id: \.self) { Text("\($0) most recent").tag($0) }
                 }.onChange(of: podcast.episodeLimit) { store.settingsChanged() }
             } footer: {
                 Text("Applies to Inbox and Up Next. Now Playing is excluded, even while paused. Inactivity is measured since last playback, or arrival if never played. Archiving removes downloads but keeps episode history.")
@@ -356,7 +364,7 @@ struct ChapterQueueEntry: Identifiable {
     var id: UUID { episode.id }
 
     static func entries(episodes: [Episode], jobs: [ShortcutChapterJob]) -> [ChapterQueueEntry] {
-        let visibleJobs = jobs.filter { $0.state != "Direct" && $0.state != "Completed" }
+        let visibleJobs = jobs.filter { $0.status != .direct && $0.status != .completed }
             .sorted { $0.order < $1.order }
         let episodesByID = Dictionary(uniqueKeysWithValues: episodes.map { ($0.id, $0) })
         var jobsByEpisode: [UUID: ShortcutChapterJob] = [:]
@@ -379,8 +387,8 @@ struct ChapterQueueEntry: Identifiable {
     func status(activeID: UUID?) -> String {
         if episode.pendingGeneration && episode.localFilename == nil { return "Downloading audio" }
         if episode.pendingGeneration && episode.id == activeID { return episode.analysisState }
-        if let job, job.state == "Processing" { return "Waiting for Shortcut chapters" }
-        if let job, job.state == "Failed" { return "Shortcut failed" }
+        if let job, job.status == .processing { return "Waiting for Shortcut chapters" }
+        if let job, job.status == .failed { return "Shortcut failed" }
         if episode.pendingGeneration {
             return episode.analysisError == nil ? "Queued for on-device analysis" : episode.analysisState
         }
@@ -434,6 +442,7 @@ struct SettingsView: View {
         @Bindable var store = store
         NavigationStack {
             Form {
+                ReleaseSettings()
                 Section("Subscriptions") {
                     Button("Import OPML", systemImage: "square.and.arrow.down") {
                         showingImporter = true
@@ -543,7 +552,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Chapters")
                 } footer: {
-                    Text("When on, downloads are transcribed on this iPhone but not classified. A silent “\(ChapterAutomation.notificationTitle)” notification, with the episode URL as its text, can run a Shortcuts automation that uses Get Transcript and Import Chapters. Allow notifications for this to work.")
+                    Text("When on, downloads are transcribed on this iPhone but not classified. A silent “\(ChapterAutomation.notificationTitle)” notification, with a private chapter request identifier as its text, can run a Shortcuts automation that uses Get Transcript and Import Chapters. Allow notifications for this to work.")
                 }
                 Section("Chapter Queue") {
                     let entries = ChapterQueueEntry.entries(episodes: store.episodes, jobs: store.shortcutChapterJobs)
@@ -564,7 +573,7 @@ struct SettingsView: View {
                                     Text(error).font(.caption).foregroundStyle(.red)
                                 }
                                 HStack {
-                                    if job.state != "Queued" {
+                                    if job.status != .queued {
                                         Button("Retry") { store.retryShortcutChapters(job) }
                                             .disabled(!shortcutChapters)
                                     } else if episode.analysisError != nil && !episode.pendingGeneration {

@@ -76,6 +76,7 @@ struct PlayerView: View {
         NavigationStack {
             if let episode = store.current {
                 VStack(spacing: 0) {
+                    if let message = store.playbackMessage { Text(message).font(.caption).padding(.horizontal) }
                     GeometryReader { viewport in
                         ScrollView {
                             playerContent(for: episode)
@@ -91,12 +92,16 @@ struct PlayerView: View {
                     .font(.subheadline).buttonStyle(.plain)
                     .padding([.horizontal, .bottom])
                 }
+                .task(id: episode.localFilename) { store.loadPublisherChapters(for: episode) }
                 .navigationTitle("Now Playing")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "chevron.down") { dismiss() } }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Menu { EpisodeActions(episode: episode) } label: { Image(systemName: "ellipsis") }
+                        Menu {
+                            PlayerPreferences(episode: episode)
+                            EpisodeActions(episode: episode)
+                        } label: { Image(systemName: "ellipsis") }
                             .accessibilityLabel("Episode actions")
                     }
                 }

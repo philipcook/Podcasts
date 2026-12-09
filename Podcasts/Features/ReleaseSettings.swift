@@ -1,0 +1,124 @@
+import SwiftUI
+
+struct PlayerPreferences: View {
+    @Environment(AppStore.self) private var store
+    @AppStorage("playback.speed") private var speed = 1.0
+    let episode: Episode
+    var body: some View {
+        Menu("Playback Speed") {
+            Picker("Default Playback Speed", selection: $speed) {
+                ForEach(PlaybackController.speeds, id: \.self) { Text("\($0.formatted())×").tag($0) }
+            }
+            .pickerStyle(.inline)
+        }.onChange(of: speed) { store.playback.refreshSpeed() }
+        Menu("Sleep Timer · \(store.playback.timerLabel)") {
+            Button("Off") { store.playback.setTimer(minutes: nil) }
+            Button("End of Episode") { store.playback.setTimer(minutes: nil, episode: episode.id) }
+            ForEach([10, 15, 30, 45, 60], id: \.self) { minutes in
+                Button("\(minutes) minutes") { store.playback.setTimer(minutes: minutes) }
+            }
+        }
+    }
+}
+
+struct PodcastPlaybackPreferences: View {
+    let podcast: Podcast
+    @Environment(AppStore.self) private var store
+    @AppStorage private var speed: Double
+    init(podcast: Podcast) {
+        self.podcast = podcast
+        _speed = AppStorage(wrappedValue: 0, "speed.\(podcast.id)")
+    }
+    var body: some View {
+        Section("Playback Preferences") {
+            Picker("Playback Speed", selection: $speed) {
+                Text("Use App Default").tag(0.0)
+                ForEach(PlaybackController.speeds, id: \.self) { Text("\($0.formatted())×").tag($0) }
+            }.onChange(of: speed) { store.playback.refreshSpeed() }
+            ForEach([ChapterKind.intro, .advert, .promotion, .outro], id: \.self) { kind in
+                ChapterOverridePicker(podcast: podcast, kind: kind)
+            }
+        }
+    }
+}
+
+private struct ChapterOverridePicker: View {
+    let kind: ChapterKind
+    @AppStorage private var value: Bool?
+    init(podcast: Podcast, kind: ChapterKind) {
+        self.kind = kind
+        _value = AppStorage("chapter.\(podcast.id).\(kind.rawValue)")
+    }
+    var body: some View {
+        Picker(kind.label ?? kind.rawValue, selection: $value) {
+            Text("Use App Default").tag(Bool?.none)
+            Text("Include").tag(Optional(true))
+            Text("Skip").tag(Optional(false))
+        }
+    }
+}
+
+struct ReleaseSettings: View {
+    @Environment(AppStore.self) private var store
+    @AppStorage("downloads.wifiOnly") private var wifiOnly = false
+    @AppStorage("retention.limit") private var limit = 0
+    @AppStorage("retention.days") private var days = 0
+    var body: some View {
+        Section("Downloads") {
+            NavigationLink("Downloads and Storage") { DownloadsView() }
+            Toggle("Wi-Fi Only for Downloads", isOn: $wifiOnly)
+                .onChange(of: wifiOnly) { store.downloadPolicyChanged() }
+        }
+        Section("Default Retention") {
+            Picker("Episode Limit", selection: $limit) {
+                Text("No Limit").tag(0)
+                ForEach([1, 2, 5, 10, 20], id: \.self) { Text("\($0) most recent").tag($0) }
+            }.onChange(of: limit) { store.enforceRetention() }
+            Picker("Inactive Episodes", selection: $days) {
+                ForEach(Inactivity.allCases) { Text($0.label).tag($0.rawValue) }
+            }.onChange(of: days) { store.enforceRetention() }
+        }
+        Section("Help") {
+            NavigationLink("Support") {
+                List {
+                    Section("Offline listening") { Text("Open Settings → Downloads and Storage before going offline. Episodes marked Downloaded are available locally.") }
+                    Section("Chapters") { Text("Open the Chapter Queue in Settings to inspect a waiting or failed job. Retry the affected episode when the Shortcut is ready.") }
+                }.navigationTitle("Support")
+            }
+            NavigationLink("Privacy Policy") {
+                List {
+                    Text("Podium stores your subscriptions, playback history, downloaded audio and saved transcripts on your device.")
+                    Text("Podcast searches are sent to Apple. Subscribing, refreshing, streaming and downloading contact the relevant feed, artwork and audio hosts. These services receive the network information needed to respond.")
+                    Text("Speech transcription runs on your iPhone. If you enable Shortcut chapters, your automation can pass the transcript to a service you choose. Its privacy terms apply.")
+                    Text("OPML exports contain feed addresses. Private podcast feed addresses can grant access to a subscription. Share exported files only with intended recipients.")
+                }.navigationTitle("Privacy Policy")
+            }
+        }
+    }
+}
+
+private struct DownloadsView: View {
+    @Environment(AppStore.self) private var store
+    var body: some View {
+        let rows = store.episodes.filter { $0.localFilename != nil || $0.downloadState != "Not downloaded" }
+            .sorted { $0.published > $1.published }
+        List {
+            if rows.isEmpty { Text("No downloads") }
+            ForEach(rows) { episode in
+                VStack(alignment: .leading) {
+                    Text(episode.title)
+                    Text(episode.downloadState).font(.caption)
+                    if episode.localFilename != nil {
+                        if let bytes = episode.fileSize { Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)).font(.caption) }
+                        Button("Remove Download", role: .destructive) { store.removeDownloadedAudio(episode) }
+                    } else if episode.downloadState == "Downloading" {
+                        ProgressView(value: episode.downloadProgress)
+                        Button("Cancel") { store.cancelDownload(episode) }
+                    } else {
+                        Button("Retry") { store.download(episode) }
+                    }
+                }
+            }
+        }.navigationTitle("Downloads and Storage")
+    }
+}

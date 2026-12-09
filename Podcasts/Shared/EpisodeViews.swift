@@ -142,9 +142,9 @@ struct PodcastArtworkBackground: View {
                         .overlay {
                             LinearGradient(
                                 stops: [
-                                    .init(color: .black.opacity(colorScheme == .dark ? 0.03 : 0.02), location: 0),
-                                    .init(color: .black.opacity(colorScheme == .dark ? 0.12 : 0.08), location: 0.48),
-                                    .init(color: .black.opacity(colorScheme == .dark ? 0.34 : 0.24), location: 1)
+                                    .init(color: .black.opacity(colorScheme == .dark ? 0.24 : 0.20), location: 0),
+                                    .init(color: .black.opacity(colorScheme == .dark ? 0.04 : 0.03), location: 0.48),
+                                    .init(color: .black.opacity(colorScheme == .dark ? 0.46 : 0.36), location: 1)
                                 ],
                                 startPoint: .top,
                                 endPoint: .bottom
@@ -217,7 +217,7 @@ enum ArtworkAccent {
     }
 
     static func gradientBackgroundColor(from image: UIImage) -> UIColor? {
-        color(from: image, saturation: 0.42, lightBrightness: 0.86, darkBrightness: 0.25)
+        color(from: image, saturation: 0.42, lightBrightness: 0.76, darkBrightness: 0.22)
     }
 
     static func relatedBackgroundColor(from color: UIColor) -> UIColor {
@@ -670,7 +670,8 @@ struct AnalysisStatus: View {
                     }
                 }
             }
-            if episode.downloadState == "Downloading" {
+            if episode.downloadState == "Waiting for connection" { Text("Download waiting for a connection").font(.caption) }
+            if episode.downloadState == "Downloading" || episode.downloadState == "Waiting for connection" {
                 Button("Cancel Download", role: .destructive) { store.cancelDownload(episode) }
             }
         }
@@ -942,7 +943,7 @@ struct ShowNotes: UIViewRepresentable {
             webView.evaluateJavaScript("document.body ? document.body.scrollHeight : 0") { [weak self, weak webView] result, error in
                 guard let self, let webView, self.contentVersion == version, webView.bounds.width == width else { return }
                 if let error {
-                    AppLog.ui.error("Show notes measurement failed: \(error.localizedDescription, privacy: .public)")
+                    AppLog.ui.error("Show notes measurement failed: \((error as NSError).code, privacy: .public)")
                 } else if let value = result as? NSNumber {
                     let measuredHeight = max(1, CGFloat(truncating: value).rounded(.up))
                     if self.height.wrappedValue != measuredHeight {

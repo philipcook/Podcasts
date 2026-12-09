@@ -8,6 +8,18 @@ final class NavigationTests: XCTestCase {
         app.launch()
         return app
     }
+    func testDownloadedEpisodePlaysOffline() {
+        let app = XCUIApplication()
+        app.launchArguments = ["UI_TESTING"]
+        app.launchEnvironment["UI_TEST_OFFLINE"] = "1"
+        app.launch()
+        app.buttons["Open player"].tap()
+        app.buttons["Play"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Pause"].firstMatch.tap()
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
     func testTabsEpisodeDetailsLibraryAndMiniPlayer() {
         let app = launch()
         XCTAssertTrue(app.staticTexts["Now Playing"].waitForExistence(timeout: 10))
@@ -63,38 +75,37 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(end.isHittable)
     }
 
-    func testListSortAndQueueContinuationControls() {
+    func testListSortControls() {
         let app = XCUIApplication()
         app.launchArguments = ["UI_TESTING"]
         app.launchEnvironment["UI_TEST_SWIPE_SETTINGS"] = "1"
         app.launch()
 
         let queueSort = app.buttons["sort-queue"]
-        let continuation = app.buttons["queue-continue-playing"]
         XCTAssertTrue(queueSort.waitForExistence(timeout: 10))
         XCTAssertEqual(queueSort.value as? String, "Newest First")
-        XCTAssertEqual(continuation.value as? String, "On")
-        continuation.tap()
-        XCTAssertEqual(continuation.value as? String, "Off")
         queueSort.tap()
+        app.buttons["Oldest First"].tap()
         XCTAssertEqual(queueSort.value as? String, "Oldest First")
+        queueSort.tap()
+        app.buttons["Manual"].tap()
+        XCTAssertEqual(queueSort.value as? String, "Manual")
 
         app.tabBars.buttons["Inbox"].tap()
         let inboxSort = app.buttons["sort-inbox"]
         XCTAssertEqual(inboxSort.value as? String, "Newest First")
         inboxSort.tap()
+        app.buttons["Oldest First"].tap()
         XCTAssertEqual(inboxSort.value as? String, "Oldest First")
         XCTAssertTrue(app.buttons["Refresh"].exists)
         app.tabBars.buttons["Someday"].tap()
         let somedaySort = app.buttons["sort-someday"]
         XCTAssertEqual(somedaySort.value as? String, "Newest First")
         somedaySort.tap()
+        app.buttons["Oldest First"].tap()
         XCTAssertEqual(somedaySort.value as? String, "Oldest First")
-        app.tabBars.buttons["Settings"].tap()
-        XCTAssertFalse(app.switches["Continue Playing Up Next"].exists)
         app.tabBars.buttons["Queue"].tap()
-        XCTAssertEqual(queueSort.value as? String, "Oldest First")
-        XCTAssertEqual(continuation.value as? String, "Off")
+        XCTAssertEqual(queueSort.value as? String, "Manual")
     }
 
     func testAutomaticAnalysisLabelUsesPreferredEnglishSpelling() {

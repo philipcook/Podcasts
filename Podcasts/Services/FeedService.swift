@@ -9,6 +9,7 @@ struct FeedEpisode: Sendable {
     var duration: Double?
     var fileSize: Int64? = nil
     var notes: String
+    var chapterURL: String? = nil
 }
 
 struct PodcastFeed: Sendable {
@@ -204,7 +205,8 @@ final class RSSReader: NSObject, XMLParserDelegate {
                                published: parseDate(fields["pubdate"]) ?? .distantPast,
                                duration: parseDuration(fields["itunes:duration"]),
                                fileSize: fields["length"].flatMap(Int64.init).flatMap { $0 > 0 ? $0 : nil },
-                               notes: fields["content:encoded"] ?? fields["description"] ?? "")
+                               notes: fields["content:encoded"] ?? fields["description"] ?? "",
+                               chapterURL: artworkURL(fields["chapters"], relativeTo: url))
         }.sorted { $0.published > $1.published }
         guard !episodes.isEmpty else {
             throw AppFailure.message("This feed has no supported HTTP or HTTPS audio episodes.")
@@ -262,7 +264,9 @@ final class RSSReader: NSObject, XMLParserDelegate {
             item?["length"] = attributeDict["length"]
         }
         if item != nil, parentName == "item" {
-            if qualifiedName == "itunes:image" {
+            if qualifiedName == "podcast:chapters" {
+                item?["chapters"] = attributeDict["url"]
+            } else if qualifiedName == "itunes:image" {
                 item?["artwork"] = attributeDict["href"]
             } else if qualifiedName == "media:thumbnail" {
                 item?["artwork"] = attributeDict["url"]

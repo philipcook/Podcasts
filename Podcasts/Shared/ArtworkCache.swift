@@ -59,7 +59,7 @@ import UIKit
                     data = downloaded
                     await self.store(downloaded, response: response, for: url, version: version)
                 } catch {
-                    AppLog.library.error("Artwork load failed: \(error.localizedDescription, privacy: .public)")
+                    AppLog.library.error("Artwork load failed: \((error as NSError).code, privacy: .public)")
                     return nil
                 }
             }

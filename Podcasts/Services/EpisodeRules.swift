@@ -6,11 +6,12 @@ enum EpisodeRules {
         case complete
     }
 
-    static func expired(_ episode: Episode, podcast: Podcast, now: Date) -> Bool {
+    static func expired(_ episode: Episode, podcast: Podcast, now: Date, defaultDays: Int = 0) -> Bool {
+        let days = podcast.inactiveDays < 0 ? defaultDays : podcast.inactiveDays
         guard episode.placement == .inbox || episode.placement == .queued,
-              podcast.inactiveDays > 0 else { return false }
+              days > 0 else { return false }
         let origin = episode.lastActivity ?? episode.arrived
-        return now.timeIntervalSince(origin) >= Double(podcast.inactiveDays) * 86400
+        return now.timeIntervalSince(origin) >= Double(days) * 86400
     }
 
     static func excess(_ episodes: [Episode], limit: Int) -> [Episode] {

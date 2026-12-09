@@ -164,6 +164,8 @@ struct CarPlayChapters: Equatable {
         guard controller != nil else { return }
         let (lists, chapterList) = withObservationTracking {
             _ = store.playback.isStarting
+            _ = store.preparingStreamID
+            _ = store.playbackMessage
             _ = store.playback.startFailed
             return (CarPlayEpisodeLists(store: store, playing: store.playback.hasStartedPlayback,
                                         itemLimit: CPListTemplate.maximumItemCount, sectionLimit: CPListTemplate.maximumSectionCount),
@@ -325,7 +327,10 @@ struct CarPlayChapters: Equatable {
 
     private func resolveSelection() {
         guard let selection else { return }
-        if store.current?.id != selection.episodeID {
+        if store.preparingStreamID == selection.episodeID { return }
+        if store.playbackMessage != nil {
+            finish(.failed)
+        } else if store.current?.id != selection.episodeID {
             finish(.cancelled)
         } else if store.playback.startFailed {
             finish(.failed)
@@ -337,6 +342,7 @@ struct CarPlayChapters: Equatable {
     }
 
     private func cancelStart() {
+        if let selection, store.preparingStreamID == selection.episodeID { store.cancelStreamPreparation() }
         guard let selection, selection.ownsPlaybackStart, store.current?.id == selection.episodeID,
               store.playback.isStarting else { return }
         store.playback.pause()
@@ -351,7 +357,7 @@ struct CarPlayChapters: Equatable {
         AppLog.ui.notice("CarPlay playback selection \(result.rawValue, privacy: .public)")
         switch result {
         case .ready: showNowPlaying()
-        case .failed: showPlaybackError("Couldn't Play Episode")
+        case .failed: showPlaybackError(store.playbackMessage ?? "Couldn't Play Episode")
         case .timedOut: showPlaybackError("Audio Took Too Long to Load")
         case .cancelled: break
         }

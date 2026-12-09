@@ -123,9 +123,11 @@ extension AppStore {
         AppLog.playback.notice("Shortcut Play or Pause")
         if current != nil {
             playback.toggle()
-        } else if let next = queue.first {
-            play(next)
+        } else {
+            try playFromHomeScreen()
+            return
         }
+        if let playbackMessage { throw AppFailure.message(playbackMessage) }
         if playback.startFailed {
             throw AppFailure.message(errorMessage ?? "Playback could not start.")
         }

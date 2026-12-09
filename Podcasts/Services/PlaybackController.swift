@@ -62,11 +62,19 @@ import UIKit
     private var loadFailed = false
     func restore() {
         guard loadedID == nil else { return }
-        if let episode = store?.current { load(episode, autoplay: false) }
+        guard let store, let episode = store.current else { return }
+        if store.readableAudio(episode) != nil {
+            load(episode, autoplay: false)
+        } else {
+            position = episode.progress
+            duration = episode.duration ?? 0
+            updateNowPlaying()
+        }
     }
-    func load(_ episode: Episode, autoplay: Bool) {
+    func load(_ episode: Episode, autoplay: Bool, preparedAsset: AVURLAsset? = nil) {
         loadTask?.cancel()
-        AppLog.playback.notice("Load \(episode.title, privacy: .public) autoplay=\(autoplay) progress=\(Int(episode.progress))s local=\(episode.localFilename != nil)")
+        AppLog.playback.notice("Load \(episode.id.uuidString, privacy: .public) autoplay=\(autoplay) progress=\(Int(episode.progress))s local=\(episode.localFilename != nil)")
+        if let endTimerEpisode, endTimerEpisode != episode.id { setTimer(minutes: nil) }
         loadedID = episode.id
         playWhenReady = autoplay
         loadFailed = false
@@ -78,16 +86,21 @@ import UIKit
         position = episode.progress
         duration = episode.duration ?? 0
         lastSaved = position
-        let local = store?.audioURL(episode).flatMap {
-            FileManager.default.isReadableFile(atPath: $0.path) ? $0 : nil
-        }
-        let stream = URL(string: episode.enclosureURL).flatMap { FeedService.isSupportedURL($0) ? $0 : nil }
-        loadedMediaID = local == nil ? nil : episode.localFilename
-        guard let source = local ?? stream else {
-            failLoad(AppFailure.message("The episode audio URL is invalid."))
+        guard let library = store else { return }
+        let asset: AVURLAsset
+        do {
+            if let preparedAsset { asset = preparedAsset }
+            else { asset = AVURLAsset(url: try library.playbackSource(episode)) }
+        } catch {
+            loadedMediaID = nil
+            loading = false
+            playWhenReady = false
+            loadFailed = true
+            startFailed = true
+            library.playbackMessage = error.localizedDescription
             return
         }
-        let asset = AVURLAsset(url: source)
+        loadedMediaID = asset.url.isFileURL ? episode.localFilename : nil
         let item = AVPlayerItem(asset: asset)
         let episodeID = episode.id
         player.replaceCurrentItem(with: item)
@@ -135,7 +148,7 @@ import UIKit
     }
     private func failLoad(_ error: Error) {
         guard !loadFailed else { return }
-        AppLog.playback.error("Load failed: \(error.localizedDescription, privacy: .public)")
+        AppLog.playback.error("Load failed: \((error as NSError).code, privacy: .public)")
         loadTask?.cancel()
         loadFailed = true
         loading = false
@@ -156,8 +169,16 @@ import UIKit
         load(episode, autoplay: autoplay)
     }
     func resume() {
+        store?.playbackMessage = nil
         guard !playing else { return }
         startFailed = false
+        if let store, store.networkAvailable == false, loadedMediaID == nil, let current = store.current {
+            if store.readableAudio(current) != nil { load(current, autoplay: true); return }
+            startFailed = true
+            do { _ = try store.playbackSource(current) }
+            catch { store.playbackMessage = error.localizedDescription }
+            return
+        }
         if loading { playWhenReady = true; return }
         if (loadedID == nil || player.currentItem?.status == .failed || loadFailed), let current = store?.current { load(current, autoplay: true); return }
         guard loadedID != nil else { return }
@@ -168,14 +189,45 @@ import UIKit
             try AVAudioSession.sharedInstance().setActive(true)
             audioSessionActive = true
             playing = true
-            player.play()
+            player.playImmediately(atRate: Float(effectiveSpeed))
             updateNowPlaying()
         } catch {
             startFailed = true
             store?.report(error)
         }
     }
+    static let speeds = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
+    var effectiveSpeed: Double {
+        guard let store else { return 1 }
+        let local = store.current.map { store.defaults.double(forKey: "speed.\($0.podcastID)") } ?? 0
+        let speed = local > 0 ? local : store.defaults.double(forKey: "playback.speed")
+        return Self.speeds.contains(speed) ? speed : 1
+    }
+    func refreshSpeed() {
+        if playing { player.rate = Float(effectiveSpeed); updateNowPlaying() }
+    }
+    private var endTimerEpisode: UUID?
+    private(set) var timerLabel = "Off"
+    @ObservationIgnored private var timerTask: Task<Void, Never>?
+    func setTimer(minutes: Int?, episode: UUID? = nil) {
+        timerTask?.cancel()
+        endTimerEpisode = episode
+        timerLabel = episode == nil ? "Off" : "End of episode"
+        guard let minutes else { return }
+        timerLabel = "\(minutes) min"
+        timerTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(minutes * 60)) } catch { return }
+            self?.pause()
+            self?.setTimer(minutes: nil)
+        }
+    }
+    func consumeEndTimer(for id: UUID) -> Bool {
+        guard endTimerEpisode == id else { return false }
+        setTimer(minutes: nil)
+        return true
+    }
     func pause() {
+        store?.cancelStreamPreparation()
         if playing { AppLog.playback.notice("Pause at \(Int(self.position))s") }
         playWhenReady = false
         player.pause()
@@ -247,7 +299,7 @@ import UIKit
     func previousChapter() {
         guard let episode = store?.current, !loading, !loadFailed, canUseTimeline(for: episode),
               let chapter = EpisodeRules.previousChapter(at: position, chapters: episode.chapters) else { return }
-        AppLog.playback.notice("Previous chapter: \(chapter.displayTitle, privacy: .public)")
+        AppLog.playback.notice("Previous chapter: \(chapter.id, privacy: .public)")
         seek(chapter.start)
     }
     func nextChapter() {
@@ -255,7 +307,7 @@ import UIKit
               let action = EpisodeRules.nextChapter(at: position, chapters: episode.chapters) else { return }
         switch action {
         case .seek(let chapter):
-            AppLog.playback.notice("Next chapter: \(chapter.displayTitle, privacy: .public)")
+            AppLog.playback.notice("Next chapter: \(chapter.id, privacy: .public)")
             seek(chapter.start)
         case .complete:
             AppLog.playback.notice("Complete from final selected chapter")
@@ -271,7 +323,7 @@ import UIKit
             loadedMediaID == episode.localFilename && loadedMediaID == episode.savedTranscriptMediaID
     }
     private func tick(_ seconds: Double) {
-        guard !loading, !seekInProgress, let loadedID, let episode = store?.current, episode.id == loadedID,
+        guard !loading, !loadFailed, player.currentItem != nil, !seekInProgress, let loadedID, let episode = store?.current, episode.id == loadedID,
               seconds.isFinite else { return }
         position = max(0, seconds)
         updateSkipBoundaries(for: episode)
@@ -290,7 +342,7 @@ import UIKit
         if abs(position - lastSaved) >= 5 { saveProgress(); updateNowPlaying() }
     }
     private func skipBoundaryReached() {
-        guard !loading, !seekInProgress, let loadedID, let episode = store?.current, episode.id == loadedID else { return }
+        guard !loading, !loadFailed, player.currentItem != nil, !seekInProgress, let loadedID, let episode = store?.current, episode.id == loadedID else { return }
         let seconds = player.currentTime().seconds
         guard seconds.isFinite else { return }
         position = max(0, seconds)
@@ -302,10 +354,10 @@ import UIKit
         else { return false }
         let end = EpisodeRules.completionBoundary(duration: duration, skipLast: store?.podcast(for: episode)?.skipLast ?? 0)
         if let target = skip.target, duration <= 0 || target < end {
-            AppLog.playback.notice("Auto-skip \(skip.chapter.displayTitle, privacy: .public) (\(String(describing: skip.chapter.kind), privacy: .public)) → \(Int(target))s")
+            AppLog.playback.notice("Auto-skip \(skip.chapter.id, privacy: .public) (\(String(describing: skip.chapter.kind), privacy: .public)) → \(Int(target))s")
             seek(target)
         } else {
-            AppLog.playback.notice("Auto-skip \(skip.chapter.displayTitle, privacy: .public) (\(String(describing: skip.chapter.kind), privacy: .public)) completes episode")
+            AppLog.playback.notice("Auto-skip \(skip.chapter.id, privacy: .public) (\(String(describing: skip.chapter.kind), privacy: .public)) completes episode")
             store?.completeCurrent()
         }
         return true
@@ -337,7 +389,7 @@ import UIKit
         info[MPMediaItemPropertyArtist] = store?.podcast(for: current)?.title ?? Branding.name
         info[MPMediaItemPropertyPlaybackDuration] = duration
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
-        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1 : 0
+        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? effectiveSpeed : 0
         info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }

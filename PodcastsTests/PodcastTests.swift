@@ -539,10 +539,10 @@ private actor RefreshLoader {
 
         store.play(episode)
 
-        XCTAssertTrue(store.playback.startFailed)
+        XCTAssertNil(store.current)
         XCTAssertFalse(store.playback.isStarting)
         XCTAssertFalse(store.playback.playing)
-        XCTAssertNotNil(store.errorMessage)
+        XCTAssertNotNil(store.playbackMessage)
     }
 
     func testChapterTimelineEligibilityObservesLoadedEpisodeChanges() throws {
@@ -577,6 +577,18 @@ private actor RefreshLoader {
 
         second.analysisMediaID = "different.mp3"
         XCTAssertFalse(store.playback.canUseTimeline(for: second))
+    }
+
+    func testLateAdvertDoesNotSkipEarlierSpeech() throws {
+        let transcript = [
+            TranscriptSegment(id: 0, start: 0, end: 495, text: "Interview"),
+            TranscriptSegment(id: 1, start: 495, end: 540, text: "Sponsor"),
+            TranscriptSegment(id: 2, start: 540, end: 600, text: "Discussion")
+        ]
+        let chapters = try ShortcutChapters.chapters(from: "08:15 Advert\n09:00 Discussion", transcript: transcript, duration: 600)
+        XCTAssertEqual(chapters.map(\.kind), [.content, .advert, .content])
+        XCTAssertNil(EpisodeRules.chapterSkip(at: 480, chapters: chapters, bypassIDs: []))
+        XCTAssertEqual(EpisodeRules.chapterSkip(at: 495, chapters: chapters, bypassIDs: [])?.target, 540)
     }
 
     func testShortcutChapterTextSnapsToTranscriptAndMapsMarkers() throws {
@@ -728,7 +740,7 @@ private actor RefreshLoader {
         let store = try store()
         try store.subscribe(feed(), catalogID: 123)
         XCTAssertEqual(store.episodes.count, 4)
-        XCTAssertEqual(store.inbox.map(\.title), ["Episode 3", "Episode 2", "Episode 1", "Episode 0"])
+        XCTAssertEqual(store.inbox.map(\.title), ["Episode 3"])
         XCTAssertThrowsError(try store.subscribe(feed(), catalogID: 123))
         var alias = feed()
         alias.url = "https://example.com/alias"
@@ -850,6 +862,8 @@ private actor RefreshLoader {
         let rows = store.episodes.sorted { $0.published > $1.published }
         rows[0].placement = .queued
         rows[1].placement = .current
+        rows[2].placement = .inbox
+        rows[3].placement = .inbox
         rows[2].played = true
 
         XCTAssertEqual(store.inbox.map(\.id), [rows[3].id])
@@ -948,7 +962,7 @@ private actor RefreshLoader {
         let hourlyCount = await loader.calls
         XCTAssertEqual(hourlyCount, 2)
     }
-    func testManualRefreshBypassesHourlyLimit() async throws {
+    func testManualRefreshRespectsHourlyLimit() async throws {
         let store = try store()
         let feed = feed()
         try store.subscribe(feed)
@@ -961,8 +975,8 @@ private actor RefreshLoader {
         }
 
         let count = await loader.calls
-        XCTAssertEqual(count, 2)
-        XCTAssertEqual(store.nextRefreshDate, start.addingTimeInterval(3660))
+        XCTAssertEqual(count, 1)
+        XCTAssertEqual(store.nextRefreshDate, start.addingTimeInterval(3600))
     }
 
     func testFailedRefreshIsAlsoThrottledAndClearsBusyState() async throws {
@@ -972,7 +986,8 @@ private actor RefreshLoader {
         let start = Date()
         await store.refreshFeeds(now: start) { try await loader.load($0) }
         XCTAssertFalse(store.refreshing)
-        XCTAssertNotNil(store.errorMessage)
+        XCTAssertNil(store.errorMessage)
+        XCTAssertEqual(store.failedFeedCount, 1)
         await store.refreshFeeds(now: start.addingTimeInterval(1800)) { try await loader.load($0) }
         let count = await loader.calls
         XCTAssertEqual(count, 1)
@@ -1222,19 +1237,19 @@ private actor RefreshLoader {
         XCTAssertEqual(store.queue.map(\.id), [rows[1].id, rows[0].id])
         XCTAssertEqual(store.inbox.map(\.id), [rows[3].id, rows[2].id])
         XCTAssertEqual(store.someday.map(\.id), [rows[5].id, rows[4].id])
-        store.toggleSort(for: .queue)
-        store.toggleSort(for: .someday)
+        store.setSort(for: .queue, oldestFirst: true)
+        store.setSort(for: .someday, oldestFirst: true)
         let reloaded = try AppStore(context: ModelContext(store.context.container), defaults: defaults)
         XCTAssertEqual(reloaded.queue.map(\.id), [rows[0].id, rows[1].id])
         XCTAssertEqual(reloaded.inbox.map(\.id), [rows[3].id, rows[2].id])
         XCTAssertEqual(reloaded.someday.map(\.id), [rows[4].id, rows[5].id])
-        reloaded.toggleSort(for: .inbox)
+        reloaded.setSort(for: .inbox, oldestFirst: true)
         XCTAssertEqual(reloaded.inbox.map(\.id), [rows[2].id, rows[3].id])
 
         rows[0].published = rows[1].published
         let tied = [rows[0], rows[1]].sorted { $0.identity < $1.identity }.map(\.id)
         XCTAssertEqual(store.queue.map(\.id), tied)
-        store.toggleSort(for: .queue)
+        store.setSort(for: .queue, oldestFirst: false)
         XCTAssertEqual(store.queue.map(\.id), tied)
     }
 
@@ -1259,23 +1274,16 @@ private actor RefreshLoader {
         let reloaded = try AppStore(context: ModelContext(store.context.container), defaults: defaults)
         XCTAssertTrue(reloaded.queueUsesCustomOrder)
         XCTAssertEqual(reloaded.queue.map(\.id), [rows[2].id, rows[3].id, rows[1].id])
-        reloaded.toggleSort(for: .queue)
+        reloaded.setSort(for: .queue, oldestFirst: false)
         XCTAssertFalse(reloaded.queueUsesCustomOrder)
         XCTAssertEqual(reloaded.queue.map(\.id), [rows[1].id, rows[2].id, rows[3].id])
+        reloaded.useManualQueueOrder()
+        XCTAssertTrue(reloaded.queueUsesCustomOrder)
         reloaded.completeCurrent()
         XCTAssertEqual(reloaded.current?.id, rows[1].id)
         reloaded.playback.stop()
     }
 
-    func testContinuePlayingResetsLegacyPreferenceOnlyOnce() throws {
-        let defaults = testDefaults()
-        defaults.set(false, forKey: "playback.continuePlayingUpNext")
-        let store = try store(defaults: defaults)
-        XCTAssertTrue(store.continuePlayingUpNext)
-        store.continuePlayingUpNext = false
-        let reloaded = try AppStore(context: ModelContext(store.context.container), defaults: defaults)
-        XCTAssertFalse(reloaded.continuePlayingUpNext)
-    }
     func testQueueAndSomedayDownloadWithoutAutoDownload() throws {
         let store = try store()
         try store.subscribe(feed())
@@ -1408,6 +1416,10 @@ private actor RefreshLoader {
         rows[0].progress = 42
         rows[0].enclosureURL = "http://127.0.0.1:1/previous.mp3"
         store.enqueue(rows[1], first: false)
+        let audio = DownloadManager.directory.appendingPathComponent(UUID().uuidString + ".wav")
+        try UITestFixtures.writeAudio(to: audio)
+        defer { try? FileManager.default.removeItem(at: audio) }
+        rows[2].localFilename = audio.lastPathComponent
         store.enqueue(rows[2], first: false)
         store.play(rows[2])
         XCTAssertEqual(store.current?.id, rows[2].id)
@@ -1564,6 +1576,41 @@ private actor RefreshLoader {
         XCTAssertEqual(center.skipForwardCommand.preferredIntervals.map(\.intValue), [45])
     }
 
+    func testOfflinePlaybackKeepsQueueAndDefersNetworkWork() async throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let rows = Array(store.inbox.prefix(3))
+        XCTAssertEqual(rows.count, 3)
+        guard rows.count == 3 else { return }
+        store.updateNetwork(false)
+        rows[0].placement = .current
+        rows[0].progress = 3
+        store.playback.restore()
+        XCTAssertEqual(store.playback.position, 3)
+        XCTAssertFalse(store.playback.loading)
+
+        let file = DownloadManager.directory.appendingPathComponent(UUID().uuidString + ".wav")
+        try UITestFixtures.writeAudio(to: file)
+        defer { store.playback.stop(); try? FileManager.default.removeItem(at: file) }
+        rows[2].localFilename = file.lastPathComponent
+        store.enqueue(rows[1], first: true)
+        store.enqueue(rows[2], first: false)
+        store.play(rows[1])
+        XCTAssertEqual(store.current?.id, rows[0].id)
+        XCTAssertNotNil(store.playbackMessage)
+        XCTAssertEqual(rows[1].downloadState, "Waiting for connection")
+        await store.refreshFeeds(manual: true) { _ in
+            XCTFail("Offline refresh contacted a feed")
+            throw URLError(.notConnectedToInternet)
+        }
+        XCTAssertNil(store.nextRefreshDate)
+        XCTAssertNil(store.errorMessage)
+        store.completeCurrent()
+        XCTAssertEqual(store.current?.id, rows[2].id)
+        XCTAssertEqual(store.queue.map(\.id), [rows[1].id])
+        XCTAssertFalse(rows[1].played)
+    }
+
     func testCompletedEpisodeAdvancesAndMarksPlayed() throws {
         let store = try store()
         try store.subscribe(feed())
@@ -1578,14 +1625,14 @@ private actor RefreshLoader {
         store.playback.stop()
     }
 
-    func testCompletionWithContinuationOffLeavesUpNextInOrder() throws {
+    func testOfflineCompletionLeavesUndownloadedEpisodesInOrder() throws {
         let store = try store()
+        store.updateNetwork(false)
         try store.subscribe(feed())
         let current = store.inbox[0]
         current.placement = .current
         for episode in store.inbox.prefix(2) { store.enqueue(episode, first: false) }
         let queuedIDs = store.queue.map(\.id)
-        store.continuePlayingUpNext = false
 
         store.completeCurrent()
 
@@ -1611,13 +1658,7 @@ private actor RefreshLoader {
                 store.playback.stop()
                 try? FileManager.default.removeItem(at: url)
             }
-            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1))
-            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 80_000))
-            buffer.frameLength = 80_000
-            do {
-                let file = try AVAudioFile(forWriting: url, settings: format.settings)
-                try file.write(from: buffer)
-            }
+            try UITestFixtures.writeAudio(to: url)
             current.localFilename = filename
             current.analysisMediaID = filename
             current.chapters = [

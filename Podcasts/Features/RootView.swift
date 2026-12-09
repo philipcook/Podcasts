@@ -4,17 +4,11 @@ struct RootView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     var uiTesting = false
-    @State private var unavailableMessage: String?
-    @State private var ineligible = false
     @State private var miniPlayerHeight: CGFloat = 66
 
     var body: some View {
         @Bindable var store = store
         Group {
-            if ineligible && !uiTesting {
-                ContentUnavailableView(Branding.name, systemImage: "apple.intelligence",
-                                       description: Text(unavailableMessage ?? "An Apple Intelligence-capable iPhone is required."))
-            } else {
                 TabView(selection: $store.selectedTab) {
                     Tab("Queue", systemImage: "text.line.first.and.arrowtriangle.forward", value: 0) { withMiniPlayer(QueueView()) }
                     Tab("Inbox", systemImage: "tray", value: 1) { withMiniPlayer(InboxView()) }
@@ -23,21 +17,22 @@ struct RootView: View {
                     Tab("Settings", systemImage: "gearshape", value: 4) { withMiniPlayer(SettingsView()) }
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    if let message = unavailableMessage, !uiTesting {
-                        Text(message).font(.caption).padding(10).frame(maxWidth: .infinity)
-                            .background(.yellow.opacity(0.15))
+                    if let message = store.playbackMessage {
+                        HStack {
+                            Text(message).font(.caption)
+                            Spacer()
+                            Button("Dismiss") { store.playbackMessage = nil }
+                        }.padding(.horizontal)
                     }
+
                 }
                 .sheet(isPresented: $store.showPlayer) { PlayerView() }
-            }
         }
         .alert("Unable to Complete Action", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
             Button("OK") { store.errorMessage = nil }
         } message: { Text(store.errorMessage ?? "") }
         .task {
-            unavailableMessage = AIAvailability.message
-            ineligible = AIAvailability.ineligible
-            if !uiTesting && !ineligible { store.launch() }
+            if !uiTesting { store.launch() }
         }
         .task {
             guard !uiTesting else { return }
@@ -46,17 +41,14 @@ struct RootView: View {
                 catch is CancellationError { return }
                 catch { store.report(error); return }
                 guard scenePhase == .active else { continue }
-                unavailableMessage = AIAvailability.message
-                ineligible = AIAvailability.ineligible
-                if unavailableMessage == nil { store.resumeAnalysis() }
+                store.dispatchShortcutChapters()
+                if AIAvailability.message == nil { store.resumeAnalysis() }
             }
         }
         .onChange(of: scenePhase) { _, phase in
             guard !uiTesting else { return }
             if phase == .active {
-                unavailableMessage = AIAvailability.message
-                ineligible = AIAvailability.ineligible
-                if !ineligible { store.foreground() }
+                store.foreground()
             } else if phase == .background {
                 store.persist()
                 BackgroundWork.schedule()
@@ -89,6 +81,7 @@ struct QueueView: View {
     @State private var selectedPodcast: Podcast?
 
     var body: some View {
+        let queuedEpisodes = store.queue
         NavigationStack {
             List {
                 if let current = store.current {
@@ -111,7 +104,7 @@ struct QueueView: View {
                     }
                 }
                 Section {
-                    ForEach(store.queue) { episode in
+                    ForEach(queuedEpisodes) { episode in
                         Button { selectedEpisode = episode } label: {
                             EpisodeRow(episode: episode, artworkSurface: .queue, style: .queue,
                                        publishDateStyle: .queue)
@@ -127,13 +120,7 @@ struct QueueView: View {
                 } header: {
                     Text("Up Next")
                 } footer: {
-                    if let queueRemainingTime {
-                        Text(queueRemainingTime)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 16)
-                    }
+                    QueueRemainingTime(current: store.current, queuedEpisodes: queuedEpisodes)
                 }
             }
             .listStyle(.insetGrouped)
@@ -142,25 +129,31 @@ struct QueueView: View {
             .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
             .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarTrailing) {
                     SortToolbarButton(list: .queue, oldestFirst: store.queueOldestFirst,
                                       customOrder: store.queueUsesCustomOrder)
-                    Button {
-                        store.continuePlayingUpNext.toggle()
-                    } label: {
-                        Image(systemName: store.continuePlayingUpNext ? "play.circle.fill" : "stop.circle")
-                    }
-                    .accessibilityLabel("Continue Playing")
-                    .accessibilityValue(store.continuePlayingUpNext ? Text("On") : Text("Off"))
-                    .accessibilityIdentifier("queue-continue-playing")
                 }
             }
         }
     }
+}
 
-    private var queueRemainingTime: String? {
-        let queuedEpisodes = store.queue
-        let current = store.current
+private struct QueueRemainingTime: View {
+    @Environment(AppStore.self) private var store
+    let current: Episode?
+    let queuedEpisodes: [Episode]
+
+    var body: some View {
+        if let remainingTime {
+            Text(remainingTime)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 16)
+        }
+    }
+
+    private var remainingTime: String? {
         guard current != nil || !queuedEpisodes.isEmpty else { return nil }
 
         var totalSeconds = 0.0
@@ -220,6 +213,15 @@ struct InboxView: View {
                 if store.inbox.isEmpty {
                     ContentUnavailableView("Inbox Is Empty", systemImage: "tray",
                                            description: Text("Unplayed episodes outside Queue and Someday appear here."))
+                }
+            }
+            .safeAreaInset(edge: .top) {
+                if let message = store.refreshMessage {
+                    HStack {
+                        Text(message).font(.caption)
+                        Spacer()
+                        Button("Dismiss") { store.refreshMessage = nil }
+                    }.padding(.horizontal)
                 }
             }
             .navigationTitle("Inbox")
@@ -310,14 +312,34 @@ private struct SortToolbarButton: View {
     var customOrder = false
 
     var body: some View {
-        Button {
-            store.toggleSort(for: list)
+        Menu {
+            sortOption("Oldest First", selected: !customOrder && oldestFirst) {
+                store.setSort(for: list, oldestFirst: true)
+            }
+            sortOption("Newest First", selected: !oldestFirst && !customOrder) {
+                store.setSort(for: list, oldestFirst: false)
+            }
+            if list == .queue {
+                sortOption("Manual", selected: customOrder) {
+                    store.useManualQueueOrder()
+                }
+            }
         } label: {
-            Image(systemName: customOrder ? "arrow.up.arrow.down" : oldestFirst ? "arrow.up" : "arrow.down")
+            Image(systemName: "arrow.up.arrow.down")
         }
-        .accessibilityLabel("Sort")
-        .accessibilityValue(customOrder ? Text("Custom Order") : oldestFirst ? Text("Oldest First") : Text("Newest First"))
+        .accessibilityLabel("Sort By")
+        .accessibilityValue(customOrder ? Text("Manual") : oldestFirst ? Text("Oldest First") : Text("Newest First"))
         .accessibilityIdentifier("sort-\(list.rawValue)")
+    }
+
+    private func sortOption(_ title: LocalizedStringKey, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if selected {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
     }
 }
 

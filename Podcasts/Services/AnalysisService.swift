@@ -516,7 +516,7 @@ enum ModelAnalysis {
             // Log request coordinates and sizes, never the transcript or the user's prompt.
             let category = Failure(error)?.rawValue ?? String(reflecting: Swift.type(of: error))
             let details = "\(type) \(chunk.progress) \(chunk.partition) build \(build), \(os), body [\(ids)], context [\(context)], seconds \(interval), input chars \(input.count), tokens \(tokens.map(String.init) ?? "unknown")"
-            log.error("\(details, privacy: .public): \(category, privacy: .public) \(error.localizedDescription, privacy: .public)")
+            log.error("\(details, privacy: .public): \(category, privacy: .public) \((error as NSError).code, privacy: .public)")
             #if DEBUG
             if chunk.partition.isEmpty {
                 if #available(iOS 27.0, *), case let LanguageModelError.refusal(refusal) = error,
@@ -743,7 +743,7 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
             episode.pendingGeneration = false
             episode.analysisState = episode.hasImportedChapters ? "Chapters ready" : "Waiting for Shortcut chapters"
             try store.save()
-            AppLog.chapters.notice("Transcript ready for Shortcut: \(episode.title, privacy: .public)")
+            AppLog.chapters.notice("Transcript ready for Shortcut: \(episode.id.uuidString, privacy: .public)")
             store.dispatchShortcutChapters()
             return
         }
@@ -805,7 +805,7 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
 
     private func publish(_ episode: Episode, mediaID: String, preserveChoices: Bool,
                          store: AppStore) throws {
-        var chapters = store.applyingChapterDefaults(to: try ChapterValidation.reconcile(episode.workingChapters))
+        var chapters = store.applyingChapterDefaults(to: try ChapterValidation.reconcile(episode.workingChapters), podcastID: episode.podcastID)
         let previousChapters = episode.chapters
         let previousMediaID = episode.analysisMediaID
         let previousPrompt = episode.analysisPrompt

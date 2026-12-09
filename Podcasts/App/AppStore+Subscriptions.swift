@@ -1,0 +1,130 @@
+import Foundation
+import SwiftData
+import OSLog
+
+extension AppStore {
+    func subscribe(_ feed: PodcastFeed, catalogID: Int? = nil) throws {
+        guard !podcasts.contains(where: { $0.feedURL == feed.url || (catalogID != nil && $0.catalogID == catalogID) }) else {
+            throw AppFailure.message("You are already subscribed to this podcast.")
+        }
+        let podcast = Podcast(feedURL: feed.url, title: feed.title, publisher: feed.publisher,
+                              artworkURL: feed.artworkURL, catalogID: catalogID, language: feed.language)
+        try save()
+        let initialCount = episodes.count
+        context.insert(podcast)
+        podcasts.append(podcast)
+        merge(feed, into: podcast)
+        do { try save() }
+        catch {
+            for episode in episodes.dropFirst(initialCount) {
+                episodesByID[episode.id] = nil
+                defaults.removeObject(forKey: "publisher.url.\(episode.id)")
+            }
+            episodes.removeLast(episodes.count - initialCount)
+            podcasts.removeAll { $0 === podcast }
+            context.rollback()
+            throw error
+        }
+        AppLog.library.notice("Subscribed \(podcast.id.uuidString, privacy: .public)")
+    }
+    func unsubscribe(_ podcast: Podcast) throws {
+        guard podcasts.contains(where: { $0.id == podcast.id }) else { return }
+        AppLog.library.notice("Unsubscribed \(podcast.id.uuidString, privacy: .public)")
+        let removedEpisodes = episodes.filter { $0.podcastID == podcast.id }
+        try save()
+        let ids = Set(removedEpisodes.map(\.id))
+        let removedObjects = Set(removedEpisodes.map(ObjectIdentifier.init))
+        let wasPlayingThisShow = current.map { ids.contains($0.id) } ?? false
+        let filenames = removedEpisodes.compactMap(\.localFilename)
+        let pendingKey = "audio.pendingRemoval"
+        let prior = defaults.stringArray(forKey: pendingKey) ?? []
+        defaults.set(Array(Set(prior + filenames)), forKey: pendingKey)
+        let transfers = removedEpisodes.map { ($0.id, $0.downloadToken) }
+        let jobs = shortcutChapterJobs.filter { ids.contains($0.episodeID) }
+        let removedJobs = Set(jobs.map(ObjectIdentifier.init))
+        for job in jobs { context.delete(job) }
+        for episode in removedEpisodes { context.delete(episode) }
+        context.delete(podcast)
+        do { try save() }
+        catch {
+            context.rollback()
+            defaults.set(prior, forKey: pendingKey)
+            throw error
+        }
+        episodes.removeAll { removedObjects.contains(ObjectIdentifier($0)) }
+        podcasts.removeAll { $0 === podcast }
+        shortcutChapterJobs.removeAll { removedJobs.contains(ObjectIdentifier($0)) }
+        if wasPlayingThisShow { currentEpisode = nil; playback.stop() }
+        for (id, token) in transfers {
+            analysis.cancel(id)
+            downloads.cancel(id, token: token)
+            episodesByID[id] = nil
+        }
+        retryRemovedAudio()
+        refreshAccentColor()
+    }
+
+    func retryRemovedAudio() {
+        let key = "audio.pendingRemoval"
+        guard let pending = defaults.stringArray(forKey: key), !pending.isEmpty else { return }
+        let live = Set(episodes.compactMap(\.localFilename))
+        var failed: [String] = []
+        for name in pending where !live.contains(name) && name == (name as NSString).lastPathComponent {
+            let url = DownloadManager.directory.appendingPathComponent(name)
+            do {
+                for file in [url, url.appendingPathExtension("speech")] {
+                    do { try FileManager.default.removeItem(at: file) }
+                    catch let error as CocoaError where error.code == .fileNoSuchFile { continue }
+                }
+            } catch { failed.append(name); report(error) }
+        }
+        defaults.set(failed, forKey: key)
+    }
+    func importOPML(_ data: Data) async throws -> OPMLImportSummary {
+        try await importOPML(data) { try await FeedService.load($0) }
+    }
+    func importOPML(_ data: Data,
+                    loadFeed: @MainActor (String) async throws -> PodcastFeed) async throws -> OPMLImportSummary {
+        let feedURLs = try OPMLService.feedURLs(from: data)
+        var seen = Set<String>()
+        var subscribedURLs = Set(podcasts.map(\.feedURL))
+        var imported = 0
+        var skipped = 0
+        var failures: [String] = []
+
+        for rawURL in feedURLs {
+            let url: URL
+            do {
+                url = try FeedService.canonicalURL(rawURL)
+            } catch {
+                failures.append("\(rawURL): \(error.localizedDescription)")
+                continue
+            }
+
+            let canonicalURL = url.absoluteString
+            guard seen.insert(canonicalURL).inserted else {
+                skipped += 1
+                continue
+            }
+            guard !subscribedURLs.contains(canonicalURL) else {
+                skipped += 1
+                continue
+            }
+
+            do {
+                let feed = try await loadFeed(canonicalURL)
+                guard !subscribedURLs.contains(feed.url) else {
+                    skipped += 1
+                    continue
+                }
+                try subscribe(feed)
+                subscribedURLs.insert(feed.url)
+                imported += 1
+            } catch {
+                failures.append("\(canonicalURL): \(error.localizedDescription)")
+            }
+        }
+
+        return OPMLImportSummary(imported: imported, skipped: skipped, failures: failures)
+    }
+}

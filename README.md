@@ -1,6 +1,6 @@
 # Podcasts
 
-Native iPhone podcast player for iOS 26+, requiring an Apple Intelligence-capable iPhone.
+Native iPhone podcast player for iOS 26+.
 Bundle identifier: `org.philipcook.Podcasts`.
 
 ## Open and run
@@ -14,7 +14,7 @@ to incrementally build and install the development-signed Release app without an
 If multiple iPhones are connected, set `DEVICE` to the desired device's UDID. The build uses
 the project's signing settings and must be reinstalled when its provisioning profile expires.
 
-The app requires Apple Intelligence-capable hardware. If Intelligence is disabled or its model
+Playback works independently of Apple Intelligence. Native model classification requires compatible hardware. If Intelligence is disabled or its model
 is still preparing, the app explains the condition and queues analysis until the model is ready.
 The simulator can exercise the interface and deterministic tests, but is not evidence of
 on-device model accuracy or background execution.
@@ -68,13 +68,13 @@ default). The player, mini-player forward button, and remote time skips use the 
 Background audio, Now Playing metadata, interruptions, and remote controls use Apple's media APIs.
 Chapter controls navigate selected chapter groups on matching downloaded audio; they are unavailable
 without a usable selection. Previous restarts the first selected chapter when there is no earlier one.
-Next from the final selected chapter marks the episode played and follows Queue's **Continue Playing** control.
+Next from the final selected chapter marks the episode played and starts the next playable episode in Up Next.
 Outside a selected chapter, Next seeks the next selected chapter if there is one; otherwise it is disabled.
 Deselected chapters are not chapter-navigation targets.
 
 ### Episode lifecycle
 
-- Subscribing adds existing feed episodes to Inbox.
+- Subscribing adds the newest existing episode to Inbox and keeps the back catalogue in Library.
 - Newly discovered episodes appear in Inbox. Refresh preserves queue, Someday, archive, played, and progress state.
 - Feed sync runs at most once per hour, including manual refresh, reopening, and background tasks.
   Attempts are remembered across launches, even if a feed fails. Concurrent refreshes share one job.
@@ -89,7 +89,7 @@ Deselected chapters are not chapter-navigation targets.
   inactivity and episode-limit archiving.
 - Archive removes an episode from active lists and deletes its download, retaining metadata and progress in Library. Use Move to Inbox or Mark as Unplayed to restore it.
 - Mark as Played additionally sets its played status. Completion and Next Chapter from the final selected chapter mark played,
-  delete local audio, and advance when Queue's **Continue Playing** is on (the default).
+  delete local audio, and advance to the next queued episode. Offline, playback continues with the first readable download in queue order. If none is available, playback stops and the remaining episodes stay queued.
   Turn it off in the Queue toolbar to stop and leave the rest of the queue in place. The former
   Settings preference resets to on when upgrading; subsequent choices are remembered.
 - Inactivity uses last playback activity, or arrival if never played. Episode limits keep the newest
@@ -161,11 +161,11 @@ Turn on **Settings › Chapters from Shortcut** to use a cloud model, such as Ch
 Shortcuts **Use Model** action, instead of on-device classification. Downloads are still transcribed
 on the iPhone, but the app does not classify them. Downloads with automatic analysis enabled, and
 episodes requested with **Generate Chapters**, join a persistent FIFO queue. The app posts one silent notification
-titled **Transcript Available** at a time after its transcript is ready, whose text is the episode's audio URL. Allow notifications
+titled **Transcript Available** at a time after its transcript is ready, whose text is an opaque request URL for this transcript and download. Allow notifications
 for the app so these can be delivered. A successful **Import Chapters** advances the queue.
 
 **Settings › Chapter Queue** shows one row per episode as its on-device and Shortcut work progresses. If a Shortcut
-does not return, use **Retry** or **Skip** on its active job. These controls cannot cancel a Shortcut
+does not return within 15 minutes, the app marks its attempt failed and advances when it next runs. Use **Retry** or **Skip** on the affected job. These controls cannot cancel a Shortcut
 already running, so an earlier run may overlap. Turning off Shortcut chapters pauses dispatch until
 the setting is enabled again.
 
@@ -181,7 +181,7 @@ The app also provides two chapter Shortcuts actions:
   `Outro` become markers that follow **Chapter Defaults**. Each time snaps to the transcript segment that
   starts in that second (or the nearest one). Import fails if the transcript is not from the current download.
 
-Leaving the Episode URL empty uses the episode that is playing. Suggested Shortcut:
+For **Get Transcript**, an empty Episode URL uses Now Playing. For manual workflows pass the returned **Chapter Request URL** into **Import Chapters**. Notification-driven workflows can pass the original notification URL to both actions. Suggested Shortcut:
 
 1. Automation: **When I get a notification** from the app with title **Transcript Available**, run
    immediately. Pass the notification's body to **Get URLs from Input**.

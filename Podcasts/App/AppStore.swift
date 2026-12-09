@@ -1,4 +1,6 @@
 import Foundation
+import Network
+import AVFoundation
 import SwiftData
 import Observation
 import OSLog
@@ -17,6 +19,61 @@ enum EpisodeList: String {
     var shortcutChapterJobs: [ShortcutChapterJob] = []
     var errorMessage: String?
     var refreshing = false
+    private(set) var networkAvailable: Bool?
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored private var refreshDeferred = false
+    private(set) var failedFeedCount = 0
+    var refreshMessage: String?
+    var playbackMessage: String?
+    private(set) var preparingStreamID: UUID?
+    @ObservationIgnored private var streamPreparation: Task<Void, Never>?
+
+    var deferNetworkWork: Bool { networkAvailable == false || (pathMonitor != nil && networkAvailable == nil) }
+
+    private(set) var usesMobileData = false
+    func downloadPolicyChanged() { resumeWaitingDownloads() }
+
+    func monitorNetwork() {
+        guard pathMonitor == nil else { return }
+        let monitor = NWPathMonitor()
+        pathMonitor = monitor
+        monitor.pathUpdateHandler = { [weak self] path in
+            let available = path.status == .satisfied
+            let mobile = path.usesInterfaceType(.cellular)
+            Task { @MainActor in
+                guard let self else { return }
+                let changedInterface = self.usesMobileData != mobile
+                self.usesMobileData = mobile
+                self.updateNetwork(available)
+                if changedInterface && !mobile && available { self.resumeWaitingDownloads() }
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "org.philipcook.Podcasts.network"))
+    }
+
+    func updateNetwork(_ available: Bool) {
+        guard networkAvailable != available else { return }
+        networkAvailable = available
+        AppLog.feeds.notice("Network available: \(available, privacy: .public)")
+        if !available, refreshing {
+            refreshTask?.cancel()
+            refreshDeferred = true
+        }
+        if available {
+            refreshMessage = nil
+            playbackMessage = nil
+            resumeWaitingDownloads()
+            if refreshDeferred { refresh() }
+        }
+    }
+
+    func resumeWaitingDownloads() {
+        guard !deferNetworkWork else { return }
+        for episode in episodes where ["Waiting for connection", "Waiting for Wi-Fi"].contains(episode.downloadState) {
+            download(episode)
+        }
+    }
+
     var showPlayer = false { didSet { if showPlayer != oldValue { AppLog.ui.notice("Player sheet \(self.showPlayer ? "opened" : "closed", privacy: .public)") } } }
     var selectedTab = 0 { didSet { if selectedTab != oldValue { AppLog.ui.notice("Selected tab \(self.selectedTab)") } } }
     var accentColor = Color(uiColor: .systemBlue)
@@ -35,18 +92,17 @@ enum EpisodeList: String {
     @ObservationIgnored private var accentArtworkTask: Task<Void, Never>?
     @ObservationIgnored private var accentArtworkKey: String?
     @ObservationIgnored private var launched = false
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored let defaults: UserDefaults
     private static let refreshAttemptKey = "library.lastFeedRefreshAttempt"
     private static let episodeArtworkFeedMetadataVersionKey = "feeds.episodeArtworkMetadataVersion"
-    private static let includedChapterKindsKey = "chapters.includedKinds"
+    static let includedChapterKindsKey = "chapters.includedKinds"
     private static let rewindIntervalKey = "playback.rewindInterval"
     private static let forwardIntervalKey = "playback.forwardInterval"
-    private static let continuePlayingUpNextKey = "queue.continuePlaying"
     private static let queueCustomOrderKey = "queue.customOrder"
     private static let automaticDownloadAnalysisKey = "chapters.automaticDownloadAnalysis"
     private static let swipeActionsKey = "episode.swipeActions"
     private(set) var swipeActions: [String: String]
-    private(set) var includedChapterKinds: Set<ChapterKind>
+    var includedChapterKinds: Set<ChapterKind>
     private(set) var queueOldestFirst: Bool
     private(set) var inboxOldestFirst: Bool
     private(set) var somedayOldestFirst: Bool
@@ -67,13 +123,6 @@ enum EpisodeList: String {
             playback.refreshRemoteSkipIntervals()
         }
     }
-    var continuePlayingUpNext: Bool {
-        didSet {
-            guard continuePlayingUpNext != oldValue else { return }
-            defaults.set(continuePlayingUpNext, forKey: Self.continuePlayingUpNextKey)
-            AppLog.playback.notice("Continue playing Up Next: \(self.continuePlayingUpNext, privacy: .public)")
-        }
-    }
     var automaticallyAnalyzeDownloads: Bool {
         didSet {
             guard automaticallyAnalyzeDownloads != oldValue else { return }
@@ -87,8 +136,8 @@ enum EpisodeList: String {
             .addingTimeInterval(3600)
     }
 
-    private var currentEpisode: Episode?
-    @ObservationIgnored private var episodesByID: [UUID: Episode] = [:]
+    var currentEpisode: Episode?
+    @ObservationIgnored var episodesByID: [UUID: Episode] = [:]
     var current: Episode? {
         if let currentEpisode, currentEpisode.placement == .current { return currentEpisode }
         return episodes.first { $0.placement == .current }
@@ -119,23 +168,25 @@ enum EpisodeList: String {
         }
     }
 
-    func toggleSort(for list: EpisodeList) {
-        let oldestFirst: Bool
+    func setSort(for list: EpisodeList, oldestFirst: Bool) {
         switch list {
         case .queue:
-            queueOldestFirst.toggle()
-            oldestFirst = queueOldestFirst
-            queueUsesCustomOrder = false
-            defaults.set(false, forKey: Self.queueCustomOrderKey)
+            queueOldestFirst = oldestFirst
+            if queueUsesCustomOrder {
+                queueUsesCustomOrder = false
+                defaults.set(false, forKey: Self.queueCustomOrderKey)
+            }
         case .inbox:
-            inboxOldestFirst.toggle()
-            oldestFirst = inboxOldestFirst
+            inboxOldestFirst = oldestFirst
         case .someday:
-            somedayOldestFirst.toggle()
-            oldestFirst = somedayOldestFirst
+            somedayOldestFirst = oldestFirst
         }
         defaults.set(oldestFirst, forKey: "sort.\(list.rawValue).oldestFirst")
         AppLog.ui.notice("Sort \(list.rawValue, privacy: .public) oldest first: \(oldestFirst, privacy: .public)")
+    }
+
+    func useManualQueueOrder() {
+        useCustomQueueOrder()
     }
 
     private func useCustomQueueOrder() {
@@ -157,7 +208,6 @@ enum EpisodeList: String {
             .compactMap(ChapterKind.init(rawValue:)))
         rewindInterval = PlaybackSkipInterval(rawValue: defaults.integer(forKey: Self.rewindIntervalKey)) ?? .thirty
         forwardInterval = PlaybackSkipInterval(rawValue: defaults.integer(forKey: Self.forwardIntervalKey)) ?? .sixty
-        continuePlayingUpNext = defaults.object(forKey: Self.continuePlayingUpNextKey) as? Bool ?? true
         automaticallyAnalyzeDownloads = defaults.object(forKey: Self.automaticDownloadAnalysisKey) as? Bool ?? true
         container = context.container
         context.autosaveEnabled = false
@@ -240,7 +290,7 @@ enum EpisodeList: String {
         do { try save() } catch { report(error) }
     }
     func report(_ error: Error) {
-        logger.error("\(error.localizedDescription, privacy: .public)")
+        logger.error("\((error as NSError).code, privacy: .public)")
         errorMessage = error.localizedDescription
     }
 
@@ -248,19 +298,18 @@ enum EpisodeList: String {
         guard !launched else { return }
         launched = true
         logger.notice("Launch: \(self.podcasts.count) podcasts, \(self.episodes.count) episodes")
+        playback.restore()
+        retryRemovedAudio()
         downloads.reconnect()
         dispatchShortcutChapters()
         maintainLibrary()
-        Task {
-            await maintenanceTask?.value
-            playback.restore()
-            refreshAccentColor()
-        }
+        refreshAccentColor()
         refresh()
         BackgroundWork.schedule()
     }
     func foreground() {
         logger.notice("Foreground")
+        resumeWaitingDownloads()
         HomeScreenSceneDelegate.updateShortcut(playing: playback.playing || playback.isStarting)
         maintainLibrary()
         resumeAnalysis()
@@ -269,92 +318,12 @@ enum EpisodeList: String {
         refresh()
         BackgroundWork.schedule()
     }
-    func subscribe(_ feed: PodcastFeed, catalogID: Int? = nil) throws {
-        guard !podcasts.contains(where: { $0.feedURL == feed.url || (catalogID != nil && $0.catalogID == catalogID) }) else {
-            throw AppFailure.message("You are already subscribed to this podcast.")
-        }
-        let podcast = Podcast(feedURL: feed.url, title: feed.title, publisher: feed.publisher,
-                              artworkURL: feed.artworkURL, catalogID: catalogID, language: feed.language)
-        context.insert(podcast)
-        podcasts.append(podcast)
-        merge(feed, into: podcast)
-        try save()
-        logger.notice("Subscribed \(feed.title, privacy: .public) <\(feed.url, privacy: .public)>")
-    }
-    func unsubscribe(_ podcast: Podcast) throws {
-        guard podcasts.contains(where: { $0.id == podcast.id }) else { return }
-        logger.notice("Unsubscribed \(podcast.title, privacy: .public)")
-        let removedEpisodes = episodes.filter { $0.podcastID == podcast.id }
-        for episode in removedEpisodes {
-            removeAudio(episode)
-        }
-        guard !removedEpisodes.contains(where: { $0.downloadState == "Could not delete download" }) else {
-            try save()
-            throw AppFailure.message("Downloaded audio could not be removed. The podcast remains subscribed.")
-        }
-        for episode in removedEpisodes {
-            if episode.placement == .current { currentEpisode = nil }
-            context.delete(episode)
-            episodesByID[episode.id] = nil
-        }
-        episodes.removeAll { $0.podcastID == podcast.id }
-        context.delete(podcast)
-        podcasts.removeAll { $0.id == podcast.id }
-        refreshAccentColor()
-        try save()
-    }
-    func importOPML(_ data: Data) async throws -> OPMLImportSummary {
-        try await importOPML(data) { try await FeedService.load($0) }
-    }
-    func importOPML(_ data: Data,
-                    loadFeed: @MainActor (String) async throws -> PodcastFeed) async throws -> OPMLImportSummary {
-        let feedURLs = try OPMLService.feedURLs(from: data)
-        var seen = Set<String>()
-        var subscribedURLs = Set(podcasts.map(\.feedURL))
-        var imported = 0
-        var skipped = 0
-        var failures: [String] = []
-
-        for rawURL in feedURLs {
-            let url: URL
-            do {
-                url = try FeedService.canonicalURL(rawURL)
-            } catch {
-                failures.append("\(rawURL): \(error.localizedDescription)")
-                continue
-            }
-
-            let canonicalURL = url.absoluteString
-            guard seen.insert(canonicalURL).inserted else {
-                skipped += 1
-                continue
-            }
-            guard !subscribedURLs.contains(canonicalURL) else {
-                skipped += 1
-                continue
-            }
-
-            do {
-                let feed = try await loadFeed(canonicalURL)
-                guard !subscribedURLs.contains(feed.url) else {
-                    skipped += 1
-                    continue
-                }
-                try subscribe(feed)
-                subscribedURLs.insert(feed.url)
-                imported += 1
-            } catch {
-                failures.append("\(canonicalURL): \(error.localizedDescription)")
-            }
-        }
-
-        return OPMLImportSummary(imported: imported, skipped: skipped, failures: failures)
-    }
-    private func merge(_ feed: PodcastFeed, into podcast: Podcast) {
+    func merge(_ feed: PodcastFeed, into podcast: Podcast) {
         var index = Dictionary(episodes.map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first })
         updatePodcast(feed, podcast: podcast)
+        let latest = feed.episodes.max { $0.published < $1.published }?.key
         for item in feed.episodes {
-            _ = merge(item, into: podcast, index: &index)
+            if let episode = merge(item, into: podcast, index: &index), item.key != latest { episode.placement = .history }
         }
     }
     private func updatePodcast(_ feed: PodcastFeed, podcast: Podcast) {
@@ -372,6 +341,7 @@ enum EpisodeList: String {
     private func merge(_ item: FeedEpisode, into podcast: Podcast, index: inout [String: Episode]) -> Episode? {
         let identity = podcast.id.uuidString + "|" + item.key
         if let episode = index[identity] {
+            if let url = item.chapterURL { defaults.set(url, forKey: "publisher.url.\(episode.id)") }
             if episode.enclosureURL != item.enclosureURL {
                 guard episode.placement != .current else { return nil }
                 episode.enclosureURL = item.enclosureURL
@@ -388,6 +358,7 @@ enum EpisodeList: String {
             let episode = Episode(podcastID: podcast.id, identity: identity, title: item.title,
                                   enclosureURL: item.enclosureURL, published: item.published,
                                   duration: item.duration, notes: item.notes)
+            if let url = item.chapterURL { defaults.set(url, forKey: "publisher.url.\(episode.id)") }
             episode.episodeArtworkURL = item.artworkURL
             episode.fileSize = item.fileSize
             episode.placement = .inbox
@@ -436,25 +407,39 @@ enum EpisodeList: String {
         } onCancel: {
             task.cancel()
         }
+        if manual && !Task.isCancelled {
+            if networkAvailable == false { refreshMessage = String(localized: "Feed refresh is waiting for a connection.") }
+            else if task.isCancelled { return }
+            else if failedFeedCount > 0 { refreshMessage = String(localized: "Some feeds could not be refreshed.") }
+            else { refreshMessage = String(localized: "Feeds are up to date.") }
+        }
     }
     private func beginRefresh(now: Date, manual: Bool,
                               loadFeed: (@Sendable (String) async throws -> PodcastFeed)?) -> Task<Void, Never>? {
         if let refreshTask { return refreshTask }
         guard !podcasts.isEmpty else { return nil }
-        if !manual, let nextRefreshDate, now < nextRefreshDate {
+        if deferNetworkWork {
+            refreshDeferred = true
+            if manual { refreshMessage = String(localized: "Feed refresh is waiting for a connection.") }
+            return nil
+        }
+        refreshDeferred = false
+        if let nextRefreshDate, now < nextRefreshDate {
+            if manual { refreshMessage = String(localized: "Feeds have already been checked this hour.") }
             AppLog.feeds.notice("Refresh skipped; next allowed \(self.nextRefreshDate?.formatted(.iso8601) ?? "never", privacy: .public)")
             return nil
         }
         AppLog.feeds.notice("\(manual ? "Manual refresh" : "Refresh") started for \(self.podcasts.count) podcasts")
-        // Persist attempts, including failures, so reopening cannot repeatedly retry a slow feed.
-        defaults.set(now, forKey: Self.refreshAttemptKey)
+        refreshMessage = nil
+        failedFeedCount = 0
         refreshing = true
         let task = Task(priority: .utility) {
             defer {
                 refreshing = false
                 refreshTask = nil
+                if refreshDeferred && networkAvailable == true { refresh() }
             }
-            await performRefresh(loadFeed: loadFeed)
+            await performRefresh(now: now, loadFeed: loadFeed)
         }
         refreshTask = task
         return task
@@ -475,12 +460,19 @@ enum EpisodeList: String {
     }
     private func apply(_ result: Result<PodcastFeed?, Error>, to podcast: Podcast,
                        index: inout [String: Episode]) async {
+        if case .failure(let error) = result {
+            if !Task.isCancelled {
+                failedFeedCount += 1
+                AppLog.feeds.notice("Feed request failed: \((error as NSError).code, privacy: .public)")
+            }
+            return
+        }
         do {
             guard let feed = try result.get() else {
-                AppLog.feeds.notice("Feed unchanged: \(podcast.title, privacy: .public)")
+                AppLog.feeds.notice("Feed unchanged: \(podcast.id.uuidString, privacy: .public)")
                 return
             }
-            AppLog.feeds.notice("Feed loaded: \(podcast.title, privacy: .public), \(feed.episodes.count) items")
+            AppLog.feeds.notice("Feed loaded: \(podcast.id.uuidString, privacy: .public), \(feed.episodes.count) items")
             updatePodcast(feed, podcast: podcast)
             var batchStart = ContinuousClock.now
             var receivedForDownload: [UUID] = []
@@ -502,11 +494,11 @@ enum EpisodeList: String {
             startAutomaticDownloads(receivedForDownload)
             defaults.set(feed.validators, forKey: "feed.validators." + podcast.id.uuidString)
         } catch {
-            AppLog.feeds.error("Feed failed: \(podcast.title, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            AppLog.feeds.error("Feed failed: \(podcast.id.uuidString, privacy: .public): \((error as NSError).code, privacy: .public)")
             if !Task.isCancelled { report(AppFailure.message("\(podcast.title): \(error.localizedDescription)")) }
         }
     }
-    private func performRefresh(loadFeed: (@Sendable (String) async throws -> PodcastFeed)?) async {
+    private func performRefresh(now: Date, loadFeed: (@Sendable (String) async throws -> PodcastFeed)?) async {
         var index: [String: Episode] = [:]
         for (offset, episode) in episodes.enumerated() {
             index[episode.identity] = episode
@@ -517,6 +509,9 @@ enum EpisodeList: String {
             }
         }
         let ordered = podcasts.sorted { $0.id.uuidString < $1.id.uuidString }
+        guard !ordered.isEmpty, !Task.isCancelled, !deferNetworkWork else { return }
+        // Charge the hourly allowance only once network work is about to start.
+        defaults.set(now, forKey: Self.refreshAttemptKey)
         let cursorKey = "library.nextRefreshPodcast"
         let start = ordered.firstIndex { $0.id.uuidString == defaults.string(forKey: cursorKey) } ?? 0
         let jobs = (ordered[start...] + ordered[..<start]).map {
@@ -561,20 +556,96 @@ enum EpisodeList: String {
         }
         if current != nil {
             playback.resume()
-        } else if let next = queue.first {
+        } else if let next = nextPlayableEpisode {
             play(next)
+        } else {
+            throw AppFailure.message(String(localized: "No queued episode is available offline."))
         }
+        if let playbackMessage { throw AppFailure.message(playbackMessage) }
         if playback.startFailed {
             throw AppFailure.message(errorMessage ?? "Playback could not start.")
         }
     }
 
+    func readableAudio(_ episode: Episode) -> URL? {
+        audioURL(episode).flatMap { FileManager.default.isReadableFile(atPath: $0.path) ? $0 : nil }
+    }
+
+    func playbackSource(_ episode: Episode) throws -> URL {
+        if let local = readableAudio(episode) { return local }
+        if let file = audioURL(episode) {
+            // Only a confirmed missing file is eligible for a streaming fallback.
+            do { _ = try FileManager.default.attributesOfItem(atPath: file.path) }
+            catch let error as CocoaError where [.fileNoSuchFile, .fileReadNoSuchFile].contains(error.code) {
+                if networkAvailable == false {
+                    throw AppFailure.message(String(localized: "The downloaded audio is missing. Download this episode again when connected."))
+                }
+                return try streamURL(episode)
+            }
+            throw AppFailure.message(String(localized: "The downloaded audio is temporarily unreadable."))
+        }
+        guard networkAvailable != false else {
+            throw AppFailure.message(String(localized: "This episode needs a connection to play."))
+        }
+        return try streamURL(episode)
+    }
+
+    private func streamURL(_ episode: Episode) throws -> URL {
+        guard let url = URL(string: episode.enclosureURL), FeedService.isSupportedURL(url) else {
+            throw AppFailure.message(String(localized: "The episode audio URL is invalid."))
+        }
+        return url
+    }
+
+    var nextPlayableEpisode: Episode? {
+        networkAvailable == false ? queue.first { readableAudio($0) != nil } : queue.first
+    }
+
+    func cancelStreamPreparation() {
+        streamPreparation?.cancel()
+        streamPreparation = nil
+        preparingStreamID = nil
+    }
+
     func play(_ episode: Episode) {
-        logger.notice("Play \(episode.title, privacy: .public) [\(episode.id.uuidString, privacy: .public)]")
+        cancelStreamPreparation()
+        playbackMessage = nil
+        logger.notice("Play \(episode.id.uuidString, privacy: .public) [\(episode.id.uuidString, privacy: .public)]")
         if current?.id == episode.id {
             playback.resume()
             return
         }
+        do {
+            let source = try playbackSource(episode)
+            let asset = AVURLAsset(url: source)
+            if !source.isFileURL, current != nil {
+                // Keep the existing player intact while checking a remote replacement.
+                let previous = current?.id
+                preparingStreamID = episode.id
+                streamPreparation = Task {
+                    defer { if !Task.isCancelled { cancelStreamPreparation() } }
+                    do {
+                        let playable = try await asset.load(.isPlayable)
+                        try Task.checkCancellation()
+                        guard playable else { throw AppFailure.message(String(localized: "This episode could not be played.")) }
+                        guard current?.id == previous, self.episode(withID: episode.id) != nil else { return }
+                        let latest = try playbackSource(episode)
+                        if latest == source { beginPlayback(episode, asset: asset) }
+                        else if latest.isFileURL { beginPlayback(episode, asset: AVURLAsset(url: latest)) }
+                    } catch {
+                        if !Task.isCancelled { playbackMessage = error.localizedDescription }
+                    }
+                }
+            } else {
+                beginPlayback(episode, asset: asset)
+            }
+        } catch {
+            AppLog.playback.notice("Playback selection unavailable")
+            playbackMessage = error.localizedDescription
+        }
+    }
+
+    private func beginPlayback(_ episode: Episode, asset: AVURLAsset) {
         playback.stop()
         var movedToQueue: Episode?
         if let old = current {
@@ -592,11 +663,11 @@ enum EpisodeList: String {
         persist()
         if let movedToQueue { download(movedToQueue) }
         refreshAccentColor()
-        playback.load(episode, autoplay: true)
+        playback.load(episode, autoplay: true, preparedAsset: asset)
     }
     func enqueue(_ episode: Episode, first: Bool) {
         guard episode.placement != .current else { return }
-        logger.notice("Queue \(first ? "next" : "last", privacy: .public): \(episode.title, privacy: .public)")
+        logger.notice("Queue \(first ? "next" : "last", privacy: .public): \(episode.id.uuidString, privacy: .public)")
         let movedToQueue = episode.placement != .queued
         let original = queue
         var rest = original.filter { $0.id != episode.id }
@@ -611,7 +682,7 @@ enum EpisodeList: String {
         if movedToQueue && episode.placement == .queued { download(episode) }
     }
     func moveToInbox(_ episode: Episode) {
-        logger.notice("Move to Inbox: \(episode.title, privacy: .public)")
+        logger.notice("Move to Inbox: \(episode.id.uuidString, privacy: .public)")
         let movedToInbox = episode.placement != .inbox
         if episode.placement == .current { playback.stop() }
         episode.placement = .inbox
@@ -624,7 +695,7 @@ enum EpisodeList: String {
         }
     }
     func moveToSomeday(_ episode: Episode) {
-        logger.notice("Move to Someday: \(episode.title, privacy: .public)")
+        logger.notice("Move to Someday: \(episode.id.uuidString, privacy: .public)")
         if episode.placement == .current {
             playback.stop()
             currentEpisode = nil
@@ -637,14 +708,14 @@ enum EpisodeList: String {
         refreshAccentColor()
     }
     func archive(_ episode: Episode, played: Bool = false) {
-        logger.notice("Archive\(played ? " as played" : "", privacy: .public): \(episode.title, privacy: .public)")
+        logger.notice("Archive\(played ? " as played" : "", privacy: .public): \(episode.id.uuidString, privacy: .public)")
         archiveWithoutSaving(episode, played: played)
         persist()
         refreshAccentColor()
     }
 
     func markUnplayed(_ episode: Episode) {
-        logger.notice("Mark unplayed: \(episode.title, privacy: .public)")
+        logger.notice("Mark unplayed: \(episode.id.uuidString, privacy: .public)")
         if episode.placement == .history {
             episode.progress = 0
             moveToInbox(episode)
@@ -700,7 +771,7 @@ enum EpisodeList: String {
                 self.backgroundAccentColor = Color(uiColor: backgroundColor)
             } catch is CancellationError {
             } catch {
-                self?.logger.error("Artwork accent color: \(error.localizedDescription, privacy: .public)")
+                self?.logger.error("Artwork accent color: \((error as NSError).code, privacy: .public)")
             }
         }
     }
@@ -714,8 +785,8 @@ enum EpisodeList: String {
 
     func completeCurrent() {
         guard let current else { return }
-        let next = continuePlayingUpNext ? queue.first : nil
-        logger.notice("Completed \(current.title, privacy: .public); next: \(next?.title ?? "none", privacy: .public)")
+        let next = playback.consumeEndTimer(for: current.id) ? nil : nextPlayableEpisode
+        logger.notice("Completed \(current.id.uuidString, privacy: .public); next: \(next?.id.uuidString ?? "none", privacy: .public)")
         archive(current, played: true)
         if let next { play(next) }
     }
@@ -741,19 +812,25 @@ enum EpisodeList: String {
     private func assignOrder(_ episodes: [Episode]) {
         for (index, episode) in episodes.enumerated() { episode.queueOrder = index }
     }
+    private func episodeLimit(_ podcast: Podcast) -> Int {
+        podcast.episodeLimit < 0 ? defaults.integer(forKey: "retention.limit") : podcast.episodeLimit
+    }
+    private func hasRetention(_ podcast: Podcast) -> Bool {
+        episodeLimit(podcast) > 0 || (podcast.inactiveDays < 0 ? defaults.integer(forKey: "retention.days") : podcast.inactiveDays) > 0
+    }
     func enforceRetention(now: Date = .now) {
-        guard podcasts.contains(where: { $0.inactiveDays > 0 || $0.episodeLimit > 0 }) else {
+        guard podcasts.contains(where: hasRetention) else {
             if context.hasChanges { persist() }
             return
         }
         let grouped = Dictionary(grouping: episodes, by: \.podcastID)
         for podcast in podcasts {
-            guard podcast.inactiveDays > 0 || podcast.episodeLimit > 0 else { continue }
+            guard hasRetention(podcast) else { continue }
             let rows = grouped[podcast.id] ?? []
-            for episode in rows where EpisodeRules.expired(episode, podcast: podcast, now: now) {
+            for episode in rows where EpisodeRules.expired(episode, podcast: podcast, now: now, defaultDays: defaults.integer(forKey: "retention.days")) {
                 archiveWithoutSaving(episode)
             }
-            for episode in EpisodeRules.excess(rows, limit: podcast.episodeLimit) { archiveWithoutSaving(episode) }
+            for episode in EpisodeRules.excess(rows, limit: episodeLimit(podcast)) { archiveWithoutSaving(episode) }
         }
         if context.hasChanges { persist() }
     }
@@ -768,97 +845,10 @@ enum EpisodeList: String {
         do {
             try save()
             let setting = enabled.map { $0 ? "on" : "off" } ?? "app default"
-            AppLog.chapters.notice("Automatic download analysis for \(podcast.title, privacy: .public): \(setting, privacy: .public)")
+            AppLog.chapters.notice("Automatic download analysis for \(podcast.id.uuidString, privacy: .public): \(setting, privacy: .public)")
         } catch {
             podcast.automaticDownloadAnalysisOverride = previous
             report(error)
-        }
-    }
-    func download(_ episode: Episode) {
-        do { try downloads.start(episode) } catch { report(error) }
-    }
-    func cancelDownload(_ episode: Episode) {
-        AppLog.downloads.notice("Cancel download: \(episode.title, privacy: .public)")
-        _ = clearShortcutRequest(episode.id)
-        let token = episode.downloadToken
-        episode.downloadState = "Not downloaded"
-        episode.pendingGeneration = false
-        episode.downloadToken = nil
-        downloads.cancel(episode.id, token: token)
-        persist()
-    }
-    func acceptDownload(id: UUID, token: String, filename: String, duration: Double, fileSize: Int64? = nil) throws -> Bool {
-        guard let episode = episodes.first(where: { $0.id == id }),
-              episode.downloadState == "Downloading", episode.downloadToken == token else { return false }
-        let previousDuration = episode.duration
-        let previousFileSize = episode.fileSize
-        let previousProgress = episode.downloadProgress
-        let previouslyPending = episode.pendingGeneration
-        episode.localFilename = filename
-        episode.duration = duration
-        if let fileSize, fileSize > 0 { episode.fileSize = fileSize }
-        episode.downloadState = "Downloaded"
-        episode.downloadProgress = 1
-        let autoAnalyze = podcast(for: episode)?.automaticDownloadAnalysisOverride ?? automaticallyAnalyzeDownloads
-        episode.pendingGeneration = previouslyPending || autoAnalyze
-        do { try save() }
-        catch {
-            episode.localFilename = nil
-            episode.duration = previousDuration
-            episode.fileSize = previousFileSize
-            episode.downloadState = "Downloading"
-            episode.downloadProgress = previousProgress
-            episode.pendingGeneration = previouslyPending
-            throw error
-        }
-        AppLog.downloads.notice("Downloaded \(episode.title, privacy: .public): \(Int(duration))s, \(fileSize ?? 0) bytes")
-        playback.downloadCompleted(for: episode)
-        if episode.pendingGeneration {
-            enqueueShortcutChapters(episode)
-        } else {
-            AppLog.chapters.notice("Downloaded without automatic analysis: \(episode.title, privacy: .public)")
-        }
-        return true
-    }
-    func downloadFailed(id: UUID, token: String, error: Error) {
-        guard let episode = episodes.first(where: { $0.id == id }),
-              episode.downloadState == "Downloading", episode.downloadToken == token else { return }
-        _ = clearShortcutRequest(id)
-        AppLog.downloads.error("Download failed: \(episode.title, privacy: .public): \(error.localizedDescription, privacy: .public)")
-        episode.downloadState = "Download failed"
-        episode.pendingGeneration = false
-        episode.analysisError = error.localizedDescription
-        persist()
-        if (error as NSError).code != NSURLErrorCancelled { report(error) }
-    }
-    private func startAutomaticDownloads(_ ids: [UUID]) {
-        for id in ids {
-            if let episode = episode(withID: id), episode.placement == .inbox,
-               podcast(for: episode)?.autoDownload == true,
-               episode.downloadState == "Not downloaded" {
-                AppLog.downloads.notice("Auto-download: \(episode.title, privacy: .public)")
-                download(episode)
-            }
-        }
-    }
-    func setChapterIncludedByDefault(_ included: Bool, kind: ChapterKind) {
-        guard kind != .content else {
-            AppLog.chapters.error("Editorial chapter default is not configurable")
-            return
-        }
-        guard included != includedChapterKinds.contains(kind) else { return }
-        if included { includedChapterKinds.insert(kind) }
-        else { includedChapterKinds.remove(kind) }
-        defaults.set(includedChapterKinds.map(\.rawValue).sorted(), forKey: Self.includedChapterKindsKey)
-        AppLog.chapters.notice("Chapter default: \(kind.rawValue, privacy: .public), included=\(included, privacy: .public)")
-    }
-    func applyingChapterDefaults(to chapters: [Chapter]) -> [Chapter] {
-        chapters.map { original in
-            guard original.inclusionOverride == nil, original.kind != .content,
-                  includedChapterKinds.contains(original.kind) else { return original }
-            var chapter = original
-            chapter.inclusionOverride = true
-            return chapter
         }
     }
     func setChapterIncluded(_ included: Bool, group: ChapterGroup, in episode: Episode) {
@@ -868,12 +858,12 @@ enum EpisodeList: String {
             chapters[index].inclusionOverride = included
         }
         episode.chapters = chapters
-        logger.notice("Chapter selection: \(episode.title, privacy: .public), \(group.displayTitle, privacy: .public), included=\(included)")
+        logger.notice("Chapter selection: \(episode.id.uuidString, privacy: .public), \(group.id, privacy: .public), included=\(included)")
         persist()
     }
 
     func generate(_ episode: Episode) {
-        logger.notice("Generate chapters: \(episode.title, privacy: .public)")
+        logger.notice("Generate chapters: \(episode.id.uuidString, privacy: .public)")
         if episode.analysisState == "Chapters ready" || episode.analysisState == "Chapters ready with basic titles" {
             episode.workingChapters = []
             episode.completedChunks = 0
@@ -903,6 +893,11 @@ enum EpisodeList: String {
     func audioURL(_ episode: Episode) -> URL? {
         episode.localFilename.map { DownloadManager.directory.appendingPathComponent($0) }
     }
+    func removeDownloadedAudio(_ episode: Episode) {
+        if current?.id == episode.id { playback.stop() }
+        removeAudio(episode)
+        persist()
+    }
     private func removeAudio(_ episode: Episode) {
         analysis.cancel(episode.id)
         downloads.cancel(episode.id, token: episode.downloadToken)
@@ -928,7 +923,7 @@ enum EpisodeList: String {
             }
         }
         if !jobs.isEmpty {
-            AppLog.chapters.notice("Removed chapter jobs for \(episode.title, privacy: .public)")
+            AppLog.chapters.notice("Removed chapter jobs for \(episode.id.uuidString, privacy: .public)")
             Task { self.dispatchShortcutChapters() }
         }
     }
@@ -952,7 +947,7 @@ enum EpisodeList: String {
         }
     }
     private func enforceRetentionIncrementally() async {
-        guard podcasts.contains(where: { $0.inactiveDays > 0 || $0.episodeLimit > 0 }) else { return }
+        guard podcasts.contains(where: hasRetention) else { return }
         var grouped: [UUID: [Episode]] = [:]
         for (offset, episode) in episodes.enumerated() {
             grouped[episode.podcastID, default: []].append(episode)
@@ -962,11 +957,11 @@ enum EpisodeList: String {
                 catch { report(error); return }
             }
         }
-        for podcast in podcasts where podcast.inactiveDays > 0 || podcast.episodeLimit > 0 {
+        for podcast in podcasts where hasRetention(podcast) {
             let rows = grouped[podcast.id] ?? []
-            let expired = rows.filter { EpisodeRules.expired($0, podcast: podcast, now: .now) }
+            let expired = rows.filter { EpisodeRules.expired($0, podcast: podcast, now: .now, defaultDays: defaults.integer(forKey: "retention.days")) }
             let expiredIDs = Set(expired.map(\.id))
-            let excess = EpisodeRules.excess(rows.filter { !expiredIDs.contains($0.id) }, limit: podcast.episodeLimit)
+            let excess = EpisodeRules.excess(rows.filter { !expiredIDs.contains($0.id) }, limit: episodeLimit(podcast))
             for (offset, episode) in (expired + excess).enumerated() {
                 guard !Task.isCancelled else {
                     if context.hasChanges { persist() }

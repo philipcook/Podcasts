@@ -1,3 +1,4 @@
+import AVFoundation
 import BackgroundTasks
 import SwiftData
 import SwiftUI
@@ -41,6 +42,7 @@ import UserNotifications
             #if DEBUG
             if testing { try UITestFixtures.seed(library) }
             #endif
+            if !testing { library.monitorNetwork() }
             _store = State(initialValue: library)
             AppDelegate.store = library
             HomeScreenSceneDelegate.updateShortcut(playing: false)
@@ -179,7 +181,7 @@ import UserNotifications
                 try BGTaskScheduler.shared.submit(analysis)
             }
         } catch {
-            AppDelegate.store?.report(AppFailure.message("Background scheduling: \(error.localizedDescription)"))
+            AppLog.library.error("Background scheduling failed: \((error as NSError).code, privacy: .public)")
         }
         #endif
     }
@@ -187,6 +189,17 @@ import UserNotifications
 
 #if DEBUG
 @MainActor enum UITestFixtures {
+    static func writeAudio(to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 80_000) else {
+            throw AppFailure.message("Unable to create fixture audio.")
+        }
+        buffer.frameLength = buffer.frameCapacity
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        try file.write(from: buffer)
+    }
+
     static func seed(_ store: AppStore) throws {
         let podcast = Podcast(feedURL: "https://example.com/podcast.xml", title: "Example Podcast", publisher: "Example Publisher")
         podcast.summary = "Explore stories, ideas, and conversations with Example Publisher. Each episode brings a fresh perspective on the world, with thoughtful interviews and practical insights. Join us every week as we meet inspiring guests, answer your questions, and uncover the details behind the headlines. This is the full podcast description."
@@ -207,6 +220,16 @@ import UserNotifications
             episode.played = index == 3
             store.context.insert(episode)
             store.episodes.append(episode)
+        }
+        if ProcessInfo.processInfo.environment["UI_TEST_OFFLINE"] == "1", let current = store.current {
+            let filename = "ui-test-offline.wav"
+            try writeAudio(to: DownloadManager.directory.appendingPathComponent(filename))
+            current.localFilename = filename
+            current.downloadState = "Downloaded"
+            current.duration = 10
+            current.progress = 1
+            store.updateNetwork(false)
+            store.playback.restore()
         }
         try store.save()
     }
