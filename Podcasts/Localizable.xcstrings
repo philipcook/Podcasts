@@ -21,12 +21,22 @@
         }
       }
     },
-    "Auto Download downloads new Inbox episodes. Moving an episode to Queue or Someday downloads it regardless of this setting. Analyze Downloads controls whether downloads are transcribed and queued for chapters." : {
+    "Auto-Download" : {
       "localizations" : {
         "en-GB" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Auto Download downloads new Inbox episodes. Moving an episode to Queue or Someday downloads it regardless of this setting. Analyse Downloads controls whether downloads are transcribed and queued for chapters."
+            "value" : "Auto-Download"
+          }
+        }
+      }
+    },
+    "Auto-Download downloads new Inbox episodes. Moving an episode to Queue or Someday downloads it regardless of this setting. Analyze Downloads controls whether downloads are transcribed and queued for chapters." : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-Download downloads new Inbox episodes. Moving an episode to Queue or Someday downloads it regardless of this setting. Analyse Downloads controls whether downloads are transcribed and queued for chapters."
           }
         }
       }
@@ -71,12 +81,52 @@
         }
       }
     },
+    "Episode Artwork" : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Episode Artwork"
+          }
+        }
+      }
+    },
+    "Episode artwork falls back to podcast artwork when unavailable." : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Episode artwork falls back to podcast artwork when unavailable."
+          }
+        }
+      }
+    },
+    "Earlier" : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Earlier"
+          }
+        }
+      }
+    },
     "Gradient" : {
       "localizations" : {
         "en-GB" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Gradient"
+          }
+        }
+      }
+    },
+    "Group Inbox by Date" : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Group Inbox by Date"
           }
         }
       }
@@ -97,6 +147,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "These chapters do not match the current audio. Play the analysed download or generate chapters for this version before seeking."
+          }
+        }
+      }
+    },
+    "Past Week" : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Past Week"
+          }
+        }
+      }
+    },
+    "Today" : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today"
+          }
+        }
+      }
+    },
+    "Yesterday" : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yesterday"
           }
         }
       }

@@ -11,7 +11,8 @@ final class NavigationTests: XCTestCase {
     func testTabsEpisodeDetailsLibraryAndMiniPlayer() {
         let app = launch()
         XCTAssertTrue(app.staticTexts["Now Playing"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Up Next"].exists)
+        XCTAssertTrue(app.buttons["Show Notes"].exists)
+        XCTAssertFalse(app.buttons["Up Next"].exists)
         for name in ["Queue", "Inbox", "Someday", "Library", "Settings"] {
             XCTAssertTrue(app.tabBars.buttons[name].exists)
         }
@@ -25,7 +26,7 @@ final class NavigationTests: XCTestCase {
         podcastCard.tap()
         XCTAssertTrue(app.buttons["Podcast Settings"].waitForExistence(timeout: 5))
         app.buttons["Podcast Settings"].tap()
-        XCTAssertTrue(app.switches["Auto Download"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["Auto-Download"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Swipe Actions"].exists)
         XCTAssertFalse(app.switches["Skip Ads"].exists)
         XCTAssertTrue(app.staticTexts["Episode Limit"].exists)
@@ -35,6 +36,31 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.buttons["Chapters"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Previous chapter"].exists)
         XCTAssertTrue(app.buttons["Next chapter"].exists)
+    }
+
+    func testShowNotesScrollWithEpisodePage() {
+        let app = XCUIApplication()
+        app.launchArguments = ["UI_TESTING"]
+        app.launchEnvironment["UI_TEST_LONG_SHOW_NOTES"] = "1"
+        app.launch()
+        app.tabBars.buttons["Inbox"].tap()
+        app.staticTexts["Episode 3"].firstMatch.tap()
+
+        let heading = app.staticTexts["Show Notes"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        if !heading.isHittable { app.swipeUp() }
+        XCTAssertTrue(heading.isHittable)
+        if heading.frame.midY > app.frame.height * 0.5 { app.swipeUp() }
+        let originalY = heading.frame.midY
+        let webView = app.webViews.firstMatch
+        XCTAssertTrue(webView.waitForExistence(timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+        XCTAssertLessThan(heading.frame.midY, originalY)
+
+        let end = app.staticTexts["End of show notes."]
+        for _ in 0..<20 where !end.isHittable { app.swipeUp() }
+        XCTAssertTrue(end.isHittable)
     }
 
     func testListSortAndQueueContinuationControls() {
@@ -422,23 +448,5 @@ final class NavigationTests: XCTestCase {
         app.buttons["Move to Inbox"].tap()
         app.buttons["Close"].tap()
         XCTAssertTrue(miniPlayer.waitForNonExistence(timeout: 5))
-    }
-
-    func testShakeToDebugSavesReportOnlyWhenEnabled() {
-        let disabled = XCUIApplication()
-        disabled.launchArguments = ["UI_TESTING", "SIMULATE_SHAKE", "-debug.shakeToDebug", "NO"]
-        disabled.launch()
-        XCTAssertTrue(disabled.staticTexts["Now Playing"].waitForExistence(timeout: 10))
-        XCTAssertFalse(disabled.navigationBars["Debug Report"].waitForExistence(timeout: 3))
-        disabled.tabBars.buttons["Settings"].tap()
-        XCTAssertTrue(disabled.switches["Shake to Debug"].waitForExistence(timeout: 5))
-
-        let app = XCUIApplication()
-        app.launchArguments = ["UI_TESTING", "SIMULATE_SHAKE", "-debug.shakeToDebug", "YES"]
-        app.launch()
-        XCTAssertTrue(app.navigationBars["Debug Report"].waitForExistence(timeout: 10))
-        app.textFields.firstMatch.typeText("UI test report")
-        app.buttons["Save"].tap()
-        XCTAssertTrue(app.navigationBars["Debug Report"].waitForNonExistence(timeout: 10))
     }
 }

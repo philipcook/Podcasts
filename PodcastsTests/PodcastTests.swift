@@ -44,6 +44,46 @@ final class PodcastBackgroundSettingTests: XCTestCase {
     }
 }
 
+final class InboxDateGroupTests: XCTestCase {
+    func testGroupsDatesByRollingSevenDayWindow() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        calendar.locale = Locale(identifier: "en_US")
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-09T12:00:00Z"))
+        let yesterday = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-08T12:00:00Z"))
+        let monday = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-07T12:00:00Z"))
+        let sunday = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-06T12:00:00Z"))
+        let friday = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-04T12:00:00Z"))
+        let oneWeekAgo = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T12:00:00Z"))
+
+        XCTAssertEqual(InboxDateGroup.group(for: now, now: now, calendar: calendar), .today)
+        XCTAssertEqual(InboxDateGroup.group(for: yesterday, now: now, calendar: calendar), .yesterday)
+        XCTAssertEqual(InboxDateGroup.group(for: monday, now: now, calendar: calendar), .pastWeek)
+        XCTAssertEqual(InboxDateGroup.group(for: sunday, now: now, calendar: calendar), .pastWeek)
+        XCTAssertEqual(InboxDateGroup.group(for: friday, now: now, calendar: calendar), .pastWeek)
+        XCTAssertEqual(InboxDateGroup.group(for: oneWeekAgo, now: now, calendar: calendar), .earlier)
+        XCTAssertEqual(InboxDateGroup.publishDate(for: now, now: now, calendar: calendar), "Today")
+        XCTAssertEqual(InboxDateGroup.publishDate(for: yesterday, now: now, calendar: calendar), "Yesterday")
+        XCTAssertEqual(InboxDateGroup.publishDate(for: monday, now: now, calendar: calendar), "Monday")
+        XCTAssertEqual(InboxDateGroup.publishDate(for: friday, now: now, calendar: calendar), "Friday")
+    }
+
+    func testQueueDatesBecomeAbsoluteOnTheDayOneWeekAgo() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        calendar.locale = Locale(identifier: "en_US")
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-09T12:00:00Z"))
+        let sixDaysAgo = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-03T12:00:00Z"))
+        let oneWeekAgo = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T12:00:00Z"))
+
+        XCTAssertEqual(EpisodePublishDate.recentWeek(for: sixDaysAgo, now: now, calendar: calendar), "Thursday")
+        XCTAssertEqual(
+            EpisodePublishDate.recentWeek(for: oneWeekAgo, now: now, calendar: calendar),
+            oneWeekAgo.formatted(date: .abbreviated, time: .omitted)
+        )
+    }
+}
+
 final class FeedTests: XCTestCase {
     func testRSSParsesPodcastArtworkAudioDurationNotesAndDates() throws {
         let feed = try RSSReader.parse(Data("""
@@ -67,8 +107,33 @@ final class FeedTests: XCTestCase {
         XCTAssertEqual(feed.episodes.first?.fileSize, 143_000_000)
         XCTAssertNil(feed.episodes.last?.fileSize)
         XCTAssertEqual(feed.episodes.first?.enclosureURL, "https://example.com/latest.mp3")
+        XCTAssertNil(feed.episodes.first?.artworkURL)
+        XCTAssertEqual(feed.episodes.last?.artworkURL, "https://example.com/episode.jpg")
         XCTAssertEqual(feed.episodes.first?.notes, "<p>Full notes &amp; links</p>")
     }
+    func testRSSParsesMediaThumbnailAndRejectsUnsupportedEpisodeArtwork() throws {
+        let feed = try RSSReader.parse(Data("""
+        <rss xmlns:media="http://search.yahoo.com/mrss/">
+        <channel><title>Show</title>
+        <item><title>Media artwork</title><enclosure url="https://example.com/a.mp3" type="audio/mpeg"/>
+        <media:thumbnail url="../images/episode.jpg"/></item>
+        <item><title>Unsupported artwork</title><enclosure url="https://example.com/b.mp3" type="audio/mpeg"/>
+        <itunes:image href="ftp://example.com/episode.jpg"/></item>
+        </channel></rss>
+        """.utf8), url: URL(string: "https://example.com/feeds/rss.xml")!)
+
+        XCTAssertEqual(feed.episodes.first?.artworkURL, "https://example.com/images/episode.jpg")
+        XCTAssertNil(feed.episodes.last?.artworkURL)
+    }
+
+    func testEpisodeArtworkOptionsDependOnSurface() {
+        XCTAssertEqual(EpisodeArtworkStyle.options(for: .nowPlaying), [.podcast, .episode])
+        XCTAssertEqual(EpisodeArtworkStyle.options(for: .miniPlayer), [.podcast, .episode])
+        for surface in [EpisodeArtworkSurface.queue, .inbox, .someday, .library] {
+            XCTAssertEqual(EpisodeArtworkStyle.options(for: surface), [.podcast, .episode, .none])
+        }
+    }
+
     func testPodcastSummaryFallsBackToITunesAndHandlesMissingDescription() throws {
         let episode = "<item><title>Episode</title><enclosure url=\"https://example.com/a.mp3\" type=\"audio/mpeg\"/></item>"
         for (description, expected) in [
@@ -195,6 +260,26 @@ private actor RefreshLoader {
             FeedEpisode(key: "\($0)", title: "Episode \($0)", enclosureURL: "https://example.com/\($0).mp3",
                         published: Date(timeIntervalSince1970: Double($0) * 86400), notes: "Notes")
         })
+    }
+
+    func testEpisodeArtworkMetadataMigrationClearsFeedValidatorsOnlyOnce() throws {
+        let defaults = testDefaults()
+        let container = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self),
+                                           migrationPlan: LibraryMigration.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let podcast = Podcast(feedURL: "https://example.com/economist.xml",
+                              title: "Economist Podcasts", publisher: "The Economist")
+        container.mainContext.insert(podcast)
+        try container.mainContext.save()
+        let validatorKey = "feed.validators." + podcast.id.uuidString
+        defaults.set(["If-None-Match": "cached"], forKey: validatorKey)
+
+        _ = try AppStore(context: container.mainContext, defaults: defaults)
+        XCTAssertNil(defaults.dictionary(forKey: validatorKey))
+
+        defaults.set(["If-None-Match": "new"], forKey: validatorKey)
+        _ = try AppStore(context: container.mainContext, defaults: defaults)
+        XCTAssertEqual(defaults.dictionary(forKey: validatorKey)?["If-None-Match"] as? String, "new")
     }
 
     func testPlaybackShortcutsReturnPausedEpisodeDetailsAndUpNextCount() async throws {
@@ -863,6 +948,23 @@ private actor RefreshLoader {
         let hourlyCount = await loader.calls
         XCTAssertEqual(hourlyCount, 2)
     }
+    func testManualRefreshBypassesHourlyLimit() async throws {
+        let store = try store()
+        let feed = feed()
+        try store.subscribe(feed)
+        let loader = RefreshLoader(feed: feed)
+        let start = Date()
+
+        await store.refreshFeeds(now: start) { try await loader.load($0) }
+        await store.refreshFeeds(now: start.addingTimeInterval(60), manual: true) {
+            try await loader.load($0)
+        }
+
+        let count = await loader.calls
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(store.nextRefreshDate, start.addingTimeInterval(3660))
+    }
+
     func testFailedRefreshIsAlsoThrottledAndClearsBusyState() async throws {
         let store = try store()
         try store.subscribe(feed())
@@ -937,6 +1039,47 @@ private actor RefreshLoader {
 
         await store.refreshFeeds(now: start.addingTimeInterval(7200)) { [enabledFeed] _ in enabledFeed }
         XCTAssertNil(enabledEpisode.downloadToken)
+    }
+    func testAutoDownloadStartsBeforeOtherPodcastRefreshCompletes() async throws {
+        let store = try store()
+        var fastFeed = feed(episodeCount: 1)
+        fastFeed.url = "https://example.com/fast.rss"
+        var slowFeed = feed(episodeCount: 1)
+        slowFeed.url = "https://example.com/slow.rss"
+        try store.subscribe(fastFeed)
+        try store.subscribe(slowFeed)
+        let fastPodcast = try XCTUnwrap(store.podcasts.first { $0.feedURL == fastFeed.url })
+        fastPodcast.autoDownload = true
+
+        var updatedFastFeed = fastFeed
+        updatedFastFeed.episodes.insert(
+            FeedEpisode(key: "new", title: "New episode", enclosureURL: "http://127.0.0.1:1/new.mp3",
+                        published: .now, notes: ""), at: 0
+        )
+        let fastUpdate = updatedFastFeed
+        let slowUpdate = slowFeed
+        let refresh = Task {
+            await store.refreshFeeds { url in
+                if url == slowUpdate.url {
+                    try await Task.sleep(for: .seconds(30))
+                    return slowUpdate
+                }
+                return fastUpdate
+            }
+        }
+
+        var newEpisode: Episode?
+        for _ in 0..<100 {
+            newEpisode = store.episodes.first { $0.identity.hasSuffix("|new") }
+            if let newEpisode, newEpisode.downloadState != "Not downloaded" { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let downloadStarted = newEpisode.map { $0.downloadState != "Not downloaded" } ?? false
+        refresh.cancel()
+        await refresh.value
+        if let newEpisode { store.cancelDownload(newEpisode) }
+
+        XCTAssertTrue(downloadStarted)
     }
 
     func testConcurrentRefreshCallersWaitForTheSameJob() async throws {
@@ -1645,11 +1788,11 @@ final class DisplayAndChapterTests: XCTestCase {
         XCTAssertEqual(TimeText.listDuration(episode), "30m")
 
         episode.progress = 720
-        XCTAssertEqual(TimeText.listDuration(episode), "18m left")
+        XCTAssertEqual(TimeText.listDuration(episode), "18m remaining")
         XCTAssertEqual(try XCTUnwrap(episode.playbackProgress).fraction, 0.4, accuracy: 0.0001)
 
         episode.progress = 1900
-        XCTAssertEqual(TimeText.listDuration(episode), "0m left")
+        XCTAssertEqual(TimeText.listDuration(episode), "0m remaining")
         XCTAssertEqual(episode.playbackProgress?.fraction, 1)
 
         episode.progress = .nan
@@ -1659,6 +1802,12 @@ final class DisplayAndChapterTests: XCTestCase {
         episode.duration = nil
         XCTAssertEqual(TimeText.listDuration(episode), "Duration unknown")
         XCTAssertNil(episode.playbackProgress)
+    }
+
+    func testQueueRemainingFormatting() {
+        XCTAssertEqual(TimeText.queueRemaining(2760), "46m remaining")
+        XCTAssertEqual(TimeText.queueRemaining(3720), "1h 2m remaining")
+        XCTAssertEqual(TimeText.queueRemaining(3600), "1h remaining")
     }
 
     func testChapterNavigationUsesSelectedGroups() {

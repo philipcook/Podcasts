@@ -45,30 +45,77 @@ struct PodcastArtwork: View {
     }
 }
 
+struct EpisodeArtwork: View {
+    @Environment(AppStore.self) private var store
+    @AppStorage private var style: EpisodeArtworkStyle
+    let episode: Episode
+    let surface: EpisodeArtworkSurface
+    let size: CGFloat
+
+    init(episode: Episode, surface: EpisodeArtworkSurface, size: CGFloat) {
+        self.episode = episode
+        self.surface = surface
+        self.size = size
+        _style = AppStorage(wrappedValue: .podcast, EpisodeArtworkSetting.key(for: surface))
+    }
+
+    private var artworkURL: String? {
+        switch style {
+        case .podcast: return store.podcast(for: episode)?.artworkURL
+        case .episode: return episode.episodeArtworkURL ?? store.podcast(for: episode)?.artworkURL
+        case .none: return nil
+        }
+    }
+
+    var body: some View {
+        if style != .none {
+            PodcastArtwork(url: artworkURL, size: size)
+        }
+    }
+}
+
 struct PodcastArtworkBackground: View {
     let url: String?
     let surface: PodcastBackgroundSurface
+    private let episode: Episode?
     private let artworkSize: CGFloat = 320
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage private var style: PodcastBackgroundStyle
+    @AppStorage private var episodeArtworkStyle: EpisodeArtworkStyle
     @State private var accentColor = Color(uiColor: .systemBlue)
+    @State private var gradientColor = Color(uiColor: .systemBlue)
     @State private var washColor = Color(uiColor: .systemBlue)
 
-    init(url: String?, surface: PodcastBackgroundSurface) {
+    init(url: String?, surface: PodcastBackgroundSurface, episode: Episode? = nil) {
         self.url = url
         self.surface = surface
+        self.episode = episode
         _style = AppStorage(
             wrappedValue: .none,
             PodcastArtworkBackgroundSetting.key(for: surface)
         )
+        let artworkSurface: EpisodeArtworkSurface = surface == .miniPlayer ? .miniPlayer : .nowPlaying
+        _episodeArtworkStyle = AppStorage(
+            wrappedValue: .podcast,
+            EpisodeArtworkSetting.key(for: artworkSurface)
+        )
+    }
+
+    private var effectiveArtworkURL: String? {
+        guard let episode, surface == .nowPlaying || surface == .miniPlayer else { return url }
+        switch episodeArtworkStyle {
+        case .podcast: return url
+        case .episode: return episode.episodeArtworkURL ?? url
+        case .none: return nil
+        }
     }
 
     private var accentTaskID: AccentTaskID {
         AccentTaskID(
             style: style,
-            url: url,
-            artworkID: url.flatMap { store.refreshedArtwork[$0] }.map(ObjectIdentifier.init)
+            url: effectiveArtworkURL,
+            artworkID: effectiveArtworkURL.flatMap { store.refreshedArtwork[$0] }.map(ObjectIdentifier.init)
         )
     }
 
@@ -83,7 +130,7 @@ struct PodcastArtworkBackground: View {
                 case .artwork:
                     GeometryReader { geometry in
                         let scale = max(geometry.size.width, geometry.size.height) / artworkSize * 1.2
-                        PodcastArtwork(url: url, size: artworkSize)
+                        PodcastArtwork(url: effectiveArtworkURL, size: artworkSize)
                             .scaleEffect(scale)
                             .frame(width: geometry.size.width, height: geometry.size.height)
                             .blur(radius: 36)
@@ -91,17 +138,31 @@ struct PodcastArtworkBackground: View {
                             .clipped()
                     }
                 case .gradient:
-                    accentColor
+                    gradientColor
                         .overlay {
                             LinearGradient(
-                                colors: [
-                                    .white.opacity(colorScheme == .dark ? 0.10 : 0.45),
-                                    .clear,
-                                    .black.opacity(colorScheme == .dark ? 0.20 : 0.06)
+                                stops: [
+                                    .init(color: .black.opacity(colorScheme == .dark ? 0.03 : 0.02), location: 0),
+                                    .init(color: .black.opacity(colorScheme == .dark ? 0.12 : 0.08), location: 0.48),
+                                    .init(color: .black.opacity(colorScheme == .dark ? 0.34 : 0.24), location: 1)
                                 ],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
+                        }
+                        .overlay {
+                            GeometryReader { geometry in
+                                let size = geometry.size
+                                RadialGradient(
+                                    stops: [
+                                        .init(color: .clear, location: 0.35),
+                                        .init(color: .black.opacity(colorScheme == .dark ? 0.38 : 0.28), location: 1)
+                                    ],
+                                    center: .center,
+                                    startRadius: min(size.width, size.height) * 0.16,
+                                    endRadius: max(size.width, size.height) * 0.72
+                                )
+                            }
                         }
                         .task(id: accentTaskID) {
                             await loadAccentColor()
@@ -124,8 +185,9 @@ struct PodcastArtworkBackground: View {
 
     private func loadAccentColor() async {
         accentColor = Color(uiColor: .systemBlue)
+        gradientColor = Color(uiColor: .systemBlue)
         washColor = Color(uiColor: .systemBlue)
-        guard let url, let source = URL(string: url) else { return }
+        guard let url = effectiveArtworkURL, let source = URL(string: url) else { return }
         let image: UIImage?
         if let refreshed = store.refreshedArtwork[url] {
             image = refreshed
@@ -134,6 +196,7 @@ struct PodcastArtworkBackground: View {
         }
         guard !Task.isCancelled, let image, let color = ArtworkAccent.backgroundColor(from: image) else { return }
         accentColor = Color(uiColor: color)
+        gradientColor = Color(uiColor: ArtworkAccent.gradientBackgroundColor(from: image) ?? color)
         washColor = Color(uiColor: ArtworkAccent.relatedBackgroundColor(from: color))
     }
 
@@ -151,6 +214,10 @@ enum ArtworkAccent {
 
     static func backgroundColor(from image: UIImage) -> UIColor? {
         color(from: image, saturation: 0.2, lightBrightness: 0.95, darkBrightness: 0.18)
+    }
+
+    static func gradientBackgroundColor(from image: UIImage) -> UIColor? {
+        color(from: image, saturation: 0.42, lightBrightness: 0.86, darkBrightness: 0.25)
     }
 
     static func relatedBackgroundColor(from color: UIColor) -> UIColor {
@@ -236,6 +303,7 @@ enum ArtworkAccent {
 
 struct EpisodeRow: View {
     enum Style { case compact, inbox, queue }
+    enum PublishDateStyle { case standard, inbox, queue }
 
     @Environment(AppStore.self) private var store
     @ScaledMetric(relativeTo: .headline) private var headlineFontSize: CGFloat = 17
@@ -244,22 +312,36 @@ struct EpisodeRow: View {
     @ScaledMetric(relativeTo: .caption2) private var caption2FontSize: CGFloat = 11
     @AppStorage(EpisodeRowTextSizeSetting.key) private var textScale = EpisodeRowTextSizeSetting.defaultValue
     let episode: Episode
+    var artworkSurface: EpisodeArtworkSurface = .library
     var style: Style = .compact
     var showsArtwork = true
+    var showsPodcastName = true
+    var publishDateStyle: PublishDateStyle = .standard
 
     var body: some View {
         let podcast = store.podcast(for: episode)
         HStack(spacing: 12) {
-            if showsArtwork { PodcastArtwork(url: podcast?.artworkURL, size: 56) }
+            if showsArtwork { EpisodeArtwork(episode: episode, surface: artworkSurface, size: 56) }
             VStack(alignment: .leading, spacing: 4) {
                 if style == .compact {
                     Text(episode.title).font(rowFont(headlineFontSize, weight: .semibold)).lineLimit(2).truncationMode(.tail)
                     Text(TimeText.remaining(episode)).font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
                     Text(podcast?.title ?? "Podcast").font(rowFont(captionFontSize)).foregroundStyle(.secondary).lineLimit(1)
                 } else {
-                    Text(podcast?.title ?? "Podcast").font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
+                    if showsPodcastName {
+                        Text(podcast?.title ?? "Podcast").font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
+                    }
                     Text(episode.title).font(rowFont(headlineFontSize, weight: .bold)).lineLimit(2).truncationMode(.tail)
-                    Text(metadata).font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
+                    HStack(spacing: 0) {
+                        Text(metadata).lineLimit(1)
+                        if style == .inbox {
+                            Text(" • ").accessibilityHidden(true)
+                            Image(systemName: episode.localFilename == nil ? "cloud" : "iphone")
+                                .accessibilityLabel(episode.localFilename == nil ? Text("Not downloaded") : Text("Downloaded"))
+                        }
+                    }
+                    .font(rowFont(subheadlineFontSize))
+                    .foregroundStyle(.secondary)
                 }
                 if style == .compact &&
                     (episode.downloadState == "Downloading" || episode.localFilename != nil || episode.placement == .history) {
@@ -288,13 +370,86 @@ struct EpisodeRow: View {
     private var metadata: String {
         let published = episode.published == .distantPast
             ? "Publish date unknown"
-            : episode.published.formatted(date: .abbreviated, time: .omitted)
+            : publishedDate
         let duration = TimeText.listDuration(episode)
         if style == .inbox, let size = episode.fileSize, size > 0 {
             return "\(published) • \(duration) • \(FileSizeText.format(size))"
         }
         return "\(published) • \(duration)"
     }
+
+    private var publishedDate: String {
+        switch publishDateStyle {
+        case .standard:
+            episode.published.formatted(date: .abbreviated, time: .omitted)
+        case .inbox:
+            InboxDateGroup.publishDate(for: episode.published)
+        case .queue:
+            EpisodePublishDate.recentWeek(for: episode.published)
+        }
+    }
+}
+
+enum InboxDateGroup: String, CaseIterable, Identifiable {
+    case today, yesterday, pastWeek, earlier
+
+    var id: String { rawValue }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .today: "Today"
+        case .yesterday: "Yesterday"
+        case .pastWeek: "Past Week"
+        case .earlier: "Earlier"
+        }
+    }
+
+    static func group(for date: Date, now: Date = .now, calendar: Calendar = .current) -> Self {
+        if calendar.isDate(date, inSameDayAs: now) { return .today }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now)),
+           calendar.isDate(date, inSameDayAs: yesterday) {
+            return .yesterday
+        }
+        if let oneWeekAgo = calendar.date(byAdding: .day, value: -7, to: calendar.startOfDay(for: now)),
+           calendar.startOfDay(for: date) > oneWeekAgo {
+            return .pastWeek
+        }
+        return .earlier
+    }
+
+    static func publishDate(for date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        switch group(for: date, now: now, calendar: calendar) {
+        case .today, .yesterday, .pastWeek: EpisodePublishDate.relative(for: date, now: now, calendar: calendar)
+        case .earlier: EpisodePublishDate.absolute(for: date)
+        }
+    }
+}
+
+enum EpisodePublishDate {
+    static func recentWeek(for date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        guard let oneWeekAgo = calendar.date(byAdding: .day, value: -7, to: calendar.startOfDay(for: now)),
+              calendar.startOfDay(for: date) > oneWeekAgo else {
+            return absolute(for: date)
+        }
+        return relative(for: date, now: now, calendar: calendar)
+    }
+
+    static func relative(for date: Date, now: Date, calendar: Calendar) -> String {
+        if calendar.isDate(date, inSameDayAs: now) { return String(localized: "Today") }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now)),
+           calendar.isDate(date, inSameDayAs: yesterday) {
+            return String(localized: "Yesterday")
+        }
+        return date.formatted(.dateTime.weekday(.wide).locale(calendar.locale ?? .current))
+    }
+
+    static func absolute(for date: Date) -> String {
+        date.formatted(date: .abbreviated, time: .omitted)
+    }
+}
+
+enum InboxDateGroupingSetting {
+    static let key = "inbox.groupByDate"
 }
 
 enum EpisodeRowTextSizeSetting {
@@ -701,7 +856,7 @@ struct EpisodeDetail: View {
                 }
                 Divider()
                 Text("Show Notes").font(.headline)
-                ShowNotes(html: episode.notes).frame(minHeight: 300)
+                ShowNotes(html: episode.notes)
             }.padding()
         }
         .background {
@@ -714,29 +869,93 @@ struct EpisodeDetail: View {
 
 struct ShowNotes: UIViewRepresentable {
     let html: String
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeUIView(context: Context) -> WKWebView {
+    @State private var height: CGFloat = 1
+
+    func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
+    func makeUIView(context: Context) -> ContentWebView {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.websiteDataStore = .nonPersistent()
-        let view = WKWebView(frame: .zero, configuration: configuration)
+        let view = ContentWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
+        view.scrollView.isScrollEnabled = false
         view.isOpaque = false
         view.backgroundColor = .clear
+        view.scrollView.backgroundColor = .clear
+        view.onWidthChange = { [weak coordinator = context.coordinator, weak view] in
+            guard let view else { return }
+            coordinator?.measure(view)
+        }
+        context.coordinator.observeContentSize(of: view)
         return view
     }
-    func updateUIView(_ view: WKWebView, context: Context) {
+    func updateUIView(_ view: ContentWebView, context: Context) {
         guard context.coordinator.lastHTML != html else { return }
         context.coordinator.lastHTML = html
+        context.coordinator.contentVersion += 1
         view.loadHTMLString("""
         <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-        <style>:root{color-scheme:light dark}body{font:-apple-system-body;margin:0;overflow-wrap:anywhere}a{color:#3983df}</style>
+        <style>:root{color-scheme:light dark}body{display:flow-root;font:-apple-system-body;margin:0;overflow-wrap:anywhere}a{color:#3983df}</style>
         </head><body>\(html)</body></html>
         """, baseURL: nil)
     }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ContentWebView, context: Context) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
+    final class ContentWebView: WKWebView {
+        var onWidthChange: (() -> Void)?
+        private var lastWidth: CGFloat = 0
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard bounds.width > 0, bounds.width != lastWidth else { return }
+            lastWidth = bounds.width
+            onWidthChange?()
+        }
+    }
+
     final class Coordinator: NSObject, WKNavigationDelegate {
         var lastHTML: String?
+        var contentVersion = 0
+        private var height: Binding<CGFloat>
+        private var contentSizeObservation: NSKeyValueObservation?
+
+        init(height: Binding<CGFloat>) {
+            self.height = height
+        }
+
+        func observeContentSize(of webView: WKWebView) {
+            contentSizeObservation = webView.scrollView.observe(\.contentSize, options: [.new]) { [weak self, weak webView] _, _ in
+                guard let webView else { return }
+                self?.measure(webView)
+            }
+        }
+
+        func measure(_ webView: WKWebView) {
+            guard !webView.isLoading, webView.bounds.width > 0 else { return }
+            let version = contentVersion
+            let width = webView.bounds.width
+            webView.evaluateJavaScript("document.body ? document.body.scrollHeight : 0") { [weak self, weak webView] result, error in
+                guard let self, let webView, self.contentVersion == version, webView.bounds.width == width else { return }
+                if let error {
+                    AppLog.ui.error("Show notes measurement failed: \(error.localizedDescription, privacy: .public)")
+                } else if let value = result as? NSNumber {
+                    let measuredHeight = max(1, CGFloat(truncating: value).rounded(.up))
+                    if self.height.wrappedValue != measuredHeight {
+                        self.height.wrappedValue = measuredHeight
+                    }
+                }
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            measure(webView)
+        }
+
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             if navigationAction.navigationType == .linkActivated {

@@ -63,7 +63,6 @@ struct RootView: View {
             }
         }
         .tint(store.accentColor)
-        .modifier(ShakeToDebug())
     }
 
     private func withMiniPlayer<Content: View>(_ content: Content) -> some View {
@@ -95,7 +94,10 @@ struct QueueView: View {
                 if let current = store.current {
                     Section("Now Playing") {
                         HStack {
-                            Button { store.showPlayer = true } label: { EpisodeRow(episode: current, style: .queue) }
+                            Button { store.showPlayer = true } label: {
+                                EpisodeRow(episode: current, artworkSurface: .queue, style: .queue,
+                                           publishDateStyle: .queue)
+                            }
                                 .buttonStyle(.plain)
                             Button { store.playback.toggle() } label: {
                                 Image(systemName: store.playback.playing ? "pause.fill" : "play.fill").font(.title2)
@@ -108,9 +110,12 @@ struct QueueView: View {
                         .episodeListRow(currentEpisode: current)
                     }
                 }
-                Section("Up Next") {
+                Section {
                     ForEach(store.queue) { episode in
-                        Button { selectedEpisode = episode } label: { EpisodeRow(episode: episode, style: .queue) }.buttonStyle(.plain)
+                        Button { selectedEpisode = episode } label: {
+                            EpisodeRow(episode: episode, artworkSurface: .queue, style: .queue,
+                                       publishDateStyle: .queue)
+                        }.buttonStyle(.plain)
                             .contextMenu { EpisodeActions(episode: episode, onGoToPodcast: { selectedPodcast = $0 }) }
                             .modifier(EpisodeSwipeActions(episode: episode, section: .queue, inbox: false,
                                                           onGoToPodcast: { selectedPodcast = $0 }))
@@ -119,6 +124,16 @@ struct QueueView: View {
                             .episodeListRow()
                     }
                     .onMove { store.reorder(from: $0, to: $1) }
+                } header: {
+                    Text("Up Next")
+                } footer: {
+                    if let queueRemainingTime {
+                        Text(queueRemainingTime)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 16)
+                    }
                 }
             }
             .listStyle(.insetGrouped)
@@ -142,43 +157,62 @@ struct QueueView: View {
             }
         }
     }
+
+    private var queueRemainingTime: String? {
+        let queuedEpisodes = store.queue
+        let current = store.current
+        guard current != nil || !queuedEpisodes.isEmpty else { return nil }
+
+        var totalSeconds = 0.0
+        if let current {
+            let playbackDuration = store.playback.duration
+            let duration = playbackDuration.isFinite && playbackDuration > 0
+                ? playbackDuration : current.duration
+            let position = playbackDuration.isFinite && playbackDuration > 0
+                ? store.playback.position : current.progress
+            guard let remaining = EpisodePlaybackProgress(elapsed: position, duration: duration)?.remaining else {
+                return nil
+            }
+            totalSeconds += remaining
+        }
+
+        for episode in queuedEpisodes {
+            guard let duration = episode.duration, duration.isFinite, duration > 0 else {
+                return nil
+            }
+            totalSeconds += duration
+        }
+        return TimeText.queueRemaining(totalSeconds)
+    }
 }
 
 struct InboxView: View {
     @Environment(AppStore.self) private var store
     @State private var selectedPodcast: Podcast?
     @State private var selectedEpisode: Episode?
+    @AppStorage(InboxDateGroupingSetting.key) private var groupInboxByDate = true
 
     var body: some View {
         NavigationStack {
-            List(store.inbox) { episode in
-                HStack(spacing: 8) {
-                    Button { selectedEpisode = episode } label: {
-                        EpisodeRow(episode: episode, style: .inbox)
+            List {
+                if groupInboxByDate {
+                    ForEach(InboxDateGroup.allCases) { group in
+                        let episodes = store.inbox.filter {
+                            InboxDateGroup.group(for: $0.published) == group
+                        }
+                        if !episodes.isEmpty {
+                            Section(group.title) {
+                                ForEach(episodes) { episode in
+                                    inboxRow(episode)
+                                }
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
-                    Button {
-                        if episode.localFilename != nil { store.play(episode) }
-                        else { store.download(episode) }
-                    } label: {
-                        InboxEpisodeActionGlyph(
-                            isDownloaded: episode.localFilename != nil,
-                            isDownloading: episode.downloadState == "Downloading",
-                            progress: episode.downloadProgress
-                        )
+                } else {
+                    ForEach(store.inbox) { episode in
+                        inboxRow(episode)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.tint)
-                    .accessibilityLabel(
-                        episode.localFilename != nil ? "Play episode" :
-                            episode.downloadState == "Downloading" ? "Downloading episode" : "Download episode"
-                    )
-                    .disabled(episode.localFilename == nil && episode.downloadState == "Downloading")
                 }
-                .contextMenu { EpisodeActions(episode: episode, inbox: true, onGoToPodcast: { selectedPodcast = $0 }) }
-                .modifier(EpisodeSwipeActions(episode: episode, section: .inbox, inbox: true,
-                                              onGoToPodcast: { selectedPodcast = $0 }))
-                .episodeListRow()
             }
             .listStyle(.insetGrouped)
             .listRowSpacing(8)
@@ -192,14 +226,43 @@ struct InboxView: View {
             .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
             .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarTrailing) {
                     SortToolbarButton(list: .inbox, oldestFirst: store.inboxOldestFirst)
-                    if store.refreshing { ProgressView() }
-                    else { Button("Refresh", systemImage: "arrow.clockwise") { store.refresh() } }
                 }
             }
-            .refreshable { await store.refreshFeeds() }
+            .refreshable { await store.refreshFeeds(manual: true) }
         }
+    }
+
+    private func inboxRow(_ episode: Episode) -> some View {
+        HStack(spacing: 8) {
+            Button { selectedEpisode = episode } label: {
+                EpisodeRow(episode: episode, artworkSurface: .inbox, style: .inbox,
+                           publishDateStyle: groupInboxByDate ? .inbox : .standard)
+            }
+            .buttonStyle(.plain)
+            Button {
+                if episode.localFilename != nil { store.play(episode) }
+                else { store.download(episode) }
+            } label: {
+                InboxEpisodeActionGlyph(
+                    isDownloaded: episode.localFilename != nil,
+                    isDownloading: episode.downloadState == "Downloading",
+                    progress: episode.downloadProgress
+                )
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.tint)
+            .accessibilityLabel(
+                episode.localFilename != nil ? "Play episode" :
+                    episode.downloadState == "Downloading" ? "Downloading episode" : "Download episode"
+            )
+            .disabled(episode.localFilename == nil && episode.downloadState == "Downloading")
+        }
+        .contextMenu { EpisodeActions(episode: episode, inbox: true, onGoToPodcast: { selectedPodcast = $0 }) }
+        .modifier(EpisodeSwipeActions(episode: episode, section: .inbox, inbox: true,
+                                      onGoToPodcast: { selectedPodcast = $0 }))
+        .episodeListRow()
     }
 }
 
@@ -212,7 +275,7 @@ struct SomedayView: View {
         NavigationStack {
             List(store.someday) { episode in
                 Button { selectedEpisode = episode } label: {
-                    EpisodeRow(episode: episode, style: .queue)
+                    EpisodeRow(episode: episode, artworkSurface: .someday, style: .queue)
                 }
                 .buttonStyle(.plain)
                 .contextMenu { EpisodeActions(episode: episode, onGoToPodcast: { selectedPodcast = $0 }) }
@@ -280,7 +343,7 @@ private struct InboxEpisodeActionGlyph: View {
                 .foregroundStyle(.tint)
                 .rotationEffect(.degrees(-90))
             Image(systemName: isDownloaded ? "play.fill" : "arrow.down")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 15, weight: isDownloaded ? .light : .black))
                 .foregroundStyle(.tint)
         }
         .frame(width: 24, height: 24)

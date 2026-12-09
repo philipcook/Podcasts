@@ -37,6 +37,7 @@ enum EpisodeList: String {
     @ObservationIgnored private var launched = false
     @ObservationIgnored private let defaults: UserDefaults
     private static let refreshAttemptKey = "library.lastFeedRefreshAttempt"
+    private static let episodeArtworkFeedMetadataVersionKey = "feeds.episodeArtworkMetadataVersion"
     private static let includedChapterKindsKey = "chapters.includedKinds"
     private static let rewindIntervalKey = "playback.rewindInterval"
     private static let forwardIntervalKey = "playback.forwardInterval"
@@ -161,6 +162,7 @@ enum EpisodeList: String {
         container = context.container
         context.autosaveEnabled = false
         podcasts = try context.fetch(FetchDescriptor<Podcast>())
+        Self.migrateEpisodeArtworkFeedMetadata(in: defaults, podcastIDs: podcasts.map(\.id))
         episodes = try context.fetch(FetchDescriptor<Episode>())
         shortcutChapterJobs = try context.fetch(FetchDescriptor<ShortcutChapterJob>())
         episodesByID = Dictionary(uniqueKeysWithValues: episodes.map { ($0.id, $0) })
@@ -223,6 +225,16 @@ enum EpisodeList: String {
         unplayedCounts = counts
         return counts[podcast.id, default: 0]
     }
+
+    static func migrateEpisodeArtworkFeedMetadata(in defaults: UserDefaults, podcastIDs: [UUID]) {
+        guard defaults.integer(forKey: episodeArtworkFeedMetadataVersionKey) < 2 else { return }
+        for id in podcastIDs {
+            defaults.removeObject(forKey: "feed.validators." + id.uuidString)
+        }
+        defaults.set(2, forKey: episodeArtworkFeedMetadataVersionKey)
+        AppLog.feeds.notice("Cleared cached feed validators to refresh episode artwork metadata")
+    }
+
     func save() throws { try context.save() }
     func persist() {
         do { try save() } catch { report(error) }
@@ -366,6 +378,7 @@ enum EpisodeList: String {
                 if episode.localFilename == nil { episode.fileSize = nil }
             }
             if episode.title != item.title { episode.title = item.title }
+            if episode.episodeArtworkURL != item.artworkURL { episode.episodeArtworkURL = item.artworkURL }
             if episode.notes != item.notes { episode.notes = item.notes }
             if episode.published != item.published { episode.published = item.published }
             if episode.duration == nil, let duration = item.duration { episode.duration = duration }
@@ -375,6 +388,7 @@ enum EpisodeList: String {
             let episode = Episode(podcastID: podcast.id, identity: identity, title: item.title,
                                   enclosureURL: item.enclosureURL, published: item.published,
                                   duration: item.duration, notes: item.notes)
+            episode.episodeArtworkURL = item.artworkURL
             episode.fileSize = item.fileSize
             episode.placement = .inbox
             context.insert(episode)
@@ -384,8 +398,8 @@ enum EpisodeList: String {
             return episode
         }
     }
-    func refresh() {
-        _ = beginRefresh(now: .now, loadFeed: nil)
+    func refresh(manual: Bool = false) {
+        _ = beginRefresh(now: .now, manual: manual, loadFeed: nil)
     }
     func refreshArtwork(for podcast: Podcast) async throws {
         let previousURL = podcast.artworkURL
@@ -414,23 +428,24 @@ enum EpisodeList: String {
         accentArtworkKey = nil
         refreshAccentColor()
     }
-    func refreshFeeds(now: Date = .now,
+    func refreshFeeds(now: Date = .now, manual: Bool = false,
                       loadFeed: (@Sendable (String) async throws -> PodcastFeed)? = nil) async {
-        guard !Task.isCancelled, let task = beginRefresh(now: now, loadFeed: loadFeed) else { return }
+        guard !Task.isCancelled, let task = beginRefresh(now: now, manual: manual, loadFeed: loadFeed) else { return }
         await withTaskCancellationHandler {
             await task.value
         } onCancel: {
             task.cancel()
         }
     }
-    private func beginRefresh(now: Date,
+    private func beginRefresh(now: Date, manual: Bool,
                               loadFeed: (@Sendable (String) async throws -> PodcastFeed)?) -> Task<Void, Never>? {
         if let refreshTask { return refreshTask }
-        guard !podcasts.isEmpty, nextRefreshDate.map({ now >= $0 }) ?? true else {
+        guard !podcasts.isEmpty else { return nil }
+        if !manual, let nextRefreshDate, now < nextRefreshDate {
             AppLog.feeds.notice("Refresh skipped; next allowed \(self.nextRefreshDate?.formatted(.iso8601) ?? "never", privacy: .public)")
             return nil
         }
-        AppLog.feeds.notice("Refresh started for \(self.podcasts.count) podcasts")
+        AppLog.feeds.notice("\(manual ? "Manual refresh" : "Refresh") started for \(self.podcasts.count) podcasts")
         // Persist attempts, including failures, so reopening cannot repeatedly retry a slow feed.
         defaults.set(now, forKey: Self.refreshAttemptKey)
         refreshing = true
@@ -459,7 +474,7 @@ enum EpisodeList: String {
         }
     }
     private func apply(_ result: Result<PodcastFeed?, Error>, to podcast: Podcast,
-                       index: inout [String: Episode], receivedForDownload: inout [UUID]) async {
+                       index: inout [String: Episode]) async {
         do {
             guard let feed = try result.get() else {
                 AppLog.feeds.notice("Feed unchanged: \(podcast.title, privacy: .public)")
@@ -468,6 +483,7 @@ enum EpisodeList: String {
             AppLog.feeds.notice("Feed loaded: \(podcast.title, privacy: .public), \(feed.episodes.count) items")
             updatePodcast(feed, podcast: podcast)
             var batchStart = ContinuousClock.now
+            var receivedForDownload: [UUID] = []
             for (offset, item) in feed.episodes.enumerated() {
                 if let episode = merge(item, into: podcast, index: &index),
                    podcast.autoDownload {
@@ -475,12 +491,15 @@ enum EpisodeList: String {
                 }
                 if (offset + 1).isMultiple(of: 50) || ContinuousClock.now - batchStart >= .milliseconds(8) {
                     if context.hasChanges { try save() }
+                    startAutomaticDownloads(receivedForDownload)
+                    receivedForDownload.removeAll(keepingCapacity: true)
                     // A timed suspension gives the main run loop time to render and handle input.
                     try await Task.sleep(for: .milliseconds(1))
                     batchStart = .now
                 }
             }
             try save()
+            startAutomaticDownloads(receivedForDownload)
             defaults.set(feed.validators, forKey: "feed.validators." + podcast.id.uuidString)
         } catch {
             AppLog.feeds.error("Feed failed: \(podcast.title, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -511,7 +530,6 @@ enum EpisodeList: String {
         // Each child returns the job it loaded, and results are matched by podcast ID and feed URL.
         // A nested scheduling function that captured a mutable counter was miscompiled under -O,
         // which applied every feed to the first pending podcast.
-        var receivedForDownload: [UUID] = []
         await withTaskGroup(of: (RefreshJob, Result<PodcastFeed?, Error>).self) { group in
             var submitted = 0
             while submitted < min(3, jobs.count) {
@@ -524,7 +542,7 @@ enum EpisodeList: String {
                 guard !Task.isCancelled else { group.cancelAll(); return }
                 // Skip podcasts unsubscribed or changed while their feed was loading.
                 if let podcast = podcasts.first(where: { $0.id == job.podcastID }), podcast.feedURL == job.feedURL {
-                    await apply(result, to: podcast, index: &index, receivedForDownload: &receivedForDownload)
+                    await apply(result, to: podcast, index: &index)
                 }
                 guard submitted < jobs.count, !Task.isCancelled else { continue }
                 let next = jobs[submitted]
@@ -534,7 +552,6 @@ enum EpisodeList: String {
             }
         }
         await maintainLibraryAndWait()
-        await downloadReceivedEpisodes(receivedForDownload)
         AppLog.feeds.notice("Refresh finished\(Task.isCancelled ? " (cancelled)" : "", privacy: .public)")
     }
 
@@ -814,18 +831,13 @@ enum EpisodeList: String {
         persist()
         if (error as NSError).code != NSURLErrorCancelled { report(error) }
     }
-    private func downloadReceivedEpisodes(_ ids: [UUID]) async {
-        var batchStart = ContinuousClock.now
-        for (offset, id) in ids.enumerated() {
-            guard !Task.isCancelled else { return }
+    private func startAutomaticDownloads(_ ids: [UUID]) {
+        for id in ids {
             if let episode = episode(withID: id), episode.placement == .inbox,
                podcast(for: episode)?.autoDownload == true,
-               episode.downloadState == "Not downloaded" { download(episode) }
-            if (offset + 1).isMultiple(of: 50) || ContinuousClock.now - batchStart >= .milliseconds(8) {
-                do { try await Task.sleep(for: .milliseconds(1)) }
-                catch is CancellationError { return }
-                catch { report(error); return }
-                batchStart = .now
+               episode.downloadState == "Not downloaded" {
+                AppLog.downloads.notice("Auto-download: \(episode.title, privacy: .public)")
+                download(episode)
             }
         }
     }

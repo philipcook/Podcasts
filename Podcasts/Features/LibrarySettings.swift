@@ -197,7 +197,8 @@ struct PodcastDetail: View {
                 }
                 ForEach(visibleEpisodes) { episode in
                     Button { selectedEpisode = episode } label: {
-                        EpisodeRow(episode: episode, style: .queue, showsArtwork: false)
+                        EpisodeRow(episode: episode, artworkSurface: .library, style: .queue,
+                                   showsPodcastName: false)
                     }
                     .buttonStyle(.plain)
                     .contextMenu { EpisodeActions(episode: episode, inbox: episode.placement == .inbox) }
@@ -272,7 +273,7 @@ struct PodcastSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Auto Download", isOn: $podcast.autoDownload).onChange(of: podcast.autoDownload) { store.settingsChanged() }
+                Toggle("Auto-Download", isOn: $podcast.autoDownload).onChange(of: podcast.autoDownload) { store.settingsChanged() }
                 Picker("Analyze Downloads", selection: Binding(
                     get: { podcast.automaticDownloadAnalysisOverride },
                     set: { store.setAutomaticDownloadAnalysisOverride($0, for: podcast) }
@@ -282,7 +283,7 @@ struct PodcastSettings: View {
                     Text("Off").tag(Optional(false))
                 }
             } footer: {
-                Text("Auto Download downloads new Inbox episodes. Moving an episode to Queue or Someday downloads it regardless of this setting. Analyze Downloads controls whether downloads are transcribed and queued for chapters.")
+                Text("Auto-Download downloads new Inbox episodes. Moving an episode to Queue or Someday downloads it regardless of this setting. Analyze Downloads controls whether downloads are transcribed and queued for chapters.")
             }
             Section("Playback") {
                 LabeledContent("Skip First (seconds)") {
@@ -406,7 +407,7 @@ private struct SwipeActionSettings: View {
                         )) {
                             Text("None").tag(Optional<EpisodeAction>.none)
                             ForEach(section.actions) { action in
-                                Label(action.title, systemImage: action.systemImage).tag(Optional(action))
+                                Text(action.title).tag(Optional(action))
                             }
                         }
                         .accessibilityIdentifier("swipe-\(section.rawValue)-\(gesture.rawValue)")
@@ -425,10 +426,10 @@ struct SettingsView: View {
     @State private var showingExporter = false
     @State private var exportDocument = OPMLDocument()
     @State private var opmlMessage: String?
-    @AppStorage(DebugReporter.settingKey) private var shakeToDebug = false
     @AppStorage(ChapterAutomation.settingKey) private var shortcutChapters = false
     @AppStorage(HeadphoneControls.settingKey) private var headphoneControls = HeadphoneControls.previousAndNextChapter
     @AppStorage(EpisodeRowTextSizeSetting.key) private var episodeRowTextScale = EpisodeRowTextSizeSetting.defaultValue
+    @AppStorage(InboxDateGroupingSetting.key) private var groupInboxByDate = true
     var body: some View {
         @Bindable var store = store
         NavigationStack {
@@ -451,6 +452,12 @@ struct SettingsView: View {
                         Text(opmlMessage).font(.footnote).textSelection(.enabled)
                     }
                 }
+                Section("Inbox") {
+                    Toggle("Group Inbox by Date", isOn: $groupInboxByDate)
+                        .onChange(of: groupInboxByDate) { _, enabled in
+                            AppLog.ui.notice("Group Inbox by date \(enabled ? "enabled" : "disabled", privacy: .public)")
+                        }
+                }
                 Section("Playback") {
                     Picker("Rewind", selection: $store.rewindInterval) {
                         ForEach(PlaybackSkipInterval.allCases, id: \.self) { interval in
@@ -471,6 +478,15 @@ struct SettingsView: View {
                         AppLog.playback.notice("Headphone controls: \(selection.rawValue, privacy: .public)")
                         store.playback.refreshRemoteCommandAvailability()
                     }
+                }
+                Section {
+                    ForEach(EpisodeArtworkSurface.allCases) { surface in
+                        EpisodeArtworkPicker(surface: surface)
+                    }
+                } header: {
+                    Text("Episode Artwork")
+                } footer: {
+                    Text("Episode artwork falls back to podcast artwork when unavailable.")
                 }
                 Section {
                     Text("Background").font(.headline)
@@ -575,13 +591,6 @@ struct SettingsView: View {
                 } footer: {
                     Text("Turn on a chapter type to play it by default when chapters are generated or imported. This does not change saved selections.")
                 }
-                Section {
-                    Toggle("Shake to Debug", isOn: $shakeToDebug)
-                } header: {
-                    Text("Debugging")
-                } footer: {
-                    Text("Shake your iPhone to save a debug report with a note, screenshot, app state and recent log. Reports are in Files › On My iPhone › \(Branding.name) › \(DebugReporter.folderName).")
-                }
                 Section("About") {
                     Text(Branding.name)
                     if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
@@ -667,6 +676,37 @@ private struct PodcastBackgroundStylePicker: View {
     }
 }
 
+private struct EpisodeArtworkPicker: View {
+    let surface: EpisodeArtworkSurface
+    @AppStorage private var style: EpisodeArtworkStyle
+
+    init(surface: EpisodeArtworkSurface) {
+        self.surface = surface
+        _style = AppStorage(wrappedValue: .podcast, EpisodeArtworkSetting.key(for: surface))
+    }
+
+    var body: some View {
+        Picker(surface.localizedTitle, selection: $style) {
+            ForEach(EpisodeArtworkStyle.options(for: surface)) { option in
+                Text(option.localizedTitle).tag(option)
+            }
+        }
+        .onChange(of: style) { _, selection in
+            AppLog.ui.notice("Episode artwork \(surface.rawValue, privacy: .public): \(selection.rawValue, privacy: .public)")
+        }
+    }
+}
+
+private extension EpisodeArtworkStyle {
+    var localizedTitle: LocalizedStringKey {
+        switch self {
+        case .podcast: "Podcast"
+        case .episode: "Episode"
+        case .none: "None"
+        }
+    }
+}
+
 private extension PodcastBackgroundSurface {
     var localizedTitle: LocalizedStringKey {
         switch self {
@@ -674,6 +714,20 @@ private extension PodcastBackgroundSurface {
         case .episode: "Episode"
         case .podcast: "Podcast"
         case .miniPlayer: "Mini-Player"
+        }
+    }
+
+}
+
+private extension EpisodeArtworkSurface {
+    var localizedTitle: LocalizedStringKey {
+        switch self {
+        case .nowPlaying: "Now Playing"
+        case .miniPlayer: "Mini-Player"
+        case .queue: "Queue"
+        case .inbox: "Inbox"
+        case .someday: "Someday"
+        case .library: "Library"
         }
     }
 }

@@ -4,6 +4,7 @@ struct FeedEpisode: Sendable {
     var key: String
     var title: String
     var enclosureURL: String
+    var artworkURL: String? = nil
     var published: Date
     var duration: Double?
     var fileSize: Int64? = nil
@@ -199,6 +200,7 @@ final class RSSReader: NSObject, XMLParserDelegate {
             let title = fields["title"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !title.isEmpty else { return nil }
             return FeedEpisode(key: key, title: title, enclosureURL: audio.absoluteString,
+                               artworkURL: artworkURL(fields["artwork"], relativeTo: url),
                                published: parseDate(fields["pubdate"]) ?? .distantPast,
                                duration: parseDuration(fields["itunes:duration"]),
                                fileSize: fields["length"].flatMap(Int64.init).flatMap { $0 > 0 ? $0 : nil },
@@ -207,17 +209,20 @@ final class RSSReader: NSObject, XMLParserDelegate {
         guard !episodes.isEmpty else {
             throw AppFailure.message("This feed has no supported HTTP or HTTPS audio episodes.")
         }
-        let artwork = [reader.channel["artwork"], reader.channel["url"]].compactMap { raw -> String? in
-            guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
-                  let artworkURL = URL(string: raw, relativeTo: url)?.absoluteURL,
-                  FeedService.isSupportedURL(artworkURL) else { return nil }
-            return artworkURL.absoluteString
-        }.first
+        let artwork = [reader.channel["artwork"], reader.channel["url"]]
+            .compactMap { artworkURL($0, relativeTo: url) }.first
         return PodcastFeed(url: try FeedService.canonicalURL(url.absoluteString).absoluteString,
                            title: title, publisher: reader.channel["itunes:author"] ?? reader.channel["managingeditor"] ?? "",
                            artworkURL: artwork,
                            language: reader.channel["language"] ?? "en", episodes: episodes,
                            summary: plainText(reader.channel["description"] ?? reader.channel["itunes:summary"] ?? ""))
+    }
+
+    private static func artworkURL(_ raw: String?, relativeTo url: URL) -> String? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              let imageURL = URL(string: raw, relativeTo: url)?.absoluteURL,
+              FeedService.isSupportedURL(imageURL) else { return nil }
+        return imageURL.absoluteString
     }
 
     static func plainText(_ html: String) -> String {
@@ -244,15 +249,24 @@ final class RSSReader: NSObject, XMLParserDelegate {
                 qualifiedName qName: String?, attributes attributeDict: [String: String]) {
         guard !Task.isCancelled else { parser.abortParsing(); return }
         let name = elementName.lowercased()
+        let qualifiedName = (qName ?? elementName).lowercased()
+        let parentName = stack.last
         if stack.isEmpty { sawRSS = name == "rss" }
-        if name == "channel", stack.last == "rss" { sawChannel = true }
-        if name == "item", stack.last == "channel" { item = [:] }
+        if name == "channel", parentName == "rss" { sawChannel = true }
+        if name == "item", parentName == "channel" { item = [:] }
         stack.append(name)
         buffers.append("")
         if name == "enclosure", item != nil {
             item?["enclosure"] = attributeDict["url"]
             item?["mime"] = attributeDict["type"]?.lowercased()
             item?["length"] = attributeDict["length"]
+        }
+        if item != nil, parentName == "item" {
+            if qualifiedName == "itunes:image" {
+                item?["artwork"] = attributeDict["href"]
+            } else if qualifiedName == "media:thumbnail" {
+                item?["artwork"] = attributeDict["url"]
+            }
         }
         if name == "itunes:image", item == nil { channel["artwork"] = attributeDict["href"] }
     }

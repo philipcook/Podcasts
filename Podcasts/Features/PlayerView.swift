@@ -4,14 +4,36 @@ import UIKit
 struct MiniPlayer: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
+    private var podcastTitle: String {
+        store.podcast(for: episode)?.title ?? ""
+    }
+    private var remainingText: String? {
+        guard let progress = store.playback.progress(for: episode),
+              progress.remaining.isFinite else {
+            return nil
+        }
+        return TimeText.queueRemaining(progress.remaining)
+    }
     var body: some View {
         HStack(spacing: 12) {
             Button { store.showPlayer = true } label: {
                 HStack {
-                    PodcastArtwork(url: store.podcast(for: episode)?.artworkURL, size: 40)
+                    EpisodeArtwork(episode: episode, surface: .miniPlayer, size: 40)
                     VStack(alignment: .leading) {
                         Text(episode.title).font(.subheadline.bold()).lineLimit(1)
-                        Text(store.podcast(for: episode)?.title ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        HStack(spacing: 4) {
+                            if !podcastTitle.isEmpty {
+                                Text(podcastTitle).lineLimit(1)
+                            }
+                            if let remainingText {
+                                if !podcastTitle.isEmpty {
+                                    Text(verbatim: "•")
+                                }
+                                Text(remainingText).lineLimit(1)
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
                 }
@@ -32,7 +54,8 @@ struct MiniPlayer: View {
         .background {
             PodcastArtworkBackground(
                 url: store.podcast(for: episode)?.artworkURL,
-                surface: .miniPlayer
+                surface: .miniPlayer,
+                episode: episode
             )
             .clipShape(Capsule())
         }
@@ -46,7 +69,7 @@ struct PlayerView: View {
     @State private var destination: PlayerDestination?
     @State private var scrubPosition: Double?
     enum PlayerDestination: String, Identifiable {
-        case chapters, transcript, queue, episode
+        case chapters, transcript, showNotes, episode
         var id: String { rawValue }
     }
     var body: some View {
@@ -63,7 +86,7 @@ struct PlayerView: View {
                     HStack(spacing: 24) {
                         Button { destination = .chapters } label: { Label("Chapters", systemImage: "list.bullet.rectangle") }
                         Button { destination = .transcript } label: { Label("Transcript", systemImage: "text.bubble") }
-                        Button { destination = .queue } label: { Label("Up Next", systemImage: "list.bullet") }
+                        Button { destination = .showNotes } label: { Label("Show Notes", systemImage: "note.text") }
                     }
                     .font(.subheadline).buttonStyle(.plain)
                     .padding([.horizontal, .bottom])
@@ -83,18 +106,15 @@ struct PlayerView: View {
                             switch item {
                             case .chapters: ChaptersView(episode: episode)
                             case .transcript: TranscriptView(episode: episode)
-                            case .queue:
-                                List(store.queue) { next in
-                                    Button { store.play(next); destination = nil } label: { EpisodeRow(episode: next) }
-                                        .buttonStyle(.plain)
-                                }.navigationTitle("Up Next")
+                            case .showNotes: ShowNotesView(episode: episode)
                             case .episode: EpisodeDetail(episode: episode)
                             }
                         }.toolbar { Button("Done") { destination = nil } }
                     }
                 }
                 .background {
-                    PodcastArtworkBackground(url: store.podcast(for: episode)?.artworkURL, surface: .nowPlaying)
+                    PodcastArtworkBackground(url: store.podcast(for: episode)?.artworkURL,
+                                             surface: .nowPlaying, episode: episode)
                 }
             } else {
                 ContentUnavailableView("Nothing Playing", systemImage: "play.circle")
@@ -107,7 +127,7 @@ struct PlayerView: View {
         let playback = store.playback
         return VStack(spacing: 0) {
             VStack(spacing: 24) {
-                PodcastArtwork(url: store.podcast(for: episode)?.artworkURL, size: 280)
+                EpisodeArtwork(episode: episode, surface: .nowPlaying, size: 280)
                 Button { destination = .episode } label: { Text(episode.title).font(.title2.bold()).multilineTextAlignment(.center) }
                     .buttonStyle(.plain)
                 Text(store.podcast(for: episode)?.title ?? "").foregroundStyle(.secondary)
@@ -151,6 +171,23 @@ struct PlayerView: View {
             }.frame(maxWidth: .infinity).buttonStyle(.plain)
             Spacer(minLength: 24)
         }
+    }
+}
+
+struct ShowNotesView: View {
+    @Environment(AppStore.self) private var store
+    let episode: Episode
+
+    var body: some View {
+        ScrollView {
+            ShowNotes(html: episode.notes)
+                .padding()
+        }
+        .background {
+            PodcastArtworkBackground(url: store.podcast(for: episode)?.artworkURL, surface: .episode)
+        }
+        .navigationTitle("Show Notes")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

@@ -27,6 +27,28 @@ enum PodcastBackgroundSurface: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum EpisodeArtworkStyle: String, CaseIterable, Identifiable {
+    case podcast, episode, none
+
+    var id: String { rawValue }
+
+    static func options(for surface: EpisodeArtworkSurface) -> [Self] {
+        surface == .nowPlaying || surface == .miniPlayer ? [.podcast, .episode] : allCases
+    }
+}
+
+enum EpisodeArtworkSurface: String, CaseIterable, Identifiable {
+    case nowPlaying, miniPlayer, queue, inbox, someday, library
+
+    var id: String { rawValue }
+}
+
+enum EpisodeArtworkSetting {
+    static func key(for surface: EpisodeArtworkSurface) -> String {
+        "appearance.episodeArtwork.\(surface.rawValue)"
+    }
+}
+
 enum PodcastArtworkBackgroundSetting {
     private static let legacyStyleKey = "appearance.backgroundStyle"
     private static let legacySurfacesKey = "appearance.backgroundSurfaces"
@@ -216,6 +238,7 @@ struct ChapterGroup: Identifiable {
     var podcastID: UUID
     var title: String
     var enclosureURL: String
+    var episodeArtworkURL: String?
     var published: Date
     var duration: Double?
     var fileSize: Int64?
@@ -271,6 +294,7 @@ struct ChapterGroup: Identifiable {
         self.identity = identity
         self.title = title
         self.enclosureURL = enclosureURL
+        episodeArtworkURL = nil
         self.published = published
         self.duration = duration
         self.notes = notes
@@ -324,27 +348,96 @@ struct EpisodePlaybackProgress {
 
 enum LibrarySchemaV2: VersionedSchema {
     static var versionIdentifier = Schema.Version(2, 0, 0)
-    static var models: [any PersistentModel.Type] { [LibrarySchemaV1.Podcast.self, Episode.self] }
+    static var models: [any PersistentModel.Type] { [LibrarySchemaV1.Podcast.self, LibrarySchemaV4.Episode.self] }
 }
 
 enum LibrarySchemaV3: VersionedSchema {
     static var versionIdentifier = Schema.Version(3, 0, 0)
-    static var models: [any PersistentModel.Type] { [LibrarySchemaV1.Podcast.self, Episode.self, ShortcutChapterJob.self] }
+    static var models: [any PersistentModel.Type] {
+        [LibrarySchemaV1.Podcast.self, LibrarySchemaV4.Episode.self, ShortcutChapterJob.self]
+    }
+}
+
+enum LibrarySchemaV4: VersionedSchema {
+    static var versionIdentifier = Schema.Version(4, 0, 0)
+    static var models: [any PersistentModel.Type] { [Podcast.self, Episode.self, ShortcutChapterJob.self] }
+
+    @Model final class Episode {
+        @Attribute(.unique) var id: UUID
+        @Attribute(.unique) var identity: String
+        var podcastID: UUID
+        var title: String
+        var enclosureURL: String
+        var published: Date
+        var duration: Double?
+        var fileSize: Int64?
+        var notes: String
+        var placementRaw: String
+        var queueOrder: Int
+        var progress: Double
+        var played: Bool
+        var arrived: Date
+        var lastActivity: Date?
+        var localFilename: String?
+        var downloadState: String
+        var downloadProgress: Double
+        var downloadToken: String?
+        var analysisState: String
+        var analysisError: String?
+        var pendingGeneration: Bool
+        var transcript: [TranscriptSegment]
+        var transcriptMediaID: String?
+        var chapters: [Chapter]
+        var analysisMediaID: String?
+        var analysisPrompt: String?
+        var workingMediaID: String?
+        var workingPrompt: String?
+        var workingTranscript: [TranscriptSegment]
+        var workingChapters: [Chapter]
+        var completedChunks: Int
+
+        init(podcastID: UUID, identity: String, title: String, enclosureURL: String,
+             published: Date, duration: Double? = nil, notes: String = "", now: Date = .now) {
+            id = UUID()
+            self.podcastID = podcastID
+            self.identity = identity
+            self.title = title
+            self.enclosureURL = enclosureURL
+            self.published = published
+            self.duration = duration
+            self.notes = notes
+            placementRaw = Placement.history.rawValue
+            queueOrder = 0
+            progress = 0
+            played = false
+            arrived = now
+            downloadState = "Not downloaded"
+            downloadProgress = 0
+            analysisState = "Not generated"
+            pendingGeneration = false
+            transcript = []
+            chapters = []
+            workingTranscript = []
+            workingChapters = []
+            completedChunks = 0
+        }
+    }
 }
 
 enum LibrarySchema: VersionedSchema {
-    static var versionIdentifier = Schema.Version(4, 0, 0)
+    static var versionIdentifier = Schema.Version(5, 0, 0)
     static var models: [any PersistentModel.Type] { [Podcast.self, Episode.self, ShortcutChapterJob.self] }
 }
 
 enum LibraryMigration: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
-        [LibrarySchemaV1.self, LibrarySchemaV2.self, LibrarySchemaV3.self, LibrarySchema.self]
+        [LibrarySchemaV1.self, LibrarySchemaV2.self, LibrarySchemaV3.self, LibrarySchemaV4.self, LibrarySchema.self]
     }
     static var stages: [MigrationStage] {
         [.lightweight(fromVersion: LibrarySchemaV1.self, toVersion: LibrarySchemaV2.self),
          .lightweight(fromVersion: LibrarySchemaV2.self, toVersion: LibrarySchemaV3.self),
-         .lightweight(fromVersion: LibrarySchemaV3.self, toVersion: LibrarySchema.self)]
+         .lightweight(fromVersion: LibrarySchemaV3.self, toVersion: LibrarySchemaV4.self),
+         .lightweight(fromVersion: LibrarySchemaV4.self, toVersion: LibrarySchema.self)]
     }
 }
 
@@ -378,7 +471,15 @@ enum TimeText {
         guard let progress = episode.playbackProgress, progress.elapsed > 0 else {
             return roundedDuration(episode.duration)
         }
-        return "\(roundedDuration(progress.remaining)) left"
+        return "\(roundedDuration(progress.remaining)) remaining"
+    }
+
+    static func queueRemaining(_ seconds: Double) -> String? {
+        guard seconds.isFinite, seconds >= 0,
+              (seconds / 60).rounded() < Double(Int.max) else {
+            return nil
+        }
+        return String(localized: "\(roundedDuration(seconds)) remaining")
     }
 
     static func roundedDuration(_ seconds: Double?) -> String {

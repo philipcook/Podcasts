@@ -24,6 +24,6 @@
 
 The shared Xcode scheme is `Podcasts`. See `README.md` for the simulator test command and physical-device validation steps. UI tests may launch the app with the Debug-only `UI_TESTING` argument, which seeds an in-memory fixture library and bypasses the hardware availability gate.
 
-Log new state transitions through the `AppLog` loggers in `Podcasts/Shared/Diagnostics.swift` at `notice` level, marking non-sensitive values `privacy: .public` so they appear in Shake to Debug reports. When the user mentions a debug report, run `scripts/pull-debug-reports.sh` (or `--simulator`) and read the newest folder in `~/Downloads/Podcasts Debug Reports` before asking for more detail.
+Log new state transitions through the `AppLog` loggers in `Podcasts/Shared/Diagnostics.swift` at `notice` level, marking non-sensitive values `privacy: .public`.
 
 When asked to make code changes, do not automatically run tests. After completing the task, ask the user whether tests should be run and recommend whether testing is worthwhile. Documentation-only changes do not need validation unless documentation tests exist.

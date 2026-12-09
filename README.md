@@ -34,7 +34,7 @@ in British English and **Analyze** in US English). Podcast content stays in its 
 | Inbox | Unplayed episodes placed in Inbox; episode details, show notes, download and queue actions. |
 | Someday | Episodes saved for later, with the same context-menu actions as Queue. |
 | Library | Subscribed-show artwork grid; Search toolbar glyph opens Apple's public podcast search and validated direct HTTP(S) RSS subscriptions; podcast details with large centred artwork, publisher, expandable description, episode search and All/Unplayed/Played filters; per-podcast download/playback/retention settings. |
-| Settings | Playback preferences, **Swipe Actions**, subscription import/export, automatic chapter analysis, **Chapter Defaults**, **Chapters from Shortcut**, the chapter queue, **Shake to Debug**, and app version. |
+| Settings | Playback preferences, **Swipe Actions**, subscription import/export, automatic chapter analysis, **Chapter Defaults**, **Chapters from Shortcut**, the chapter queue, and app version. |
 
 In Queue, Inbox, and Someday, long-press an episode and choose **Go to Podcast** to open its show page.
 Choose **Move to Someday** from a Queue, Inbox, or Library episode menu to save it for later.
@@ -82,9 +82,9 @@ Deselected chapters are not chapter-navigation targets.
   in small batches so navigation and playback remain available while refreshing.
 - Play replaces Now Playing and moves the previous episode to the front of Up Next.
 - Play Next/Last move an episode without duplicates and do not interrupt current playback.
-- Moving an undownloaded episode to Up Next starts a download regardless of Auto Download.
+- Moving an undownloaded episode to Up Next starts a download regardless of Auto-Download.
 - Move to Someday preserves unplayed progress and existing analysis, starts any needed download
-  regardless of Auto Download, and follows the same analysis preference as other downloads.
+  regardless of Auto-Download, and follows the same analysis preference as other downloads.
   Saved episodes stay out of Inbox and Queue until moved or played, and are exempt from automatic
   inactivity and episode-limit archiving.
 - Archive removes an episode from active lists and deletes its download, retaining metadata and progress in Library. Use Move to Inbox or Mark as Unplayed to restore it.
@@ -95,8 +95,8 @@ Deselected chapters are not chapter-navigation targets.
 - Inactivity uses last playback activity, or arrival if never played. Episode limits keep the newest
   active Inbox/Up Next episodes. Archived episodes are not active for retention or automatic downloads.
   Now Playing is excluded from both rules, including while paused.
-- Defaults: Auto Download off; Skip First/Last zero; Inactive Episodes Never; Episode Limit No Limit.
-- Auto Download downloads newly received Inbox episodes for that podcast. Turning it on does not
+- Defaults: Auto-Download off; Skip First/Last zero; Inactive Episodes Never; Episode Limit No Limit.
+- Auto-Download downloads newly received Inbox episodes for that podcast. Turning it on does not
   download episodes already in Inbox; moving an episode to Inbox also follows the setting.
 - OPML import is additive and idempotent: it adds missing feeds, skips duplicates, and leaves
   existing subscriptions unchanged.
@@ -260,24 +260,10 @@ unavailable stream. Check narrow and wide displays, touch and rotary input, and 
 without autoplay. Verify audio routing, interruptions, and steering-wheel controls in a
 compatible car or head unit before release.
 
-### Debug reports and logs
-
-Turn on **Settings › Shake to Debug**, then shake the iPhone when something looks wrong. Add a
-note and tap **Save**. The app saves `report.md` (your note plus app, playback and queue state),
-`screenshot.png` (the screen before the sheet opened) and `log.txt` (this launch's app log) to
-`Documents/Debug Reports/<date time>/`. Reports appear in Files › On My iPhone › Podcasts and in
-Finder's iPhone › Files tab.
-
-Copy reports to `~/Downloads/Podcasts Debug Reports` (override with `DEST`):
-
-```sh
-scripts/pull-debug-reports.sh               # connected iPhone (or DEVICE=<udid|name>)
-scripts/pull-debug-reports.sh --simulator   # booted simulator
-```
+### Logs
 
 App logs use the `org.philipcook.Podcasts` subsystem through `AppLog` (Library, Feeds,
-Playback, Downloads, Chapters, UI) and `ChapterAnalysis`. Key state transitions log at `notice` level so
-they persist. Stream them live with
+Playback, Downloads, Chapters, UI) and `ChapterAnalysis`. Key state transitions log at `notice` level.
+Stream them live with
 `log stream --predicate 'subsystem == "org.philipcook.Podcasts"'` for the simulator, or Console.app
-for a device. In Debug builds, the `SIMULATE_SHAKE` launch argument opens the report sheet
-without a physical shake.
+for a device.
