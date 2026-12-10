@@ -1,5 +1,7 @@
 ## Project conventions
 
+- When a change is requested, consider its applicability across all supported app surfaces and versions: iOS, iPadOS, macOS, watchOS, CarPlay, Shortcuts/App Intents, and widgets. If the change should also be considered for another surface or version, flag that to the user rather than silently expanding the requested scope.
+- For each requested change, consider whether users should be able to control the behavior with a setting. If a setting would be appropriate, suggest what setting to add and its intended behavior.
 - This is a native iPhone SwiftUI app with an iOS 26 minimum deployment target. Keep the bundle identifier `org.philipcook.Podcasts`; change the visible app name through `APP_DISPLAY_NAME` in the app target's Debug and Release settings.
 - Use native localization for app copy. Put regional English variants in `Podcasts/Localizable.xcstrings` so iOS selects the spelling from the preferred app language. Keep persisted state and podcast content independent of the UI language.
 - Use Apple's system frameworks and the existing folder-based Xcode project structure. App code belongs under `Podcasts/App`, `Models`, `Services`, `Features`, or `Shared`; focused unit/service tests go in `PodcastsTests`, and app interaction tests go in `PodcastsUITests`.
