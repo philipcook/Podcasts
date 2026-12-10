@@ -20,7 +20,8 @@ This file records durable repository-specific architecture and workflow facts fo
 - `Podcasts/Services/PlaybackController.swift` owns `AVPlayer`, background/remote playback, interruption handling, progress, and timestamp-aware chapter/ad seeking.
 - `Podcasts/Services/AnalysisService.swift` coordinates on-device Speech transcription with Foundation Models generation. Chapter times are mapped from timestamped transcript segment IDs, not generated as free-form timestamps. Analysis chunks and results are validated and checkpointed so failed regeneration preserves published results. Ad intervals are only used against the exact analyzed download.
 - `Podcasts/Features/` contains the five tab/player feature views; shared episode rows/actions and show-note presentation live in `Podcasts/Shared/EpisodeViews.swift`.
-- The current product scope is an iPhone app. Watch, CarPlay, accounts/cloud sync, video, bookmarks, and playback-speed controls are not currently implemented features.
+- `PodcastsWidget/` is the WidgetKit extension (small and medium **Now Playing** widget). `Podcasts/Services/WidgetPublisher.swift` observes `AppStore`, debounces, and writes `WidgetSnapshot` JSON plus artwork JPEGs to the `group.org.philipcook.Podcasts` container, reloading timelines only when the rendered state changes. `Podcasts/Shared/WidgetSnapshot.swift` and `WidgetIntents.swift` are compiled into both targets through a synchronized-group membership exception; the intents are `AudioPlaybackIntent`s that run in the app, and their widget copies compile out under `WIDGET_EXTENSION`.
+- The current product scope is an iPhone app with CarPlay and a Home Screen widget. Watch, accounts/cloud sync, video, and bookmarks are not currently implemented features.
 
 ## Product and UI decisions
 

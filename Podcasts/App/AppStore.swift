@@ -82,6 +82,7 @@ enum EpisodeList: String {
     @ObservationIgnored lazy var downloads = DownloadManager(store: self)
     @ObservationIgnored lazy var playback = PlaybackController(store: self)
     @ObservationIgnored lazy var analysis = AnalysisCoordinator(store: self)
+    @ObservationIgnored lazy var widgets = WidgetPublisher(store: self)
     @ObservationIgnored var shortcutNotifier: @MainActor (Episode) async throws -> Void = {
         try await ChapterAutomation.transcriptAvailable(for: $0)
     }
@@ -304,6 +305,7 @@ enum EpisodeList: String {
         dispatchShortcutChapters()
         maintainLibrary()
         refreshAccentColor()
+        widgets.publish()
         refresh()
         BackgroundWork.schedule()
     }
@@ -315,6 +317,7 @@ enum EpisodeList: String {
         resumeAnalysis()
         dispatchShortcutChapters()
         refreshAccentColor()
+        widgets.setNeedsPublish()
         refresh()
         BackgroundWork.schedule()
     }

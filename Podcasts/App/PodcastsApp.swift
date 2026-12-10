@@ -18,6 +18,7 @@ import UserNotifications
         let testing = false
         #endif
         uiTesting = testing
+        WidgetPublisher.disabled = testing
         do {
             let configuration = ModelConfiguration(isStoredInMemoryOnly: testing)
             let container = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self), migrationPlan: LibraryMigration.self,
@@ -55,6 +56,11 @@ import UserNotifications
         WindowGroup {
             if let store {
                 RootView(uiTesting: uiTesting).environment(store)
+                    .onOpenURL { url in
+                        guard url == WidgetSnapshot.openPlayerURL else { return }
+                        AppLog.ui.notice("Opened from widget")
+                        if store.current != nil { store.showPlayer = true }
+                    }
             } else {
                 ContentUnavailableView("Unable to Open \(Branding.name)", systemImage: "externaldrive.badge.exclamationmark",
                                        description: Text(startupError ?? "The local library could not be opened."))
@@ -70,6 +76,9 @@ import UserNotifications
         BackgroundWork.register()
         UNUserNotificationCenter.current().delegate = self
         return true
+    }
+    func applicationWillTerminate(_ application: UIApplication) {
+        Self.store?.widgets.publishStopped()
     }
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {

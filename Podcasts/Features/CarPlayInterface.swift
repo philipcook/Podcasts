@@ -9,12 +9,14 @@ struct CarPlayEpisodeLists: Equatable {
         let title: String
         let show: String
         let playing: Bool
+        let downloadStatus: String?
         let artworkURL: String?
         let refreshedArtworkID: ObjectIdentifier?
     }
 
     struct Section: Equatable {
         let title: String?
+        let subtitle: String?
         let rows: [Row]
     }
 
@@ -23,17 +25,20 @@ struct CarPlayEpisodeLists: Equatable {
     let someday: [Section]
     let upNext: [Section]
 
-    @MainActor init(store: AppStore, playing: Bool, itemLimit: Int, sectionLimit: Int) {
-        func row(for episode: Episode, playing: Bool = false) -> Row {
+    @MainActor init(store: AppStore, playing: Bool, itemLimit: Int, sectionLimit: Int,
+                    groupInboxByDate: Bool) {
+        func row(for episode: Episode, playing: Bool = false, includeDownloadStatus: Bool = false) -> Row {
             let podcast = store.podcast(for: episode)
             let artworkURL = podcast?.artworkURL
             let refreshed = artworkURL.flatMap { store.refreshedArtwork[$0] }
             return Row(id: episode.id, title: episode.title, show: podcast?.title ?? Branding.name,
-                       playing: playing, artworkURL: artworkURL, refreshedArtworkID: refreshed.map(ObjectIdentifier.init))
+                       playing: playing, downloadStatus: includeDownloadStatus ? Self.downloadStatus(for: episode) : nil,
+                       artworkURL: artworkURL, refreshedArtworkID: refreshed.map(ObjectIdentifier.init))
         }
-        func section(for episodes: [Episode], title: String? = nil, limit: Int) -> [Section] {
-            let rows = episodes.prefix(limit).map { row(for: $0) }
-            return rows.isEmpty ? [] : [Section(title: title, rows: rows)]
+        func section(for episodes: [Episode], title: String? = nil, subtitle: String? = nil,
+                     limit: Int, includeDownloadStatus: Bool = false) -> [Section] {
+            let rows = episodes.prefix(limit).map { row(for: $0, includeDownloadStatus: includeDownloadStatus) }
+            return rows.isEmpty ? [] : [Section(title: title, subtitle: subtitle, rows: rows)]
         }
 
         guard itemLimit > 0, sectionLimit > 0 else {
@@ -41,12 +46,74 @@ struct CarPlayEpisodeLists: Equatable {
             return
         }
         let queued = store.queue
-        let current = store.current.map { [Section(title: "Now Playing", rows: [row(for: $0, playing: playing)])] } ?? []
+        let queueSubtitle = Self.queueRemaining(current: store.current, queued: queued, store: store)
+        let current = store.current.map {
+            [Section(title: "Now Playing", subtitle: queued.isEmpty ? queueSubtitle : nil,
+                     rows: [row(for: $0, playing: playing)])]
+        } ?? []
         let remainingItems = itemLimit - current.count
-        queue = current + (sectionLimit > current.count ? section(for: queued, title: "Up Next", limit: remainingItems) : [])
-        inbox = section(for: store.inbox, limit: itemLimit)
+        queue = current + (sectionLimit > current.count
+            ? section(for: queued, title: "Up Next", subtitle: queueSubtitle, limit: remainingItems) : [])
+
+        if groupInboxByDate {
+            var remaining = itemLimit
+            var grouped: [Section] = []
+            for group in InboxDateGroup.allCases where remaining > 0 && grouped.count < sectionLimit {
+                let episodes = store.inbox.filter { InboxDateGroup.group(for: $0.published) == group }
+                let rows = episodes.prefix(remaining).map { row(for: $0, includeDownloadStatus: true) }
+                guard !rows.isEmpty else { continue }
+                grouped.append(Section(title: Self.title(for: group), subtitle: nil, rows: rows))
+                remaining -= rows.count
+            }
+            inbox = grouped
+        } else {
+            inbox = section(for: store.inbox, limit: itemLimit, includeDownloadStatus: true)
+        }
         someday = section(for: store.someday, limit: itemLimit)
         upNext = section(for: queued, limit: itemLimit)
+    }
+
+    @MainActor private static func queueRemaining(current: Episode?, queued: [Episode], store: AppStore) -> String? {
+        guard current != nil || !queued.isEmpty else { return nil }
+        var seconds = 0.0
+        if let current {
+            let duration = store.playback.duration.isFinite && store.playback.duration > 0
+                ? store.playback.duration : current.duration
+            let position = store.playback.duration.isFinite && store.playback.duration > 0
+                ? store.playback.position : current.progress
+            guard let remaining = EpisodePlaybackProgress(elapsed: position, duration: duration)?.remaining else {
+                return nil
+            }
+            seconds += remaining
+        }
+        for episode in queued {
+            guard let duration = episode.duration, duration.isFinite, duration > 0 else { return nil }
+            seconds += duration
+        }
+        return TimeText.queueRemaining(seconds)
+    }
+
+    private static func title(for group: InboxDateGroup) -> String {
+        switch group {
+        case .today: String(localized: "Today")
+        case .yesterday: String(localized: "Yesterday")
+        case .pastWeek: String(localized: "Past Week")
+        case .earlier: String(localized: "Earlier")
+        }
+    }
+
+    private static func downloadStatus(for episode: Episode) -> String {
+        if episode.localFilename != nil { return String(localized: "Downloaded") }
+        switch episode.downloadState {
+        case "Downloading":
+            let progress = episode.downloadProgress.isFinite ? min(max(episode.downloadProgress, 0), 1) : 0
+            return String(localized: "Downloading \(Int((progress * 100).rounded()))%")
+        case "Waiting for Wi-Fi": return String(localized: "Waiting for Wi-Fi")
+        case "Waiting for connection": return String(localized: "Waiting for connection")
+        case "Download failed": return String(localized: "Download failed")
+        case "Download missing": return String(localized: "Download missing")
+        default: return String(localized: "Not downloaded")
+        }
     }
 }
 
@@ -81,8 +148,28 @@ struct CarPlayChapters: Equatable {
     private struct Controls: Equatable {
         let previous: Bool
         let chapters: Bool
-        let markPlayed: Bool
         let next: Bool
+    }
+
+    private enum ListKind: Equatable {
+        case queue, inbox, someday, upNext
+    }
+
+    private enum EpisodeAction {
+        case play, playNext, playLast, moveToInbox, moveToSomeday, archive, markPlayed, download
+
+        var title: String {
+            switch self {
+            case .play: String(localized: "Play")
+            case .playNext: String(localized: "Play Next")
+            case .playLast: String(localized: "Play Last")
+            case .moveToInbox: String(localized: "Move to Inbox")
+            case .moveToSomeday: String(localized: "Move to Someday")
+            case .archive: String(localized: "Archive")
+            case .markPlayed: String(localized: "Mark as Played")
+            case .download: String(localized: "Download")
+            }
+        }
     }
 
     private struct Selection {
@@ -105,6 +192,7 @@ struct CarPlayChapters: Equatable {
     private let upNext: CPListTemplate
     private let chapters: CPListTemplate
     private var chapterButtons: [CPNowPlayingImageButton] = []
+    private var defaultsObserver: NSObjectProtocol?
     private var renderedControls: Controls?
     private var renderedChapters: CarPlayChapters?
     private var rendered: CarPlayEpisodeLists?
@@ -125,6 +213,11 @@ struct CarPlayChapters: Equatable {
         nowPlaying.upNextTitle = "Up Next"
         nowPlaying.add(self)
         configureButtons()
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: store.defaults, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
         refresh()
         observeControls()
         let root = CPTabBarTemplate(templates: [queue, inbox, someday])
@@ -135,6 +228,8 @@ struct CarPlayChapters: Equatable {
         controller = nil
         cancelStart()
         finish(.cancelled)
+        if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
+        defaultsObserver = nil
         nowPlaying.remove(self)
         nowPlaying.isUpNextButtonEnabled = false
         nowPlaying.updateNowPlayingButtons([])
@@ -168,7 +263,9 @@ struct CarPlayChapters: Equatable {
             _ = store.playbackMessage
             _ = store.playback.startFailed
             return (CarPlayEpisodeLists(store: store, playing: store.playback.hasStartedPlayback,
-                                        itemLimit: CPListTemplate.maximumItemCount, sectionLimit: CPListTemplate.maximumSectionCount),
+                                        itemLimit: CPListTemplate.maximumItemCount,
+                                        sectionLimit: CPListTemplate.maximumSectionCount,
+                                        groupInboxByDate: store.defaults.object(forKey: InboxDateGroupingSetting.key) as? Bool ?? true),
                     CarPlayChapters(store: store, itemLimit: CPListTemplate.maximumItemCount))
         } onChange: { [weak self] in
             Task { @MainActor in self?.refresh() }
@@ -177,29 +274,91 @@ struct CarPlayChapters: Equatable {
         updateChapters(chapterList)
         // Keep the selected row in place while CarPlay displays its loading spinner.
         guard selection == nil else { return }
-        update(queue, before: rendered?.queue, after: lists.queue)
-        update(inbox, before: rendered?.inbox, after: lists.inbox)
-        update(someday, before: rendered?.someday, after: lists.someday)
-        update(upNext, before: rendered?.upNext, after: lists.upNext)
+        update(queue, kind: .queue, before: rendered?.queue, after: lists.queue)
+        update(inbox, kind: .inbox, before: rendered?.inbox, after: lists.inbox)
+        update(someday, kind: .someday, before: rendered?.someday, after: lists.someday)
+        update(upNext, kind: .upNext, before: rendered?.upNext, after: lists.upNext)
         nowPlaying.isUpNextButtonEnabled = !lists.upNext.isEmpty
         rendered = lists
     }
 
-    private func update(_ template: CPListTemplate, before: [CarPlayEpisodeLists.Section]?, after: [CarPlayEpisodeLists.Section]) {
+    private func update(_ template: CPListTemplate, kind: ListKind,
+                        before: [CarPlayEpisodeLists.Section]?, after: [CarPlayEpisodeLists.Section]) {
         guard before != after else { return }
         template.updateSections(after.map { section in
             let items = section.rows.map { row in
-                let item = CPListItem(text: row.title, detailText: row.show, image: artwork(for: row))
+                let detailText = kind == .inbox ? inboxDetailText(for: row) : row.show
+                let item = CPListItem(text: row.title, detailText: detailText, image: artwork(for: row))
                 loadArtwork(for: row, into: item)
                 item.isPlaying = row.playing
                 item.handler = { [weak self] _, complete in
                     guard let self else { complete(); return }
-                    self.select(row.id, complete: complete)
+                    self.showEpisodeActions(row.id, from: kind, complete: complete)
                 }
                 return item
             }
+            if let header = section.title, let subtitle = section.subtitle {
+                return CPListSection(items: items, header: header, headerSubtitle: subtitle,
+                                     headerImage: nil, headerButton: nil, sectionIndexTitle: nil)
+            }
             return CPListSection(items: items, header: section.title, sectionIndexTitle: nil)
         })
+    }
+
+    private func inboxDetailText(for row: CarPlayEpisodeLists.Row) -> String {
+        "\(row.show) · \(row.downloadStatus ?? String(localized: "Not downloaded"))"
+    }
+
+    private func showEpisodeActions(_ episodeID: UUID, from kind: ListKind, complete: @escaping () -> Void) {
+        guard let controller else {
+            complete()
+            return
+        }
+        complete()
+        guard let episode = store.episode(withID: episodeID) else {
+            AppLog.ui.notice("CarPlay selection unavailable")
+            showPlaybackError("Episode No Longer Available")
+            return
+        }
+        var actions: [EpisodeAction]
+        switch kind {
+        case .inbox:
+            actions = [.play, .playNext, .playLast, .moveToSomeday, .archive, .markPlayed]
+            if episode.localFilename == nil && episode.downloadState != "Downloading" { actions.append(.download) }
+        case .queue, .upNext:
+            if episode.placement == .current {
+                actions = [.moveToInbox, .moveToSomeday, .archive, .markPlayed]
+            } else {
+                actions = [.play, .playNext, .playLast, .moveToInbox, .moveToSomeday, .archive, .markPlayed]
+            }
+        case .someday:
+            actions = [.play, .playNext, .moveToInbox, .archive, .markPlayed]
+        }
+        let choices = actions.map { action in
+            CPAlertAction(title: action.title, style: .default) { [weak self] _ in
+                self?.perform(action, for: episodeID)
+            }
+        }
+        let cancel = CPAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in }
+        let sheet = CPActionSheetTemplate(title: String(localized: "Episode Actions"),
+                                          message: episode.title, actions: choices + [cancel])
+        controller.presentTemplate(sheet, animated: true, completion: Self.logTemplateResult)
+    }
+
+    private func perform(_ action: EpisodeAction, for episodeID: UUID) {
+        guard let episode = store.episode(withID: episodeID) else { return }
+        switch action {
+        case .play: select(episodeID, complete: {})
+        case .playNext: store.enqueue(episode, first: true)
+        case .playLast: store.enqueue(episode, first: false)
+        case .moveToInbox: store.moveToInbox(episode)
+        case .moveToSomeday: store.moveToSomeday(episode)
+        case .archive: store.archive(episode)
+        case .markPlayed:
+            if episode.placement == .current { store.completeCurrent() }
+            else { store.archive(episode, played: true) }
+        case .download: store.download(episode)
+        }
     }
 
     private func artwork(for row: CarPlayEpisodeLists.Row) -> UIImage? {
@@ -238,13 +397,15 @@ struct CarPlayChapters: Equatable {
                 action(self)
             }
         }
+        let previous = button("backward.end.fill") { $0.store.playback.previousChapter() }
+        let chapterList = button("list.bullet.rectangle") { $0.showChapters() }
+        let sleepTimer = button("moon.zzz") { $0.showSleepTimer() }
+        let next = button("forward.end.fill") { $0.store.playback.nextChapter() }
+        let playbackRate = CPNowPlayingPlaybackRateButton()
         chapterButtons = [
-            button("backward.end.fill") { $0.store.playback.previousChapter() },
-            button("list.bullet.rectangle") { $0.showChapters() },
-            button("checkmark.circle") { $0.markPlayed() },
-            button("forward.end.fill") { $0.store.playback.nextChapter() }
+            previous, chapterList, next
         ]
-        nowPlaying.updateNowPlayingButtons(chapterButtons)
+        nowPlaying.updateNowPlayingButtons([previous, chapterList, sleepTimer, next, playbackRate])
     }
 
     private func observeControls() {
@@ -252,17 +413,45 @@ struct CarPlayChapters: Equatable {
         let state = withObservationTracking {
             Controls(previous: store.playback.canGoToPreviousChapter,
                      chapters: store.current?.chapters.isEmpty == false,
-                     markPlayed: store.current != nil,
                      next: store.playback.canGoToNextChapter)
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeControls() }
         }
-        guard chapterButtons.count == 4, renderedControls != state else { return }
+        guard chapterButtons.count == 3, renderedControls != state else { return }
         renderedControls = state
         chapterButtons[0].isEnabled = state.previous
         chapterButtons[1].isEnabled = state.chapters
-        chapterButtons[2].isEnabled = state.markPlayed
-        chapterButtons[3].isEnabled = state.next
+        chapterButtons[2].isEnabled = state.next
+    }
+
+    private func showSleepTimer() {
+        guard let controller else { return }
+        var actions = [
+            CPAlertAction(title: String(localized: "Off"), style: .default) { [weak self] _ in
+                self?.store.playback.setTimer(minutes: nil)
+            }
+        ]
+        if let episode = store.current {
+            actions.append(CPAlertAction(title: String(localized: "End of Episode"), style: .default) { [weak self] _ in
+                self?.store.playback.setTimer(minutes: nil, episode: episode.id)
+            })
+        }
+        let timerOptions: [(minutes: Int, title: String)] = [
+            (10, String(localized: "10 minutes")),
+            (15, String(localized: "15 minutes")),
+            (30, String(localized: "30 minutes")),
+            (45, String(localized: "45 minutes")),
+            (60, String(localized: "60 minutes"))
+        ]
+        actions += timerOptions.map { option in
+            CPAlertAction(title: option.title, style: .default) { [weak self] _ in
+                self?.store.playback.setTimer(minutes: option.minutes)
+            }
+        }
+        actions.append(CPAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in })
+        let sheet = CPActionSheetTemplate(title: String(localized: "Sleep Timer"),
+                                          message: store.playback.timerLabel, actions: actions)
+        controller.presentTemplate(sheet, animated: true, completion: Self.logTemplateResult)
     }
 
     private func showChapters() {
@@ -271,33 +460,51 @@ struct CarPlayChapters: Equatable {
         controller.pushTemplate(chapters, animated: true, completion: Self.logTemplateResult)
     }
 
-    private func markPlayed() {
-        guard store.current != nil else { return }
-        AppLog.ui.notice("CarPlay mark current episode played")
-        store.completeCurrent()
-    }
-
     private func updateChapters(_ snapshot: CarPlayChapters) {
         guard renderedChapters != snapshot else { return }
         renderedChapters = snapshot
         let items = snapshot.rows.map { row in
+            let selection = String(localized: row.included ? "Included" : "Skipped")
             let detail = snapshot.canSeek
-                ? (row.included ? TimeText.clock(row.start) : "\(TimeText.clock(row.start)) · \(String(localized: "Skipped"))")
-                : String(localized: "Unavailable for this audio")
+                ? "\(TimeText.clock(row.start)) · \(selection)"
+                : "\(selection) · \(String(localized: "Unavailable for this audio"))"
             let item = CPListItem(text: row.title, detailText: detail)
-            item.isEnabled = snapshot.canSeek
+            item.isEnabled = true
             item.handler = { [weak self] _, complete in
-                defer { complete() }
+                complete()
                 guard let self, let episode = self.store.current, episode.id == snapshot.episodeID,
-                      self.store.playback.canUseTimeline(for: episode),
                       let chapter = ChapterGroup.groups(for: episode.chapters).first(where: { $0.id == row.id }) else { return }
-                self.store.playback.seek(to: chapter, in: episode)
-                AppLog.ui.notice("CarPlay chapter selected")
-                self.controller?.popTemplate(animated: true, completion: Self.logTemplateResult)
+                self.showChapterActions(row, chapter: chapter, episode: episode)
             }
             return item
         }
         chapters.updateSections(items.isEmpty ? [] : [CPListSection(items: items)])
+    }
+
+    private func showChapterActions(_ row: CarPlayChapters.Row, chapter: ChapterGroup, episode: Episode) {
+        guard let controller else { return }
+        var actions: [CPAlertAction] = []
+        if store.playback.canUseTimeline(for: episode) {
+            actions.append(CPAlertAction(title: String(localized: "Play Chapter"), style: .default) { [weak self] _ in
+                guard let self, let current = self.store.current, current.id == episode.id,
+                      self.store.playback.canUseTimeline(for: current),
+                      let latest = ChapterGroup.groups(for: current.chapters).first(where: { $0.id == row.id }) else { return }
+                self.store.playback.seek(to: latest, in: current)
+                AppLog.ui.notice("CarPlay chapter selected")
+                self.controller?.popTemplate(animated: true, completion: Self.logTemplateResult)
+            })
+        }
+        let selectionTitle = String(localized: chapter.isIncluded ? "Skip Chapter" : "Include Chapter")
+        actions.append(CPAlertAction(title: selectionTitle, style: .default) { [weak self] _ in
+            guard let self, let current = self.store.current, current.id == episode.id,
+                  let latest = ChapterGroup.groups(for: current.chapters).first(where: { $0.id == row.id }) else { return }
+            self.store.setChapterIncluded(!latest.isIncluded, group: latest, in: current)
+            AppLog.ui.notice("CarPlay chapter selection changed")
+        })
+        let cancel = CPAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in }
+        let sheet = CPActionSheetTemplate(title: row.title, message: TimeText.clock(row.start),
+                                          actions: actions + [cancel])
+        controller.presentTemplate(sheet, animated: true, completion: Self.logTemplateResult)
     }
 
     private func select(_ episodeID: UUID, complete: @escaping () -> Void) {

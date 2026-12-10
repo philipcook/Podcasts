@@ -134,7 +134,17 @@ struct PodcastArtworkBackground: View {
                             .scaleEffect(scale)
                             .frame(width: geometry.size.width, height: geometry.size.height)
                             .blur(radius: 36)
-                            .overlay(.black.opacity(0.28))
+                            .overlay {
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .black.opacity(colorScheme == .dark ? 0.18 : 0.12), location: 0),
+                                        .init(color: .black.opacity(colorScheme == .dark ? 0.08 : 0.04), location: 0.45),
+                                        .init(color: .black.opacity(colorScheme == .dark ? 0.52 : 0.40), location: 1)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            }
                             .clipped()
                     }
                 case .gradient:
@@ -450,6 +460,10 @@ enum EpisodePublishDate {
 
 enum InboxDateGroupingSetting {
     static let key = "inbox.groupByDate"
+}
+
+enum SomedayPodcastGroupingSetting {
+    static let key = "someday.groupByPodcast"
 }
 
 enum EpisodeRowTextSizeSetting {

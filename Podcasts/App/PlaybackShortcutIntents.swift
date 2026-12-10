@@ -1,8 +1,12 @@
 import AppIntents
 import Foundation
 
-struct CurrentEpisodeResult: TransientAppEntity {
-    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Current Episode"
+struct ShortcutEpisodeEntity: AppEntity, Identifiable {
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Episode"
+    static var defaultQuery = ShortcutEpisodeQuery()
+
+    @Property(title: "Episode ID")
+    var episodeID: String
 
     @Property(title: "Episode Title")
     var episodeTitle: String
@@ -28,11 +32,14 @@ struct CurrentEpisodeResult: TransientAppEntity {
     @Property(title: "Show Notes")
     var showNotes: String
 
+    var id: String { episodeID }
+
     var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(title: "\(episodeTitle)", subtitle: "\(podcastTitle)")
     }
 
     init() {
+        episodeID = ""
         episodeTitle = ""
         podcastTitle = ""
         publisher = ""
@@ -43,8 +50,9 @@ struct CurrentEpisodeResult: TransientAppEntity {
         showNotes = ""
     }
 
-    init(episodeTitle: String, podcastTitle: String, publisher: String, episodeURL: URL,
+    init(episodeID: UUID, episodeTitle: String, podcastTitle: String, publisher: String, episodeURL: URL?,
          publishedDate: Date, durationSeconds: Double?, playbackPositionSeconds: Double, showNotes: String) {
+        self.episodeID = episodeID.uuidString
         self.episodeTitle = episodeTitle
         self.podcastTitle = podcastTitle
         self.publisher = publisher
@@ -62,7 +70,7 @@ struct GetCurrentEpisodesIntent: AppIntent {
         "Returns details of the Now Playing episode, including while paused. Returns an empty list when there is no current episode."
     )
 
-    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<[CurrentEpisodeResult]> {
+    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<[ShortcutEpisodeEntity]> {
         let store = try await shortcutStore()
         return .result(value: try store.shortcutCurrentEpisodes())
     }
@@ -101,19 +109,51 @@ struct PlayOrPauseIntent: AudioPlaybackIntent {
     }
 }
 
+struct ResumePlaybackIntent: AudioPlaybackIntent {
+    static let title: LocalizedStringResource = "Resume Playback"
+    static let description = IntentDescription(
+        "Resumes the current episode, or starts the first episode in Up Next when nothing is selected."
+    )
+
+    @MainActor func perform() async throws -> some IntentResult {
+        let store = try await shortcutStore()
+        try store.playFromHomeScreen()
+        return .result()
+    }
+}
+
+struct PausePlaybackIntent: AudioPlaybackIntent {
+    static let title: LocalizedStringResource = "Pause Playback"
+    static let description = IntentDescription("Pauses the current episode without changing the queue.")
+
+    @MainActor func perform() async throws -> some IntentResult {
+        let store = try await shortcutStore()
+        store.playback.pause()
+        return .result()
+    }
+}
+
 extension AppStore {
-    func shortcutCurrentEpisodes() throws -> [CurrentEpisodeResult] {
+    func shortcutCurrentEpisodes() throws -> [ShortcutEpisodeEntity] {
         guard let current else { return [] }
         guard let url = URL(string: current.enclosureURL), FeedService.isSupportedURL(url) else {
             throw AppFailure.message("The current episode audio URL is invalid.")
         }
-        let podcast = podcast(for: current)
-        let progress = playback.progress(for: current)
-        return [CurrentEpisodeResult(
-            episodeTitle: current.title, podcastTitle: podcast?.title ?? "", publisher: podcast?.publisher ?? "",
-            episodeURL: url, publishedDate: current.published, durationSeconds: progress?.duration ?? current.duration,
-            playbackPositionSeconds: progress?.elapsed ?? current.progress, showNotes: current.notes
-        )]
+        return [shortcutEpisodeEntity(for: current, validatedURL: url)]
+    }
+
+    func shortcutEpisodeEntity(for episode: Episode, validatedURL: URL? = nil) -> ShortcutEpisodeEntity {
+        let podcast = podcast(for: episode)
+        let progress = playback.progress(for: episode)
+        let audioURL = validatedURL ?? URL(string: episode.enclosureURL).flatMap {
+            FeedService.isSupportedURL($0) ? $0 : nil
+        }
+        return ShortcutEpisodeEntity(
+            episodeID: episode.id, episodeTitle: episode.title, podcastTitle: podcast?.title ?? "",
+            publisher: podcast?.publisher ?? "", episodeURL: audioURL, publishedDate: episode.published,
+            durationSeconds: progress?.duration ?? episode.duration,
+            playbackPositionSeconds: progress?.elapsed ?? episode.progress, showNotes: episode.notes
+        )
     }
 
     func shortcutPlayOrPause() throws {

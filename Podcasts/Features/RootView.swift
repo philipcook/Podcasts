@@ -272,18 +272,24 @@ struct SomedayView: View {
     @Environment(AppStore.self) private var store
     @State private var selectedEpisode: Episode?
     @State private var selectedPodcast: Podcast?
+    @AppStorage(SomedayPodcastGroupingSetting.key) private var groupSomedayByPodcast = false
 
     var body: some View {
         NavigationStack {
-            List(store.someday) { episode in
-                Button { selectedEpisode = episode } label: {
-                    EpisodeRow(episode: episode, artworkSurface: .someday, style: .queue)
+            List {
+                if groupSomedayByPodcast {
+                    ForEach(somedayPodcastGroups, id: \.id) { group in
+                        Section(group.title) {
+                            ForEach(group.episodes) { episode in
+                                somedayRow(episode)
+                            }
+                        }
+                    }
+                } else {
+                    ForEach(store.someday) { episode in
+                        somedayRow(episode)
+                    }
                 }
-                .buttonStyle(.plain)
-                .contextMenu { EpisodeActions(episode: episode, onGoToPodcast: { selectedPodcast = $0 }) }
-                .modifier(EpisodeSwipeActions(episode: episode, section: .someday, inbox: false,
-                                              onGoToPodcast: { selectedPodcast = $0 }))
-                .episodeListRow()
             }
             .listStyle(.insetGrouped)
             .listRowSpacing(8)
@@ -298,10 +304,51 @@ struct SomedayView: View {
             .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        groupSomedayByPodcast.toggle()
+                        AppLog.ui.notice(
+                            "Someday grouped by podcast: \(self.groupSomedayByPodcast, privacy: .public)"
+                        )
+                    } label: {
+                        Image(systemName: groupSomedayByPodcast ? "square.stack.3d.up.fill" : "square.stack.3d.up")
+                    }
+                    .accessibilityLabel("Group by Podcast")
+                    .accessibilityValue(groupSomedayByPodcast ? Text("On") : Text("Off"))
+                    .accessibilityIdentifier("group-someday-by-podcast")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     SortToolbarButton(list: .someday, oldestFirst: store.somedayOldestFirst)
                 }
             }
         }
+    }
+
+    private var somedayPodcastGroups: [(id: UUID, title: String, episodes: [Episode])] {
+        Dictionary(grouping: store.someday, by: \.podcastID)
+            .map { entry in
+                (
+                    id: entry.key,
+                    title: store.podcasts.first(where: { $0.id == entry.key })?.title
+                        ?? String(localized: "Unknown Podcast"),
+                    episodes: entry.value
+                )
+            }
+            .sorted {
+                let comparison = $0.title.localizedStandardCompare($1.title)
+                return comparison == .orderedSame ? $0.id.uuidString < $1.id.uuidString
+                    : comparison == .orderedAscending
+            }
+    }
+
+    private func somedayRow(_ episode: Episode) -> some View {
+        Button { selectedEpisode = episode } label: {
+            EpisodeRow(episode: episode, artworkSurface: .someday, style: .queue)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { EpisodeActions(episode: episode, onGoToPodcast: { selectedPodcast = $0 }) }
+        .modifier(EpisodeSwipeActions(episode: episode, section: .someday, inbox: false,
+                                      onGoToPodcast: { selectedPodcast = $0 }))
+        .episodeListRow()
     }
 }
 

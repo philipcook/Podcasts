@@ -148,12 +148,25 @@ The app provides these actions in Shortcuts without opening its interface:
 
 - **Get Current Episodes**: returns a list containing the Now Playing episode, including while
   paused, or an empty list if none is selected. Its properties are **Episode Title**, **Podcast Title**,
-  **Publisher**, **Episode URL** (audio URL), **Published Date**, **Duration Seconds** (when known),
-  **Playback Position Seconds**, and **Show Notes** (as supplied by the feed).
+  **Publisher**, **Episode ID**, **Episode URL** (audio URL), **Published Date**, **Duration Seconds**
+  (when known), **Playback Position Seconds**, and **Show Notes** (as supplied by the feed). Episode
+  results can be passed to other episode actions.
 - **Get Playback Info**: returns true when playing, otherwise false.
 - **Get Queue Count**: returns the number of **Up Next** episodes, excluding Now Playing.
 - **Play or Pause**: toggles the current episode's playback. With no current episode, it plays
   the first episode in Up Next; an empty queue reports an error.
+- **Resume Playback**: resumes Now Playing or starts the first playable episode in Up Next.
+- **Pause Playback**: pauses without changing the current episode or queue.
+- **Find Episodes**: searches titles in Inbox, Up Next, Someday, or All Unplayed, with an optional
+  episode/podcast title search and a result limit of up to 50. Results can be connected to other actions.
+- **Add Episode to Queue**: adds a Find Episodes or Get Current Episodes result Next or Last without
+  interrupting playback. Moving an episode into Up Next follows the app's normal download behavior.
+- **Get Show Notes**: returns the feed's notes for the selected episode, or Now Playing when omitted.
+- **Get Chapters**: returns chapter titles, start/end seconds, marker kind, and whether each chapter
+  is included in playback. Leave Episode empty to use Now Playing.
+- **Seek to Time**: seeks Now Playing to a number of seconds. An optional Episode must be Now Playing.
+- **Skip to Next Chapter** and **Skip to Previous Chapter**: navigate selected chapters in Now Playing.
+  Skipping next from the final selected chapter completes the episode and advances the queue.
 
 ### Chapters from a Shortcut
 
@@ -207,6 +220,17 @@ Imported chapters keep their titles instead of being grouped into numbered segme
 - Local storage only: no account/sync, Watch app, video, bookmarks, or speed controls.
 - App Store distribution still requires production signing and final icon/branding.
 
+### Home Screen widget
+
+The **Now Playing** widget comes in two sizes. Small shows the current episode with its
+artwork, progress, and skip back, play/pause and skip forward controls. Medium adds up to three
+**Up Next** episodes; tap one to play it. With nothing playing, the widget offers the next
+playable queued episode. Tap elsewhere on the widget to open the player.
+
+The app writes a snapshot and small artwork files to the `group.org.philipcook.Podcasts` App
+Group, and the widget buttons run as audio playback intents in the app. Automatic signing
+provisions the App Group for the app and for the widget (`org.philipcook.Podcasts.Widgets`).
+
 ### CarPlay
 
 CarPlay opens to **Queue**, with **Inbox** and **Someday** available alongside it. Select an
@@ -219,9 +243,9 @@ downloads, queue order, and chapter selections on iPhone.
 
 The app's signing entitlements include `com.apple.developer.carplay-audio`. To run the
 CarPlay interface, [request Apple's CarPlay Audio entitlement](https://developer.apple.com/contact/carplay/)
-for `org.philipcook.Podcasts`. After approval, enable **CarPlay Audio App** on that App ID,
-generate a matching development provisioning profile, and configure the iPhone build to use it per
-[Apple's signing instructions](https://developer.apple.com/documentation/carplay/preparing-your-ios-app-for-carplay-development).
+for `org.philipcook.Podcasts`. After approval, enable **CarPlay Audio App** on that App ID per
+[Apple's instructions](https://developer.apple.com/documentation/carplay/preparing-your-ios-app-for-carplay-development).
+The project uses automatic signing, and Xcode's team provisioning profile includes the granted entitlement.
 With iOS 27 and later, install the signed build on a connected iPhone and open CarPlay
 Simulator from Xcode's Device Hub.
 

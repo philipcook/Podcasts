@@ -30,6 +30,7 @@ import UIKit
     @ObservationIgnored private var lastSaved: Double = 0
     @ObservationIgnored private var interruptionWasPlaying = false
     @ObservationIgnored private var audioSessionActive = false
+    @ObservationIgnored private var playbackRateOverride: Double?
 
     init(store: AppStore) {
         self.store = store
@@ -73,6 +74,7 @@ import UIKit
     }
     func load(_ episode: Episode, autoplay: Bool, preparedAsset: AVURLAsset? = nil) {
         loadTask?.cancel()
+        if loadedID != episode.id { playbackRateOverride = nil }
         AppLog.playback.notice("Load \(episode.id.uuidString, privacy: .public) autoplay=\(autoplay) progress=\(Int(episode.progress))s local=\(episode.localFilename != nil)")
         if let endTimerEpisode, endTimerEpisode != episode.id { setTimer(minutes: nil) }
         loadedID = episode.id
@@ -198,12 +200,21 @@ import UIKit
     }
     static let speeds = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
     var effectiveSpeed: Double {
+        if let playbackRateOverride, Self.speeds.contains(playbackRateOverride) { return playbackRateOverride }
         guard let store else { return 1 }
         let local = store.current.map { store.defaults.double(forKey: "speed.\($0.podcastID)") } ?? 0
         let speed = local > 0 ? local : store.defaults.double(forKey: "playback.speed")
         return Self.speeds.contains(speed) ? speed : 1
     }
+    func setPlaybackRate(_ rate: Double) {
+        guard Self.speeds.contains(rate) else { return }
+        playbackRateOverride = rate
+        if playing { player.rate = Float(rate) }
+        AppLog.playback.notice("Playback rate set to \(rate, privacy: .public)x")
+        updateNowPlaying()
+    }
     func refreshSpeed() {
+        playbackRateOverride = nil
         if playing { player.rate = Float(effectiveSpeed); updateNowPlaying() }
     }
     private var endTimerEpisode: UUID?
@@ -318,6 +329,9 @@ import UIKit
         loadedID == episode.id && loadedMediaID != nil &&
             loadedMediaID == episode.localFilename && loadedMediaID == episode.analysisMediaID
     }
+    func canSeekFromShortcut(_ episode: Episode) -> Bool {
+        loadedID == episode.id && !loading && !loadFailed
+    }
     func canSeekTranscript(for episode: Episode) -> Bool {
         loadedID == episode.id && loadedMediaID != nil &&
             loadedMediaID == episode.localFilename && loadedMediaID == episode.savedTranscriptMediaID
@@ -390,8 +404,10 @@ import UIKit
         info[MPMediaItemPropertyPlaybackDuration] = duration
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
         info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? effectiveSpeed : 0
+        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = effectiveSpeed
         info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        store?.widgets.setNeedsPublish()
     }
     private func updateArtwork(_ episode: Episode) async {
         guard let raw = store?.podcast(for: episode)?.artworkURL, let url = URL(string: raw) else { return }
@@ -425,6 +441,14 @@ import UIKit
         refreshRemoteSkipIntervals()
         center.skipBackwardCommand.addTarget { [weak self] _ in Task { @MainActor in self?.skipBackward() }; return .success }
         center.skipForwardCommand.addTarget { [weak self] _ in Task { @MainActor in self?.skipForward() }; return .success }
+        center.changePlaybackRateCommand.supportedPlaybackRates = Self.speeds.map { NSNumber(value: $0) }
+        center.changePlaybackRateCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackRateCommandEvent,
+                  Self.speeds.contains(Double(event.playbackRate)) else { return .commandFailed }
+            let rate = Double(event.playbackRate)
+            Task { @MainActor in self?.setPlaybackRate(rate) }
+            return .success
+        }
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             Task { @MainActor in self?.seek(event.positionTime) }

@@ -154,5 +154,13 @@ struct PodcastsShortcuts: AppShortcutsProvider {
                     shortTitle: "Get Transcript", systemImageName: "text.quote")
         AppShortcut(intent: ImportChaptersIntent(), phrases: ["Import chapters in \(.applicationName)"],
                     shortTitle: "Import Chapters", systemImageName: "list.bullet.rectangle")
+        AppShortcut(intent: ResumePlaybackIntent(), phrases: ["Resume playback in \(.applicationName)"],
+                    shortTitle: "Resume Playback", systemImageName: "play.fill")
+        AppShortcut(intent: PausePlaybackIntent(), phrases: ["Pause playback in \(.applicationName)"],
+                    shortTitle: "Pause Playback", systemImageName: "pause.fill")
+        AppShortcut(intent: FindEpisodesIntent(), phrases: ["Find episodes in \(.applicationName)"],
+                    shortTitle: "Find Episodes", systemImageName: "magnifyingglass")
+        AppShortcut(intent: AddEpisodeToQueueIntent(), phrases: ["Add an episode to the queue in \(.applicationName)"],
+                    shortTitle: "Add to Queue", systemImageName: "text.badge.plus")
     }
 }
