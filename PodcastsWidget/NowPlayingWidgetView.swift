@@ -88,32 +88,21 @@ private struct ProgressSection: View {
     var body: some View {
         let duration = player.episode.duration ?? 0
         let position = min(player.episode.position, duration > 0 ? duration : player.episode.position)
-        VStack(spacing: 2) {
-            if player.advancing, let interval = player.playbackInterval(at: generated) {
-                ProgressView(timerInterval: interval, countsDown: false, label: { EmptyView() }, currentValueLabel: { EmptyView() })
-                HStack(spacing: 4) {
-                    if player.speed == 1 {
-                        Text(timerInterval: interval, countsDown: false)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        Text(player.speed, format: .number.precision(.fractionLength(0...2))) + Text(verbatim: "×")
-                        Spacer(minLength: 0)
-                    }
-                    (Text(verbatim: "−") + Text(timerInterval: interval, countsDown: true))
-                        .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-            } else {
-                ProgressView(value: duration > 0 ? position / duration : 0)
-                HStack {
-                    Text(verbatim: Self.format(position))
-                    Spacer(minLength: 4)
-                    if duration > 0 {
-                        Text(verbatim: "−" + Self.format(duration - position))
-                    }
+        let liveInterval = player.advancing ? player.playbackInterval(at: generated) : nil
+        // Timer-driven views size differently from static ones, so fix their heights to keep the layout identical when playing and paused.
+        VStack(spacing: 3) {
+            Group {
+                if let liveInterval {
+                    ProgressView(timerInterval: liveInterval, countsDown: false, label: { EmptyView() }, currentValueLabel: { EmptyView() })
+                } else {
+                    ProgressView(value: duration > 0 ? position / duration : 0)
                 }
             }
+            .labelsHidden()
+            .frame(height: Self.barHeight)
+            times(position: position, duration: duration, liveInterval: liveInterval)
+                .frame(height: Self.timesHeight)
+                .contentTransition(.identity)
         }
         .progressViewStyle(.linear)
         .font(.caption2.monospacedDigit())
@@ -121,11 +110,32 @@ private struct ProgressSection: View {
         .lineLimit(1)
     }
 
-    static func format(_ seconds: Double) -> String {
-        let total = max(0, Int(seconds.rounded()))
-        let (h, m, s) = (total / 3600, total / 60 % 60, total % 60)
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    /// Uses timer text in both states, frozen with `pauseTime` when paused, so play/pause does not swap views.
+    private func times(position: Double, duration: Double, liveInterval: ClosedRange<Date>?) -> some View {
+        let showsSpeed = liveInterval != nil && player.speed != 1
+        let pauseTime: Date? = liveInterval == nil ? generated : nil
+        let start = generated.addingTimeInterval(-position)
+        let textInterval = liveInterval ?? start...start.addingTimeInterval(max(duration, position))
+        return HStack(spacing: 4) {
+            Group {
+                if showsSpeed {
+                    Text(player.speed, format: .number.precision(.fractionLength(0...2))) + Text(verbatim: "×")
+                } else {
+                    Text(timerInterval: textInterval, pauseTime: pauseTime, countsDown: false)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if duration > 0 {
+                (Text(verbatim: "−") + Text(timerInterval: textInterval, pauseTime: pauseTime, countsDown: true))
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
     }
+
+    private static let barHeight: CGFloat = 4
+    private static let timesHeight: CGFloat = 14
 }
 
 private struct Controls: View {

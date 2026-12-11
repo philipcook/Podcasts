@@ -129,17 +129,17 @@ struct PodcastArtworkBackground: View {
                     EmptyView()
                 case .artwork:
                     GeometryReader { geometry in
-                        let scale = max(geometry.size.width, geometry.size.height) / artworkSize * 1.2
+                        let scale = max(geometry.size.width, geometry.size.height) / artworkSize * 1.25
                         PodcastArtwork(url: effectiveArtworkURL, size: artworkSize)
                             .scaleEffect(scale)
                             .frame(width: geometry.size.width, height: geometry.size.height)
-                            .blur(radius: 36)
+                            .blur(radius: 52)
                             .overlay {
                                 LinearGradient(
                                     stops: [
-                                        .init(color: .black.opacity(colorScheme == .dark ? 0.18 : 0.12), location: 0),
-                                        .init(color: .black.opacity(colorScheme == .dark ? 0.08 : 0.04), location: 0.45),
-                                        .init(color: .black.opacity(colorScheme == .dark ? 0.52 : 0.40), location: 1)
+                                        .init(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.14), location: 0),
+                                        .init(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.22), location: 0.45),
+                                        .init(color: .black.opacity(colorScheme == .dark ? 0.68 : 0.58), location: 1)
                                     ],
                                     startPoint: .top,
                                     endPoint: .bottom
@@ -334,14 +334,14 @@ struct EpisodeRow: View {
             if showsArtwork { EpisodeArtwork(episode: episode, surface: artworkSurface, size: 56) }
             VStack(alignment: .leading, spacing: 4) {
                 if style == .compact {
-                    Text(episode.title).font(rowFont(headlineFontSize, weight: .semibold)).lineLimit(2).truncationMode(.tail)
+                    Text(episode.title).font(rowFont(headlineFontSize, weight: .semibold)).lineLimit(2, reservesSpace: true).truncationMode(.tail)
                     Text(TimeText.remaining(episode)).font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
                     Text(podcast?.title ?? "Podcast").font(rowFont(captionFontSize)).foregroundStyle(.secondary).lineLimit(1)
                 } else {
                     if showsPodcastName {
                         Text(podcast?.title ?? "Podcast").font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    Text(episode.title).font(rowFont(headlineFontSize, weight: .bold)).lineLimit(2).truncationMode(.tail)
+                    Text(episode.title).font(rowFont(headlineFontSize, weight: .bold)).lineLimit(2, reservesSpace: true).truncationMode(.tail)
                     HStack(spacing: 0) {
                         Text(metadata).lineLimit(1)
                         if style == .inbox {
@@ -464,6 +464,29 @@ enum InboxDateGroupingSetting {
 
 enum SomedayPodcastGroupingSetting {
     static let key = "someday.groupByPodcast"
+}
+
+struct PodcastEpisodeGroup: Identifiable {
+    let id: UUID
+    let title: String
+    let episodes: [Episode]
+
+    static func groups(episodes: [Episode], podcasts: [Podcast]) -> [PodcastEpisodeGroup] {
+        let podcastsByID = Dictionary(uniqueKeysWithValues: podcasts.map { ($0.id, $0) })
+        return Dictionary(grouping: episodes, by: \.podcastID)
+            .map { entry in
+                PodcastEpisodeGroup(
+                    id: entry.key,
+                    title: podcastsByID[entry.key]?.title ?? String(localized: "Unknown Podcast"),
+                    episodes: entry.value
+                )
+            }
+            .sorted {
+                let comparison = $0.title.localizedStandardCompare($1.title)
+                return comparison == .orderedSame ? $0.id.uuidString < $1.id.uuidString
+                    : comparison == .orderedAscending
+            }
+    }
 }
 
 enum EpisodeRowTextSizeSetting {
@@ -699,9 +722,7 @@ struct ChapterPlaybackState {
     init(chapters: [ChapterGroup], position: Double?) {
         let position = position.flatMap { $0.isFinite ? $0 : nil }
         self.position = position
-        self.currentID = position.flatMap { time in
-            chapters.last(where: { $0.start <= time && time < $0.end })?.id
-        }
+        self.currentID = position.flatMap { ChapterGroup.current(in: chapters, at: $0)?.id }
     }
 
     func isPast(_ chapter: ChapterGroup) -> Bool {
@@ -710,6 +731,12 @@ struct ChapterPlaybackState {
 
     func isCurrent(_ chapter: ChapterGroup) -> Bool {
         currentID == chapter.id
+    }
+
+    func remainingTime(for chapter: ChapterGroup) -> Double {
+        guard chapter.start.isFinite, chapter.end.isFinite, chapter.end >= chapter.start else { return 0 }
+        guard isCurrent(chapter), let position else { return chapter.end - chapter.start }
+        return max(0, chapter.end - position)
     }
 
     func progress(for chapter: ChapterGroup) -> Double {
@@ -774,7 +801,7 @@ struct ChapterSelectionRow: View {
         .background(.quaternary, in: Capsule())
         .overlay {
             if isCurrentChapter {
-                Capsule().strokeBorder(store.accentColor, lineWidth: 2)
+                Capsule().strokeBorder(store.accentColor, lineWidth: 1)
                     .allowsHitTesting(false)
             }
         }
@@ -801,7 +828,7 @@ struct ChapterSelectionRow: View {
                 }
             }
             Spacer(minLength: 4)
-            Text("\(TimeText.clock(chapter.start)) – \(TimeText.clock(chapter.end))")
+            Text(TimeText.clock(playbackState?.remainingTime(for: chapter) ?? (chapter.end - chapter.start)))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }

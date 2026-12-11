@@ -101,6 +101,7 @@ enum EpisodeList: String {
     private static let forwardIntervalKey = "playback.forwardInterval"
     private static let queueCustomOrderKey = "queue.customOrder"
     private static let automaticDownloadAnalysisKey = "chapters.automaticDownloadAnalysis"
+    private static let showChapterTitleKey = "playback.showChapterTitle"
     private static let swipeActionsKey = "episode.swipeActions"
     private(set) var swipeActions: [String: String]
     var includedChapterKinds: Set<ChapterKind>
@@ -129,6 +130,15 @@ enum EpisodeList: String {
             guard automaticallyAnalyzeDownloads != oldValue else { return }
             defaults.set(automaticallyAnalyzeDownloads, forKey: Self.automaticDownloadAnalysisKey)
             AppLog.chapters.notice("Automatic download analysis: \(self.automaticallyAnalyzeDownloads, privacy: .public)")
+        }
+    }
+    var showChapterTitle: Bool {
+        didSet {
+            guard showChapterTitle != oldValue else { return }
+            defaults.set(showChapterTitle, forKey: Self.showChapterTitleKey)
+            AppLog.playback.notice("Show chapter title in mini-player: \(self.showChapterTitle, privacy: .public)")
+            playback.refreshNowPlaying()
+            widgets.setNeedsPublish()
         }
     }
 
@@ -210,6 +220,7 @@ enum EpisodeList: String {
         rewindInterval = PlaybackSkipInterval(rawValue: defaults.integer(forKey: Self.rewindIntervalKey)) ?? .thirty
         forwardInterval = PlaybackSkipInterval(rawValue: defaults.integer(forKey: Self.forwardIntervalKey)) ?? .sixty
         automaticallyAnalyzeDownloads = defaults.object(forKey: Self.automaticDownloadAnalysisKey) as? Bool ?? true
+        showChapterTitle = defaults.bool(forKey: Self.showChapterTitleKey)
         container = context.container
         context.autosaveEnabled = false
         podcasts = try context.fetch(FetchDescriptor<Podcast>())
@@ -232,6 +243,11 @@ enum EpisodeList: String {
             }
         }
         for episode in episodes {
+            if episode.hasImportedChapters, let first = episode.chapters.first, first.start > 0 {
+                let speechStart = episode.savedTranscriptMediaID == episode.analysisMediaID
+                    ? episode.savedTranscript.first?.start : nil
+                ShortcutChapters.coverOpening(&episode.chapters, firstSpeech: speechStart)
+            }
             if episode.analysisState == "Chapters ready with basic titles" { episode.analysisState = "Chapters ready" }
             if let message = episode.analysisError, let suffix = message.range(of: "Some editorial chapters have basic titles.") {
                 let remaining = message[..<suffix.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)

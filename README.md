@@ -65,6 +65,10 @@ row with **Chapters**, **Transcript**, and **Up Next**. Chapter generation statu
 **Settings › Playback** sets the rewind and forward intervals independently (30 and 60 seconds by
 default). The player, mini-player forward button, and remote time skips use the same intervals.
 **Headphone Controls** chooses between time skips and chapter navigation.
+The full player shows the current chapter below the episode title when matching chapters are available.
+**Show Chapter Title in Mini-Player** is off by default; when enabled, the current chapter replaces
+the episode title in the mini-player, Now Playing widget, system media controls and CarPlay.
+The episode title remains visible when playback is outside a matching chapter.
 Background audio, Now Playing metadata, interruptions, and remote controls use Apple's media APIs.
 Chapter controls navigate selected chapter groups on matching downloaded audio; they are unavailable
 without a usable selection. Previous restarts the first selected chapter when there is no earlier one.
@@ -191,8 +195,8 @@ The app also provides two chapter Shortcuts actions:
 - **Import Chapters** (Chapters, Episode URL): replaces the episode's chapters with lines such as
   `04:15 Topic`, `1:02:03 Outro` or `09:40 Advert: Squarespace`, and returns the number imported.
   Other lines are ignored. Titles starting `Advert:`/`Sponsor:`, `Promotion:`, or exactly `Intro` or
-  `Outro` become markers that follow **Chapter Defaults**. Each time snaps to the transcript segment that
-  starts in that second (or the nearest one). Import fails if the transcript is not from the current download.
+  `Outro` become markers that follow **Chapter Defaults**. Opening music is included in the first chapter.
+  Earlier discussion before a late advert gets a playable Opening chapter. Import requires a transcript from the current download.
 
 For **Get Transcript**, an empty Episode URL uses Now Playing. For manual workflows pass the returned **Chapter Request URL** into **Import Chapters**. Notification-driven workflows can pass the original notification URL to both actions. Suggested Shortcut:
 
@@ -200,7 +204,10 @@ For **Get Transcript**, an empty Episode URL uses Now Playing. For manual workfl
    immediately. Pass the notification's body to **Get URLs from Input**.
 2. **Repeat** up to 30 times: **Get Transcript** for the URL; if Status is Pending, **Wait** for Retry After
    Seconds, otherwise stop repeating.
-3. **Use Model** with the chapter prompt followed by the transcript's Text.
+3. **Use Model** with the chapter prompt followed by the transcript's Text. Include this timing rule:
+   > In the first chunk, classify the first passage and start its chapter at 00:00.000, including any
+   > opening music or silence. Use Intro only for a genuine introduction. Copy every subsequent start
+   > exactly from the transcript. In later chunks, continue the previous chapter until the content changes.
 4. **Import Chapters** with the model's response and the same URL.
 
 Imported chapters keep their titles instead of being grouped into numbered segments.

@@ -128,10 +128,10 @@ import WidgetKit
     }
 
     private func makeSnapshot(_ store: AppStore, artwork: [UUID: String]) -> WidgetSnapshot {
-        func item(_ episode: Episode) -> WidgetSnapshot.Item {
+        func item(_ episode: Episode, current: Bool = false) -> WidgetSnapshot.Item {
             let progress = store.playback.progress(for: episode)
             let duration = progress.map(\.duration).flatMap { $0 > 0 ? $0 : nil } ?? episode.duration
-            return WidgetSnapshot.Item(id: episode.id, title: episode.title,
+            return WidgetSnapshot.Item(id: episode.id, title: current ? store.playback.displayTitle(for: episode) : episode.title,
                                        podcastTitle: store.podcast(for: episode)?.title ?? "",
                                        published: episode.published, artworkFile: artwork[episode.podcastID],
                                        position: progress?.elapsed ?? episode.progress, duration: duration)
@@ -140,7 +140,7 @@ import WidgetKit
         let featured = current ?? store.nextPlayableEpisode
         let playback = store.playback
         let player = featured.map {
-            WidgetSnapshot.Player(episode: item($0), isCurrent: current != nil,
+            WidgetSnapshot.Player(episode: item($0, current: current != nil), isCurrent: current != nil,
                                   playing: current != nil && (playback.playing || playback.isStarting),
                                   advancing: current != nil && playback.playing && !playback.isStarting,
                                   speed: playback.effectiveSpeed)
@@ -150,7 +150,7 @@ import WidgetKit
         let accent = UIColor(store.accentColor).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
             ? [red, green, blue].map(Double.init) : nil
         return WidgetSnapshot(generated: .now, player: player,
-                              upNext: upNext.prefix(WidgetSnapshot.upNextLimit).map(item),
+                              upNext: upNext.prefix(WidgetSnapshot.upNextLimit).map { item($0) },
                               upNextCount: upNext.count,
                               rewindSeconds: store.rewindInterval.rawValue,
                               forwardSeconds: store.forwardInterval.rawValue,

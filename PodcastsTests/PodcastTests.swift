@@ -513,6 +513,33 @@ private actor RefreshLoader {
         XCTAssertEqual(oneSection.upNext, lists.upNext)
     }
 
+    func testCarPlaySomedayGroupingFollowsPodcastTitleOrder() throws {
+        let store = try store()
+        let zulu = Podcast(feedURL: "https://example.com/zulu", title: "Zulu", publisher: "Publisher")
+        let alpha = Podcast(feedURL: "https://example.com/alpha", title: "Alpha", publisher: "Publisher")
+        store.context.insert(zulu)
+        store.context.insert(alpha)
+        store.podcasts = [zulu, alpha]
+
+        func savedEpisode(_ identity: String, podcast: Podcast) -> Episode {
+            let episode = Episode(podcastID: podcast.id, identity: identity, title: identity,
+                                  enclosureURL: "https://example.com/\(identity).mp3",
+                                  published: Date(timeIntervalSince1970: 1), duration: 120, notes: "")
+            episode.placement = .someday
+            store.context.insert(episode)
+            store.episodes.append(episode)
+            return episode
+        }
+
+        let zuluEpisode = savedEpisode("zulu", podcast: zulu)
+        let alphaEpisode = savedEpisode("alpha", podcast: alpha)
+        let lists = CarPlayEpisodeLists(store: store, playing: false, itemLimit: 10, sectionLimit: 10,
+                                        groupSomedayByPodcast: true)
+
+        XCTAssertEqual(lists.someday.map(\.title), ["Alpha", "Zulu"])
+        XCTAssertEqual(lists.someday.flatMap(\.rows).map(\.id), [alphaEpisode.id, zuluEpisode.id])
+    }
+
     func testCarPlayChapterRowsKeepSkippedChaptersButCannotSeekWithoutMatchingAudio() throws {
         let store = try store()
         try UITestFixtures.seed(store)
@@ -527,6 +554,25 @@ private actor RefreshLoader {
         XCTAssertEqual(chapters.rows.map(\.included), [false, true])
         XCTAssertFalse(chapters.canSeek)
         XCTAssertEqual(CarPlayChapters(store: store, itemLimit: 1).rows.map(\.id), ["intro"])
+    }
+
+    func testChapterTitlePreferencePersistsAndFallsBackWithoutMatchingAudio() throws {
+        let defaults = testDefaults()
+        let store = try store(defaults: defaults)
+        try UITestFixtures.seed(store)
+        let episode = try XCTUnwrap(store.current)
+        episode.chapters = [
+            Chapter(id: "chapter", title: "Chapter", start: 0, end: 100, isAdvertisement: false, imported: true)
+        ]
+        XCTAssertFalse(store.showChapterTitle)
+        XCTAssertEqual(store.playback.displayTitle(for: episode), episode.title)
+
+        store.showChapterTitle = true
+        XCTAssertNil(store.playback.currentChapterTitle(for: episode))
+        XCTAssertEqual(store.playback.displayTitle(for: episode), episode.title)
+        XCTAssertTrue(try self.store(defaults: defaults).showChapterTitle)
+        store.showChapterTitle = false
+        XCTAssertFalse(try self.store(defaults: defaults).showChapterTitle)
     }
 
     func testPlaybackReportsInvalidSourceWithoutStarting() throws {
@@ -587,11 +633,12 @@ private actor RefreshLoader {
         ]
         let chapters = try ShortcutChapters.chapters(from: "08:15 Advert\n09:00 Discussion", transcript: transcript, duration: 600)
         XCTAssertEqual(chapters.map(\.kind), [.content, .advert, .content])
+        XCTAssertEqual(chapters.first?.end, 495)
         XCTAssertNil(EpisodeRules.chapterSkip(at: 480, chapters: chapters, bypassIDs: []))
         XCTAssertEqual(EpisodeRules.chapterSkip(at: 495, chapters: chapters, bypassIDs: [])?.target, 540)
     }
 
-    func testShortcutChapterTextSnapsToTranscriptAndMapsMarkers() throws {
+    func testShortcutChapterTextPreservesTimestampsAndMarkers() throws {
         let transcript = [
             TranscriptSegment(id: 0, start: 1.2, end: 29, text: "Sponsor"),
             TranscriptSegment(id: 1, start: 30.4, end: 75, text: "Welcome"),
@@ -606,10 +653,10 @@ private actor RefreshLoader {
         1:02:05 Outro
         """
         let chapters = try ShortcutChapters.chapters(from: text, transcript: transcript, duration: 3800)
-        XCTAssertEqual(chapters.map(\.id), ["0-0", "1-1", "2-2", "3-3"])
+        XCTAssertEqual(Set(chapters.map(\.id)).count, 4)
         XCTAssertEqual(chapters.map(\.kind), [.advert, .intro, .content, .outro])
-        XCTAssertEqual(chapters.map(\.start), [0, 30.4, 75.5, 3725.9])
-        XCTAssertEqual(chapters.map(\.end), [30.4, 75.5, 3725.9, 3800])
+        XCTAssertEqual(chapters.map(\.start), [0, 30, 75, 3725])
+        XCTAssertEqual(chapters.map(\.end), [30, 75, 3725, 3800])
         XCTAssertEqual(chapters.map(\.isIncluded), [false, false, true, false])
         let groups = ChapterGroup.groups(for: chapters)
         XCTAssertEqual(groups.map(\.displayTitle), ["Advert: McMillan Darts", "Intro", "Listener Messages", "Outro"])
@@ -623,19 +670,21 @@ private actor RefreshLoader {
         let episode = try XCTUnwrap(store.episodes.first)
         XCTAssertIdentical(try store.shortcutEpisode(for: URL(string: episode.enclosureURL)), episode)
         episode.localFilename = "new.mp3"
-        episode.transcript = [TranscriptSegment(id: 0, start: 0, end: 60, text: "Hello"),
+        episode.transcript = [TranscriptSegment(id: 0, start: 3.42, end: 60, text: "Hello"),
                               TranscriptSegment(id: 1, start: 60, end: 120, text: "Sponsor")]
         episode.transcriptMediaID = "old.mp3"
         XCTAssertNil(store.shortcutTranscript(for: episode))
         XCTAssertThrowsError(try store.importShortcutChapters("00:00 Topic", into: episode))
         episode.transcriptMediaID = "new.mp3"
-        XCTAssertEqual(store.shortcutTranscript(for: episode), "00:00.000 Hello\n01:00.000 Sponsor")
-        try store.importShortcutChapters("00:00 Topic\n01:00 Advert: Brand", into: episode)
+        XCTAssertEqual(store.shortcutTranscript(for: episode), "00:03.420 Hello\n01:00.000 Sponsor")
+        try store.importShortcutChapters("00:03.420 Intro\n00:26.100 Topic\n01:00 Advert: Brand\n01:45 Outro", into: episode)
         let reloaded = try AppStore(context: ModelContext(store.container))
         let saved = try XCTUnwrap(reloaded.episodes.first(where: { $0.id == episode.id }))
         XCTAssertTrue(saved.hasImportedChapters)
         XCTAssertEqual(saved.analysisState, "Chapters ready")
-        XCTAssertEqual(saved.chapters.map(\.displayTitle), ["Topic", "Advert: Brand"])
+        XCTAssertEqual(saved.chapters.map(\.displayTitle), ["Intro", "Topic", "Advert: Brand", "Outro"])
+        XCTAssertEqual(saved.chapters.map(\.start), [0, 26.1, 60, 105])
+        XCTAssertEqual(saved.chapters.map(\.kind), [.intro, .content, .advert, .outro])
     }
     func testShortcutEpisodeMatchesRotatedSignedURL() throws {
         let store = try store()
@@ -1918,12 +1967,30 @@ final class DisplayAndChapterTests: XCTestCase {
 
         let halfway = ChapterPlaybackState(chapters: groups, position: 15)
         XCTAssertEqual(groups.map { halfway.progress(for: $0) }, [1, 0.5, 0])
+        XCTAssertEqual(groups.map { halfway.remainingTime(for: $0) }, [10, 5, 5])
+        XCTAssertEqual(ChapterPlaybackState(chapters: groups, position: nil).remainingTime(for: groups[0]), 10)
         XCTAssertEqual(ChapterPlaybackState(chapters: groups, position: nil).progress(for: groups[0]), 0)
         XCTAssertEqual(ChapterPlaybackState(chapters: groups, position: .nan).progress(for: groups[0]), 0)
+        XCTAssertEqual(ChapterPlaybackState(chapters: groups, position: .nan).remainingTime(for: groups[0]), 10)
         let emptyChapter = ChapterGroup.groups(for: [
             Chapter(id: "empty", title: "Empty", start: 10, end: 10, isAdvertisement: false)
         ])[0]
         XCTAssertEqual(halfway.progress(for: emptyChapter), 0)
+        XCTAssertEqual(halfway.remainingTime(for: emptyChapter), 0)
+    }
+
+    func testCurrentChapterTitleUsesGroupedBoundariesAndGaps() {
+        let groups = ChapterGroup.groups(for: [
+            Chapter(id: "first", title: "First", start: 0, end: 10, isAdvertisement: false, imported: true),
+            Chapter(id: "second", title: "Second", start: 10, end: 20, isAdvertisement: false, imported: true),
+            Chapter(id: "third", title: "Third", start: 25, end: 30, isAdvertisement: false, imported: true)
+        ])
+        XCTAssertEqual(ChapterGroup.current(in: groups, at: 0)?.displayTitle, "First")
+        XCTAssertEqual(ChapterGroup.current(in: groups, at: 10)?.displayTitle, "Second")
+        XCTAssertNil(ChapterGroup.current(in: groups, at: 22))
+        XCTAssertEqual(ChapterGroup.current(in: groups, at: 25)?.displayTitle, "Third")
+        XCTAssertNil(ChapterGroup.current(in: groups, at: 30))
+        XCTAssertNil(ChapterGroup.current(in: groups, at: .nan))
     }
 }
 

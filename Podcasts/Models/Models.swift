@@ -208,6 +208,11 @@ struct ChapterGroup: Identifiable {
     let isIncluded: Bool
     var containsUnclassifiedSpeech: Bool
 
+    static func current(in chapters: [ChapterGroup], at position: Double) -> ChapterGroup? {
+        guard position.isFinite else { return nil }
+        return chapters.last { $0.start <= position && position < $0.end }
+    }
+
     static func groups(for chapters: [Chapter]) -> [ChapterGroup] {
         var result: [ChapterGroup] = []
         var number = 0

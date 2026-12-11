@@ -48,6 +48,7 @@ import UIKit
         }
         observeAudioSession()
         configureRemoteCommands()
+        observeChapterMetadata()
     }
     deinit {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
@@ -329,6 +330,37 @@ import UIKit
         loadedID == episode.id && loadedMediaID != nil &&
             loadedMediaID == episode.localFilename && loadedMediaID == episode.analysisMediaID
     }
+    func currentChapterTitle(for episode: Episode) -> String? {
+        guard canUseTimeline(for: episode) else { return nil }
+        let title = ChapterGroup.current(in: ChapterGroup.groups(for: episode.chapters), at: position)?.displayTitle
+        return title.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+    }
+    func displayTitle(for episode: Episode) -> String {
+        guard store?.showChapterTitle == true else { return episode.title }
+        return currentChapterTitle(for: episode) ?? episode.title
+    }
+    private func observeChapterMetadata() {
+        guard let store else { return }
+        withObservationTracking {
+            if let episode = store.current {
+                _ = episode.chapters
+                _ = episode.analysisMediaID
+                _ = episode.localFilename
+            }
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.observeChapterMetadata()
+                self.refreshDisplayedTitleIfNeeded()
+            }
+        }
+    }
+    private func refreshDisplayedTitleIfNeeded() {
+        guard let store, store.showChapterTitle, let episode = store.current,
+              MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] as? String != displayTitle(for: episode)
+        else { return }
+        updateNowPlaying()
+    }
     func canSeekFromShortcut(_ episode: Episode) -> Bool {
         loadedID == episode.id && !loading && !loadFailed
     }
@@ -345,7 +377,7 @@ import UIKit
             replayIDs.removeAll()
             self.replayEnd = nil
         }
-        guard playing else { return }
+        guard playing else { refreshDisplayedTitleIfNeeded(); return }
         let boundary = EpisodeRules.completionBoundary(duration: duration, skipLast: store?.podcast(for: episode)?.skipLast ?? 0)
         if duration > 0, position >= boundary {
             AppLog.playback.notice("Reached end boundary at \(Int(self.position))s")
@@ -353,6 +385,7 @@ import UIKit
             return
         }
         if skipDeselectedChapter(in: episode) { return }
+        refreshDisplayedTitleIfNeeded()
         if abs(position - lastSaved) >= 5 { saveProgress(); updateNowPlaying() }
     }
     private func skipBoundaryReached() {
@@ -396,10 +429,14 @@ import UIKit
         lastSaved = position
         store?.persist()
     }
+    func refreshNowPlaying() {
+        guard store?.current != nil else { return }
+        updateNowPlaying()
+    }
     private func updateNowPlaying() {
         guard let current = store?.current else { return }
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-        info[MPMediaItemPropertyTitle] = current.title
+        info[MPMediaItemPropertyTitle] = displayTitle(for: current)
         info[MPMediaItemPropertyArtist] = store?.podcast(for: current)?.title ?? Branding.name
         info[MPMediaItemPropertyPlaybackDuration] = duration
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position

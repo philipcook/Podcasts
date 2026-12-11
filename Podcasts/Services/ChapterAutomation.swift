@@ -109,7 +109,7 @@ enum ShortcutChapters {
         return (.content, title)
     }
 
-    /// Builds contiguous chapters from the Shortcut's list, snapping each start to a transcript segment.
+    /// Each Shortcut start also closes the previous chapter.
     static func chapters(from text: String, transcript: [TranscriptSegment], duration: Double?) throws -> [Chapter] {
         let entries = parse(text).sorted { $0.time < $1.time }
         guard !entries.isEmpty else {
@@ -119,59 +119,35 @@ enum ShortcutChapters {
             throw AppFailure.message("This episode has no transcript.")
         }
         let end = max(duration ?? 0, lastSegment.end)
-        if let late = entries.first(where: { $0.time > end + 5 }) {
-            throw AppFailure.message("The chapter at \(timestamp(late.time)) is after the end of this episode. Check the transcript matches this download.")
+        if let late = entries.first(where: { $0.time >= end }) {
+            throw AppFailure.message("The chapter at \(timestamp(late.time)) must start before the end of the episode.")
         }
-        var starts: [(index: Int, entry: Entry)] = []
+
+        var chapters: [Chapter] = []
         for entry in entries {
-            let index = segmentIndex(for: entry.time, in: transcript)
-            if let last = starts.last, last.index >= index { continue }
-            var validated = entry
-            if entry.kind != .content && entry.time > 0 && abs(transcript[index].start - entry.time) > 2 {
-                validated.kind = .content
+            if let previous = chapters.last {
+                guard entry.time > previous.start else { continue }
+                chapters[chapters.count - 1].end = entry.time
             }
-            starts.append((index, validated))
+            chapters.append(Chapter(id: "shortcut-\(entry.time)", title: entry.title,
+                                    start: entry.time, end: end, isAdvertisement: entry.kind == .advert,
+                                    marker: entry.kind, imported: true))
         }
-        // Preserve speech before the first marker as editorial content.
-        if starts[0].index > 0 {
-            starts.insert((0, Entry(time: 0, kind: .content, title: "")), at: 0)
-        }
-        let edge = min(120, end * 0.1)
-        var seenIntro = false
-        for index in starts.indices {
-            let kind = starts[index].entry.kind
-            if kind == .intro {
-                if seenIntro || starts[index].entry.time > edge { starts[index].entry.kind = .content }
-                seenIntro = true
-            } else if kind == .outro && (index != starts.count - 1 || starts[index].entry.time < end - edge) {
-                starts[index].entry.kind = .content
-            }
-        }
-        var contentNumber = 0
-        var chapters = starts.enumerated().map { position, item in
-            let isLast = position == starts.count - 1
-            let lastIndex = isLast ? transcript.count - 1 : starts[position + 1].index - 1
-            var title = item.entry.title
-            if item.entry.kind == .content {
-                contentNumber += 1
-                if title.isEmpty { title = "Chapter \(contentNumber)" }
-            }
-            return Chapter(id: "\(transcript[item.index].id)-\(transcript[lastIndex].id)", title: title,
-                           start: position == 0 && (item.entry.kind == .content || item.entry.time < 1) ? 0 : transcript[item.index].start,
-                           end: isLast ? end : transcript[starts[position + 1].index].start,
-                           isAdvertisement: item.entry.kind == .advert, marker: item.entry.kind, imported: true)
-        }
-        if let first = chapters.first, first.start > 0 {
-            chapters.insert(Chapter(id: "leading-content", title: "Editorial content", start: 0, end: first.start,
-                                    isAdvertisement: false, marker: .content, imported: true), at: 0)
-        }
+        coverOpening(&chapters, firstSpeech: transcript.first?.start)
         return chapters
     }
 
-    /// Model timestamps usually truncate a transcript line's time to whole seconds.
-    static func segmentIndex(for time: Double, in transcript: [TranscriptSegment]) -> Int {
-        if let index = transcript.firstIndex(where: { $0.start >= time - 0.001 && $0.start < time + 1 }) { return index }
-        return transcript.indices.min { abs(transcript[$0].start - time) < abs(transcript[$1].start - time) } ?? 0
+    static func coverOpening(_ chapters: inout [Chapter], firstSpeech: Double?) {
+        guard let first = chapters.first, first.start > 0 else { return }
+        // Allow for millisecond rounding in the transcript sent to Shortcuts.
+        let startsWithSpeech = firstSpeech.map { first.start <= $0 + 0.0005 } ?? false
+        if first.kind == .content || startsWithSpeech {
+            chapters[0].start = 0
+        } else {
+            // A late skippable marker must not absorb earlier discussion.
+            chapters.insert(Chapter(id: "leading-content", title: "Opening", start: 0, end: first.start,
+                                    isAdvertisement: false, marker: .content, imported: true), at: 0)
+        }
     }
 }
 
@@ -439,7 +415,7 @@ extension AppStore {
         }
         let imported = try ShortcutChapters.chapters(from: text, transcript: episode.savedTranscript,
                                                      duration: episode.duration)
-        let chapters = applyingChapterDefaults(to: EpisodeBookends(speech: episode.savedTranscript, show: podcast(for: episode)?.title ?? "", duration: episode.duration ?? 0).repairing(imported) ?? imported, podcastID: episode.podcastID)
+        let chapters = applyingChapterDefaults(to: imported, podcastID: episode.podcastID)
         analysis.cancel(episode.id)
         let job = shortcutChapterJobs.first(where: {
             $0.episodeID == episode.id && $0.mediaID == mediaID && $0.status != .completed

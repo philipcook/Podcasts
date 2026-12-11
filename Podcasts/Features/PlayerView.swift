@@ -20,7 +20,7 @@ struct MiniPlayer: View {
                 HStack {
                     EpisodeArtwork(episode: episode, surface: .miniPlayer, size: 40)
                     VStack(alignment: .leading) {
-                        Text(episode.title).font(.subheadline.bold()).lineLimit(1)
+                        Text(store.playback.displayTitle(for: episode)).font(.subheadline.bold()).lineLimit(1)
                         HStack(spacing: 4) {
                             if !podcastTitle.isEmpty {
                                 Text(podcastTitle).lineLimit(1)
@@ -133,9 +133,15 @@ struct PlayerView: View {
         return VStack(spacing: 0) {
             VStack(spacing: 24) {
                 EpisodeArtwork(episode: episode, surface: .nowPlaying, size: 280)
-                Button { destination = .episode } label: { Text(episode.title).font(.title2.bold()).multilineTextAlignment(.center) }
-                    .buttonStyle(.plain)
-                Text(store.podcast(for: episode)?.title ?? "").foregroundStyle(.secondary)
+                VStack(spacing: 6) {
+                    Text(store.podcast(for: episode)?.title ?? "").foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button { destination = .episode } label: { Text(episode.title).font(.title2.bold()).multilineTextAlignment(.center) }
+                        .buttonStyle(.plain)
+                    if let title = playback.currentChapterTitle(for: episode) {
+                        Text(title).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                }
                 if playback.loading { ProgressView("Loading audio…") }
                 VStack {
                     Slider(value: Binding(get: { scrubPosition ?? playback.position }, set: { scrubPosition = $0 }),

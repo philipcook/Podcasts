@@ -11,7 +11,7 @@ struct RootView: View {
         Group {
                 TabView(selection: $store.selectedTab) {
                     Tab("Queue", systemImage: "text.line.first.and.arrowtriangle.forward", value: 0) { withMiniPlayer(QueueView()) }
-                    Tab("Inbox", systemImage: "tray", value: 1) { withMiniPlayer(InboxView()) }
+                    Tab("Inbox", systemImage: store.inbox.isEmpty ? "tray" : "tray.full.fill", value: 1) { withMiniPlayer(InboxView()) }
                     Tab("Someday", systemImage: "calendar.badge.clock", value: 2) { withMiniPlayer(SomedayView()) }
                     Tab("Library", systemImage: "books.vertical", value: 3) { withMiniPlayer(LibraryView()) }
                     Tab("Settings", systemImage: "gearshape", value: 4) { withMiniPlayer(SettingsView()) }
@@ -118,9 +118,10 @@ struct QueueView: View {
                     }
                     .onMove { store.reorder(from: $0, to: $1) }
                 } header: {
-                    Text("Up Next")
-                } footer: {
-                    QueueRemainingTime(current: store.current, queuedEpisodes: queuedEpisodes)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Up Next")
+                        QueueRemainingTime(current: store.current, queuedEpisodes: queuedEpisodes)
+                    }
                 }
             }
             .listStyle(.insetGrouped)
@@ -148,8 +149,7 @@ private struct QueueRemainingTime: View {
             Text(remainingTime)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 16)
+                .textCase(nil)
         }
     }
 
@@ -278,7 +278,7 @@ struct SomedayView: View {
         NavigationStack {
             List {
                 if groupSomedayByPodcast {
-                    ForEach(somedayPodcastGroups, id: \.id) { group in
+                    ForEach(PodcastEpisodeGroup.groups(episodes: store.someday, podcasts: store.podcasts)) { group in
                         Section(group.title) {
                             ForEach(group.episodes) { episode in
                                 somedayRow(episode)
@@ -321,23 +321,6 @@ struct SomedayView: View {
                 }
             }
         }
-    }
-
-    private var somedayPodcastGroups: [(id: UUID, title: String, episodes: [Episode])] {
-        Dictionary(grouping: store.someday, by: \.podcastID)
-            .map { entry in
-                (
-                    id: entry.key,
-                    title: store.podcasts.first(where: { $0.id == entry.key })?.title
-                        ?? String(localized: "Unknown Podcast"),
-                    episodes: entry.value
-                )
-            }
-            .sorted {
-                let comparison = $0.title.localizedStandardCompare($1.title)
-                return comparison == .orderedSame ? $0.id.uuidString < $1.id.uuidString
-                    : comparison == .orderedAscending
-            }
     }
 
     private func somedayRow(_ episode: Episode) -> some View {

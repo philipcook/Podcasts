@@ -468,6 +468,7 @@ struct SettingsView: View {
                         }
                 }
                 Section("Playback") {
+                    Toggle("Show Chapter Title in Mini-Player", isOn: $store.showChapterTitle)
                     Picker("Rewind", selection: $store.rewindInterval) {
                         ForEach(PlaybackSkipInterval.allCases, id: \.self) { interval in
                             Text("\(interval.rawValue) seconds").tag(interval)

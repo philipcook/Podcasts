@@ -26,12 +26,13 @@ struct CarPlayEpisodeLists: Equatable {
     let upNext: [Section]
 
     @MainActor init(store: AppStore, playing: Bool, itemLimit: Int, sectionLimit: Int,
-                    groupInboxByDate: Bool) {
-        func row(for episode: Episode, playing: Bool = false, includeDownloadStatus: Bool = false) -> Row {
+                    groupInboxByDate: Bool = true, groupSomedayByPodcast: Bool = false) {
+        func row(for episode: Episode, playing: Bool = false, current: Bool = false, includeDownloadStatus: Bool = false) -> Row {
             let podcast = store.podcast(for: episode)
             let artworkURL = podcast?.artworkURL
             let refreshed = artworkURL.flatMap { store.refreshedArtwork[$0] }
-            return Row(id: episode.id, title: episode.title, show: podcast?.title ?? Branding.name,
+            return Row(id: episode.id, title: current ? store.playback.displayTitle(for: episode) : episode.title,
+                       show: podcast?.title ?? Branding.name,
                        playing: playing, downloadStatus: includeDownloadStatus ? Self.downloadStatus(for: episode) : nil,
                        artworkURL: artworkURL, refreshedArtworkID: refreshed.map(ObjectIdentifier.init))
         }
@@ -49,7 +50,7 @@ struct CarPlayEpisodeLists: Equatable {
         let queueSubtitle = Self.queueRemaining(current: store.current, queued: queued, store: store)
         let current = store.current.map {
             [Section(title: "Now Playing", subtitle: queued.isEmpty ? queueSubtitle : nil,
-                     rows: [row(for: $0, playing: playing)])]
+                     rows: [row(for: $0, playing: playing, current: true)])]
         } ?? []
         let remainingItems = itemLimit - current.count
         queue = current + (sectionLimit > current.count
@@ -69,7 +70,20 @@ struct CarPlayEpisodeLists: Equatable {
         } else {
             inbox = section(for: store.inbox, limit: itemLimit, includeDownloadStatus: true)
         }
-        someday = section(for: store.someday, limit: itemLimit)
+        if groupSomedayByPodcast {
+            var remaining = itemLimit
+            var grouped: [Section] = []
+            for group in PodcastEpisodeGroup.groups(episodes: store.someday, podcasts: store.podcasts)
+                where remaining > 0 && grouped.count < sectionLimit {
+                let rows = group.episodes.prefix(remaining).map { row(for: $0) }
+                guard !rows.isEmpty else { continue }
+                grouped.append(Section(title: group.title, subtitle: nil, rows: rows))
+                remaining -= rows.count
+            }
+            someday = grouped
+        } else {
+            someday = section(for: store.someday, limit: itemLimit)
+        }
         upNext = section(for: queued, limit: itemLimit)
     }
 
@@ -196,6 +210,7 @@ struct CarPlayChapters: Equatable {
     private var renderedControls: Controls?
     private var renderedChapters: CarPlayChapters?
     private var rendered: CarPlayEpisodeLists?
+    private var inboxHasEpisodes: Bool?
     private var selection: Selection?
     private var selectionTimeout: Task<Void, Never>?
 
@@ -265,13 +280,19 @@ struct CarPlayChapters: Equatable {
             return (CarPlayEpisodeLists(store: store, playing: store.playback.hasStartedPlayback,
                                         itemLimit: CPListTemplate.maximumItemCount,
                                         sectionLimit: CPListTemplate.maximumSectionCount,
-                                        groupInboxByDate: store.defaults.object(forKey: InboxDateGroupingSetting.key) as? Bool ?? true),
+                                groupInboxByDate: store.defaults.object(forKey: InboxDateGroupingSetting.key) as? Bool ?? true,
+                                groupSomedayByPodcast: store.defaults.object(forKey: SomedayPodcastGroupingSetting.key) as? Bool ?? false),
                     CarPlayChapters(store: store, itemLimit: CPListTemplate.maximumItemCount))
         } onChange: { [weak self] in
             Task { @MainActor in self?.refresh() }
         }
         resolveSelection()
         updateChapters(chapterList)
+        let hasInboxEpisodes = !lists.inbox.isEmpty
+        if inboxHasEpisodes != hasInboxEpisodes {
+            inbox.tabImage = UIImage(systemName: hasInboxEpisodes ? "tray.full.fill" : "tray")
+            inboxHasEpisodes = hasInboxEpisodes
+        }
         // Keep the selected row in place while CarPlay displays its loading spinner.
         guard selection == nil else { return }
         update(queue, kind: .queue, before: rendered?.queue, after: lists.queue)
@@ -287,7 +308,8 @@ struct CarPlayChapters: Equatable {
         guard before != after else { return }
         template.updateSections(after.map { section in
             let items = section.rows.map { row in
-                let detailText = kind == .inbox ? inboxDetailText(for: row) : row.show
+                let detailText = kind == .inbox ? inboxDetailText(for: row)
+                    : kind == .someday && section.title != nil ? nil : row.show
                 let item = CPListItem(text: row.title, detailText: detailText, image: artwork(for: row))
                 loadArtwork(for: row, into: item)
                 item.isPlaying = row.playing
