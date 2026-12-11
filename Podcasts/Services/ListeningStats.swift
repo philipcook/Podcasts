@@ -73,7 +73,7 @@ struct ListeningSummary: Sendable, Equatable {
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
-        history = History(defaults: defaults, prefix: prefix)
+        history = History(defaults: SharedDefaults(defaults), prefix: prefix)
         storedDays = defaults.array(forKey: prefix + "index") as? [Int] ?? []
     }
 
@@ -86,13 +86,19 @@ struct ListeningSummary: Sendable, Equatable {
 
     // Only today's small delta changes during normal playback. Decode and reduce
     // previous days once per range, outside the main actor and SwiftUI body.
+    /// `UserDefaults` is documented as thread-safe; the history actor only reads stored days from it.
+    private struct SharedDefaults: @unchecked Sendable {
+        let value: UserDefaults
+        init(_ value: UserDefaults) { self.value = value }
+    }
+
     private actor History {
         let defaults: UserDefaults
         let prefix: String
         private var cached: (first: Int, last: Int, version: Int, totals: Day)?
 
-        init(defaults: UserDefaults, prefix: String) {
-            self.defaults = defaults
+        init(defaults: SharedDefaults, prefix: String) {
+            self.defaults = defaults.value
             self.prefix = prefix
         }
 

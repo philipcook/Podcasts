@@ -1,6 +1,6 @@
 import XCTest
 
-final class NavigationTests: XCTestCase {
+@MainActor final class NavigationTests: XCTestCase {
     private func launch(language: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["UI_TESTING"]

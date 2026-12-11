@@ -1,0 +1,107 @@
+import SwiftUI
+
+struct LibraryView: View {
+    @Environment(AppStore.self) private var store
+    @State private var podcastToUnsubscribe: Podcast?
+    @State private var confirmingUnsubscribe = false
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 24) {
+                    ForEach(store.podcasts.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }) { podcast in
+                        LibraryPodcastCard(podcast: podcast) {
+                            podcastToUnsubscribe = podcast
+                            confirmingUnsubscribe = true
+                        }
+                    }
+                }.padding()
+            }
+            .overlay {
+                if store.podcasts.isEmpty {
+                    ContentUnavailableView("No Subscriptions", systemImage: "books.vertical",
+                                           description: Text("Find a podcast in Search to build your library."))
+                }
+            }
+            .navigationTitle("Library")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Search", systemImage: "magnifyingglass") { store.subscriptionSheet = SubscriptionSheet() }
+                        .labelStyle(.iconOnly)
+                }
+            }
+            .navigationDestination(for: UUID.self) { id in
+                if let podcast = store.podcasts.first(where: { $0.id == id }) {
+                    PodcastDetail(podcast: podcast)
+                }
+            }
+            .confirmationDialog("Unsubscribe from \(podcastToUnsubscribe?.title ?? "Podcast")?",
+                                isPresented: $confirmingUnsubscribe, presenting: podcastToUnsubscribe) { podcast in
+                Button("Unsubscribe", role: .destructive) {
+                    do {
+                        try store.unsubscribe(podcast)
+                    } catch {
+                        store.report(error)
+                    }
+                }
+            } message: { _ in
+                Text("This removes the podcast and its episodes from your library, including downloaded audio.")
+            }
+        }
+    }
+}
+
+private struct LibraryPodcastCard: View {
+    @Environment(AppStore.self) private var store
+    let podcast: Podcast
+    var onUnsubscribe: () -> Void
+
+    var body: some View {
+        let unplayedCount = store.unplayedEpisodeCount(for: podcast)
+        NavigationLink(value: podcast.id) {
+            VStack(alignment: .leading, spacing: 6) {
+                GeometryReader { geometry in
+                    PodcastArtwork(url: podcast.artworkURL, size: geometry.size.width)
+                        .overlay(alignment: .topTrailing) {
+                            if unplayedCount > 0 {
+                                Text(unplayedCount.formatted())
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(.red, in: Capsule())
+                                    .overlay {
+                                        Capsule().strokeBorder(.white.opacity(0.9), lineWidth: 1.5)
+                                    }
+                                    .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+                                    .padding(4)
+                            }
+                        }
+                }.aspectRatio(1, contentMode: .fit)
+                ZStack(alignment: .topLeading) {
+                    Text("A\nA")
+                        .font(.headline)
+                        .opacity(0)
+                    Text(podcast.title)
+                        .font(.headline)
+                        .lineLimit(2)
+                        .foregroundStyle(.primary)
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                Text(podcast.publisher).font(.caption).lineLimit(1).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("podcast-card-\(podcast.id.uuidString)")
+        .accessibilityLabel(unplayedCount > 0
+                            ? "Open \(podcast.title), by \(podcast.publisher), \(unplayedCount) unplayed episodes"
+                            : "Open \(podcast.title), by \(podcast.publisher)")
+        .contextMenu {
+            Button("Mark All as Played", systemImage: "checkmark.circle") {
+                store.markAllPlayed(for: podcast)
+            }
+            Button("Unsubscribe", systemImage: "trash", role: .destructive, action: onUnsubscribe)
+        }
+    }
+}

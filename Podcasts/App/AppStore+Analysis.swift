@@ -1,0 +1,87 @@
+import Foundation
+import Network
+import AVFoundation
+import SwiftData
+import Observation
+import OSLog
+import SwiftUI
+import UIKit
+
+extension AppStore {
+    func setChapterIncluded(_ included: Bool, group: ChapterGroup, in episode: Episode) {
+        let ids = Set(group.memberIDs)
+        var chapters = episode.chapters
+        for index in chapters.indices where ids.contains(chapters[index].id) {
+            chapters[index].inclusionOverride = included
+        }
+        episode.chapters = chapters
+        logger.notice("Chapter selection: \(episode.id.uuidString, privacy: .public), \(group.id, privacy: .public), included=\(included)")
+        persist()
+    }
+
+    func generate(_ episode: Episode) {
+        logger.notice("Generate chapters: \(episode.id.uuidString, privacy: .public)")
+        if episode.analysisState == "Chapters ready" || episode.analysisState == "Chapters ready with basic titles" {
+            episode.workingChapters = []
+            episode.completedChunks = 0
+        }
+        episode.pendingGeneration = true
+        episode.analysisError = nil
+        persist()
+        if episode.localFilename == nil {
+            do { try downloads.start(episode) }
+            catch {
+                episode.pendingGeneration = false
+                episode.analysisState = "Download failed"
+                episode.analysisError = error.localizedDescription
+                persist()
+                report(error)
+            }
+        }
+        else {
+            resumeAnalysis()
+            enqueueShortcutChapters(episode)
+        }
+    }
+    func resumeAnalysis() {
+        analysis.resume()
+        BackgroundWork.schedule()
+    }
+    func audioURL(_ episode: Episode) -> URL? {
+        episode.localFilename.map { DownloadManager.directory.appendingPathComponent($0) }
+    }
+    func removeDownloadedAudio(_ episode: Episode) {
+        if current?.id == episode.id { playback.stop() }
+        removeAudio(episode)
+        persist()
+    }
+    func removeAudio(_ episode: Episode) {
+        analysis.cancel(episode.id)
+        downloads.cancel(episode.id, token: episode.downloadToken)
+        episode.downloadToken = nil
+        episode.pendingGeneration = false
+        episode.downloadState = "Not downloaded"
+        episode.downloadProgress = 0
+        let jobs = shortcutChapterJobs.filter { $0.episodeID == episode.id }
+        for job in jobs {
+            context.delete(job)
+            shortcutChapterJobs.removeAll { $0.id == job.id }
+        }
+        if let url = audioURL(episode) {
+            do {
+                try FileManager.default.removeItem(at: url)
+                episode.localFilename = nil
+                try? FileManager.default.removeItem(at: url.appendingPathExtension("speech"))
+            }
+            catch {
+                // Retain the path so a failed deletion is visible and can be retried.
+                episode.downloadState = "Could not delete download"
+                report(error)
+            }
+        }
+        if !jobs.isEmpty {
+            AppLog.chapters.notice("Removed chapter jobs for \(episode.id.uuidString, privacy: .public)")
+            Task { self.dispatchShortcutChapters() }
+        }
+    }
+}

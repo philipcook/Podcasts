@@ -3,7 +3,7 @@ import Foundation
 
 struct ShortcutEpisodeEntity: AppEntity, Identifiable {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Episode"
-    static var defaultQuery = ShortcutEpisodeQuery()
+    static let defaultQuery = ShortcutEpisodeQuery()
 
     @Property(title: "Episode ID")
     var episodeID: String

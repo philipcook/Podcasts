@@ -30,7 +30,26 @@ extension AppStore {
     func unsubscribe(_ podcast: Podcast) throws {
         guard podcasts.contains(where: { $0.id == podcast.id }) else { return }
         AppLog.library.notice("Unsubscribed \(podcast.id.uuidString, privacy: .public)")
-        let removedEpisodes = episodes.filter { $0.podcastID == podcast.id }
+        try delete(episodes.filter { $0.podcastID == podcast.id }, podcast: podcast)
+    }
+
+    /// Removes episodes whose podcast no longer exists, such as rows merged by a refresh that
+    /// was still running when the podcast was unsubscribed.
+    func removeOrphanedEpisodes() {
+        // Never treat an empty podcast list as authoritative for deleting the whole library.
+        guard !podcasts.isEmpty else { return }
+        let subscribed = Set(podcasts.map(\.id))
+        let orphans = episodes.filter { !subscribed.contains($0.podcastID) }
+        guard !orphans.isEmpty else { return }
+        do {
+            try delete(orphans, podcast: nil)
+            AppLog.library.notice("Removed \(orphans.count, privacy: .public) episodes without a podcast")
+        } catch {
+            report(error)
+        }
+    }
+
+    private func delete(_ removedEpisodes: [Episode], podcast: Podcast?) throws {
         try save()
         let ids = Set(removedEpisodes.map(\.id))
         let removedObjects = Set(removedEpisodes.map(ObjectIdentifier.init))
@@ -44,7 +63,7 @@ extension AppStore {
         let removedJobs = Set(jobs.map(ObjectIdentifier.init))
         for job in jobs { context.delete(job) }
         for episode in removedEpisodes { context.delete(episode) }
-        context.delete(podcast)
+        if let podcast { context.delete(podcast) }
         do { try save() }
         catch {
             context.rollback()
@@ -52,7 +71,7 @@ extension AppStore {
             throw error
         }
         episodes.removeAll { removedObjects.contains(ObjectIdentifier($0)) }
-        podcasts.removeAll { $0 === podcast }
+        if let podcast { podcasts.removeAll { $0 === podcast } }
         shortcutChapterJobs.removeAll { removedJobs.contains(ObjectIdentifier($0)) }
         if wasPlayingThisShow { currentEpisode = nil; playback.stop() }
         for (id, token) in transfers {

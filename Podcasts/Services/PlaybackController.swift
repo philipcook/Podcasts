@@ -81,7 +81,7 @@ import UIKit
         configureRemoteCommands()
         observeChapterMetadata()
     }
-    deinit {
+    isolated deinit {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         if let skipBoundaryObserver { player.removeTimeObserver(skipBoundaryObserver) }
         notifications.forEach(NotificationCenter.default.removeObserver)
@@ -89,6 +89,7 @@ import UIKit
         trimTask?.cancel()
     }
     private var playWhenReady = false { didSet { updateHomeScreenShortcut() } }
+    private var headphoneControls: HeadphoneControls { HeadphoneControls.current(in: store?.defaults ?? .standard) }
     private func updateHomeScreenShortcut() {
         guard let store, AppDelegate.store === store else { return }
         HomeScreenSceneDelegate.updateShortcut(playing: playing || (loading && playWhenReady))
@@ -630,7 +631,7 @@ import UIKit
         center.nextTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                if HeadphoneControls.current == .skipBackAndForward { self.skipForward() }
+                if self.headphoneControls == .skipBackAndForward { self.skipForward() }
                 else { self.nextChapter() }
             }
             return .success
@@ -638,7 +639,7 @@ import UIKit
         center.previousTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                if HeadphoneControls.current == .skipBackAndForward { self.skipBackward() }
+                if self.headphoneControls == .skipBackAndForward { self.skipBackward() }
                 else { self.previousChapter() }
             }
             return .success
@@ -682,7 +683,7 @@ import UIKit
     }
     private func updateRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
-        let skip = HeadphoneControls.current == .skipBackAndForward
+        let skip = headphoneControls == .skipBackAndForward
         let previous = skip ? canSkipCurrentEpisode : canGoToPreviousChapter
         let next = skip ? canSkipCurrentEpisode : canGoToNextChapter
         if center.previousTrackCommand.isEnabled != previous { center.previousTrackCommand.isEnabled = previous }

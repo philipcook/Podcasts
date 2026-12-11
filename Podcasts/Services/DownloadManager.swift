@@ -28,8 +28,21 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
     }
 
     static var directory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Audio", isDirectory: true)
+        URL.applicationSupportDirectory.appendingPathComponent("Audio", isDirectory: true)
+    }
+
+    private static let audioExtensions: Set<String> = ["mp3", "m4a", "m4b", "mp4", "aac", "wav", "aif", "aiff", "caf", "ogg", "oga", "opus", "flac"]
+    private static let mimeExtensions = ["audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/mp4": "m4a", "audio/x-m4a": "m4a",
+                                         "audio/m4a": "m4a", "audio/aac": "aac", "audio/x-m4b": "m4b", "video/mp4": "mp4",
+                                         "audio/wav": "wav", "audio/x-wav": "wav", "audio/ogg": "ogg", "audio/opus": "opus",
+                                         "audio/flac": "flac", "audio/x-flac": "flac", "audio/aiff": "aiff", "audio/x-aiff": "aiff"]
+
+    /// The local file extension for downloaded audio. URL paths such as `.php` or `.aspx` scripts do not
+    /// describe the audio, so only known audio extensions are kept before falling back to the MIME type.
+    static func audioFileExtension(url: URL?, mimeType: String?) -> String {
+        if let ext = url?.pathExtension.lowercased(), audioExtensions.contains(ext) { return ext }
+        if let mimeType, let ext = mimeExtensions[mimeType.lowercased()] { return ext }
+        return "mp3"
     }
 
     static func prepareDirectory() throws {
@@ -151,8 +164,8 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
                   let responseURL = response.url, FeedService.allowsRedirect(from: downloadTask.originalRequest?.url, to: responseURL) else {
                 throw AppFailure.message("The audio server did not return a successful HTTP or HTTPS response.")
             }
-            let ext = downloadTask.originalRequest?.url?.pathExtension ?? ""
-            let destination = Self.directory.appendingPathComponent(String(token)).appendingPathExtension(ext.isEmpty ? "mp3" : ext)
+            let ext = Self.audioFileExtension(url: downloadTask.originalRequest?.url, mimeType: response.mimeType)
+            let destination = Self.directory.appendingPathComponent(String(token)).appendingPathExtension(ext)
             try Self.prepareDirectory()
             try FileManager.default.moveItem(at: location, to: destination)
             finalisations.enter()

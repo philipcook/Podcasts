@@ -1,0 +1,131 @@
+import Foundation
+import Network
+import AVFoundation
+import SwiftData
+import Observation
+import OSLog
+import SwiftUI
+import UIKit
+
+extension AppStore {
+    func enqueue(_ episode: Episode, first: Bool) {
+        guard episode.placement != .current else { return }
+        logger.notice("Queue \(first ? "next" : "last", privacy: .public): \(episode.id.uuidString, privacy: .public)")
+        let movedToQueue = episode.placement != .queued
+        let original = queue
+        var rest = original.filter { $0.id != episode.id }
+        episode.placement = .queued
+        if episode.played { episode.progress = 0 }
+        episode.played = false
+        if first { rest.insert(episode, at: 0) } else { rest.append(episode) }
+        assignOrder(rest)
+        if rest.map(\.id) != original.map(\.id) { useCustomQueueOrder() }
+        enforceRetention()
+        if movedToQueue && episode.placement == .queued { download(episode) }
+    }
+    func moveToInbox(_ episode: Episode) {
+        logger.notice("Move to Inbox: \(episode.id.uuidString, privacy: .public)")
+        let movedToInbox = episode.placement != .inbox
+        if episode.placement == .current { playback.stop() }
+        episode.placement = .inbox
+        if episode.played { episode.progress = 0 }
+        episode.played = false
+        enforceRetention()
+        if movedToInbox, episode.placement == .inbox, podcast(for: episode)?.autoDownload == true {
+            download(episode)
+        }
+    }
+    func moveToSomeday(_ episode: Episode) {
+        logger.notice("Move to Someday: \(episode.id.uuidString, privacy: .public)")
+        if episode.placement == .current {
+            playback.stop()
+            currentEpisode = nil
+        }
+        episode.placement = .someday
+        if episode.played { episode.progress = 0 }
+        episode.played = false
+        persist()
+        download(episode)
+        refreshAccentColor()
+    }
+    func archive(_ episode: Episode, played: Bool = false) {
+        logger.notice("Archive\(played ? " as played" : "", privacy: .public): \(episode.id.uuidString, privacy: .public)")
+        let wasCurrent = episode.placement == .current
+        archiveWithoutSaving(episode, played: played)
+        persist()
+        if wasCurrent { refreshAccentColor() }
+    }
+
+    func markUnplayed(_ episode: Episode) {
+        logger.notice("Mark unplayed: \(episode.id.uuidString, privacy: .public)")
+        if episode.placement == .history {
+            episode.progress = 0
+            moveToInbox(episode)
+            return
+        }
+        episode.played = false
+        episode.progress = 0
+        persist()
+    }
+
+    func archiveAll(for podcast: Podcast) {
+        let active = episodes.filter { $0.podcastID == podcast.id && $0.placement != .history }
+        guard !active.isEmpty else { return }
+        logger.notice("Archive all for podcast: \(podcast.id.uuidString, privacy: .public)")
+        for episode in active {
+            archiveWithoutSaving(episode)
+        }
+        persist()
+        refreshAccentColor()
+    }
+
+    func markAllPlayed(for podcast: Podcast) {
+        let unplayed = episodes.filter { $0.podcastID == podcast.id && !$0.played }
+        guard !unplayed.isEmpty else { return }
+        logger.notice("Mark all played for podcast: \(podcast.id.uuidString, privacy: .public)")
+        for episode in unplayed {
+            archiveWithoutSaving(episode, played: true)
+        }
+        persist()
+        refreshAccentColor()
+    }
+
+    func archiveWithoutSaving(_ episode: Episode, played: Bool = false) {
+        if episode.placement == .current { playback.stop() }
+        episode.placement = .history
+        if played { episode.played = true }
+        removeAudio(episode)
+    }
+
+    func completeCurrent() {
+        guard let current else { return }
+        let next = playback.consumeEndTimer(for: current.id) ? nil : nextPlayableEpisode
+        logger.notice("Completed \(current.id.uuidString, privacy: .public); next: \(next?.id.uuidString ?? "none", privacy: .public)")
+        archive(current, played: true)
+        if let next { play(next) }
+    }
+    func reorder(from source: IndexSet, to destination: Int) {
+        var reordered = queue
+        let original = reordered.map(\.id)
+        reordered.move(fromOffsets: source, toOffset: destination)
+        guard reordered.map(\.id) != original else { return }
+        assignOrder(reordered)
+        useCustomQueueOrder()
+        persist()
+    }
+    func move(_ episode: Episode, by offset: Int) {
+        var rows = queue
+        guard let index = rows.firstIndex(where: { $0.id == episode.id }) else { return }
+        let destination = min(rows.count - 1, max(0, index + offset))
+        guard index != destination else { return }
+        rows.swapAt(index, destination)
+        assignOrder(rows)
+        useCustomQueueOrder()
+        persist()
+    }
+    func assignOrder(_ episodes: [Episode]) {
+        for (index, episode) in episodes.enumerated() where episode.queueOrder != index {
+            episode.queueOrder = index
+        }
+    }
+}

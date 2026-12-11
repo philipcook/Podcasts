@@ -119,7 +119,7 @@ private struct ProgressSection: View {
         return HStack(spacing: 4) {
             Group {
                 if showsSpeed {
-                    Text(player.speed, format: .number.precision(.fractionLength(0...2))) + Text(verbatim: "×")
+                    Text("\(Text(player.speed, format: .number.precision(.fractionLength(0...2))))×")
                 } else {
                     Text(timerInterval: textInterval, pauseTime: pauseTime, countsDown: false)
                 }
@@ -127,7 +127,7 @@ private struct ProgressSection: View {
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             if duration > 0 {
-                (Text(verbatim: "−") + Text(timerInterval: textInterval, pauseTime: pauseTime, countsDown: true))
+                Text("−\(Text(timerInterval: textInterval, pauseTime: pauseTime, countsDown: true))")
                     .multilineTextAlignment(.trailing)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
