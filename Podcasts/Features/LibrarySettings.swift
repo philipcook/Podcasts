@@ -4,7 +4,6 @@ struct LibraryView: View {
     @Environment(AppStore.self) private var store
     @State private var podcastToUnsubscribe: Podcast?
     @State private var confirmingUnsubscribe = false
-    @State private var showingSearch = false
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
     var body: some View {
         NavigationStack {
@@ -27,13 +26,9 @@ struct LibraryView: View {
             .navigationTitle("Library")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Search", systemImage: "magnifyingglass") { showingSearch = true }
+                    Button("Search", systemImage: "magnifyingglass") { store.subscriptionSheet = SubscriptionSheet() }
                         .labelStyle(.iconOnly)
                 }
-            }
-            .sheet(isPresented: $showingSearch) { SearchView() }
-            .onChange(of: showingSearch) { _, showing in
-                AppLog.ui.notice("Search sheet \(showing ? "opened" : "closed", privacy: .public)")
             }
             .navigationDestination(for: UUID.self) { id in
                 if let podcast = store.podcasts.first(where: { $0.id == id }) {
@@ -443,6 +438,13 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 ReleaseSettings()
+                Section {
+                    NavigationLink {
+                        ListeningStatsView()
+                    } label: {
+                        Label("Listening Stats", systemImage: "chart.bar")
+                    }
+                }
                 Section("Subscriptions") {
                     Button("Import OPML", systemImage: "square.and.arrow.down") {
                         showingImporter = true
@@ -468,6 +470,7 @@ struct SettingsView: View {
                         }
                 }
                 Section("Playback") {
+                    SilencePicker()
                     Toggle("Show Chapter Title in Mini-Player", isOn: $store.showChapterTitle)
                     Picker("Rewind", selection: $store.rewindInterval) {
                         ForEach(PlaybackSkipInterval.allCases, id: \.self) { interval in

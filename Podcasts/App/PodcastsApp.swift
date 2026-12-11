@@ -57,7 +57,10 @@ import UserNotifications
             if let store {
                 RootView(uiTesting: uiTesting).environment(store)
                     .onOpenURL { url in
-                        guard url == WidgetSnapshot.openPlayerURL else { return }
+                        guard url == WidgetSnapshot.openPlayerURL else {
+                            store.openSubscription(url)
+                            return
+                        }
                         AppLog.ui.notice("Opened from widget")
                         if store.current != nil { store.showPlayer = true }
                     }

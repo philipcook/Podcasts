@@ -11,6 +11,18 @@ struct PlayerPreferences: View {
             }
             .pickerStyle(.inline)
         }.onChange(of: speed) { store.playback.refreshSpeed() }
+        Menu("Trim Silence") {
+            SilencePicker(podcastID: episode.podcastID)
+                .id(episode.podcastID)
+                .pickerStyle(.inline)
+            if episode.localFilename == nil {
+                Text("Requires a downloaded episode")
+            } else if store.playback.preparingSilence {
+                Text("Preparing audio…")
+            } else if store.playback.silenceUnavailable {
+                Text("Trimming unavailable for this download")
+            }
+        }
         Menu("Sleep Timer · \(store.playback.timerLabel)") {
             Button("Off") { store.playback.setTimer(minutes: nil) }
             Button("End of Episode") { store.playback.setTimer(minutes: nil, episode: episode.id) }
@@ -35,6 +47,7 @@ struct PodcastPlaybackPreferences: View {
                 Text("Use App Default").tag(0.0)
                 ForEach(PlaybackController.speeds, id: \.self) { Text("\($0.formatted())×").tag($0) }
             }.onChange(of: speed) { store.playback.refreshSpeed() }
+            SilencePicker(podcastID: podcast.id)
             ForEach([ChapterKind.intro, .advert, .promotion, .outro], id: \.self) { kind in
                 ChapterOverridePicker(podcast: podcast, kind: kind)
             }
@@ -120,5 +133,32 @@ private struct DownloadsView: View {
                 }
             }
         }.navigationTitle("Downloads and Storage")
+    }
+}
+
+struct SilencePicker: View {
+    @Environment(AppStore.self) private var store
+    @AppStorage(SilenceLevel.key) private var global = SilenceLevel.off
+    @AppStorage private var choice: String
+    private let podcastID: UUID?
+
+    init(podcastID: UUID? = nil) {
+        self.podcastID = podcastID
+        _choice = AppStorage(wrappedValue: podcastID == nil ? SilenceLevel.off.rawValue : "",
+                             podcastID.map { SilenceLevel.key(for: $0) } ?? SilenceLevel.key)
+    }
+
+    var body: some View {
+        Picker("Trim Silence", selection: Binding(
+            get: { choice },
+            set: { store.setTrimSilence(SilenceLevel(rawValue: $0), for: podcastID) }
+        )) {
+            if podcastID != nil {
+                Text("Use App Default (\(global.title))").tag("")
+            }
+            ForEach(SilenceLevel.allCases, id: \.self) { level in
+                Text(level.title).tag(level.rawValue)
+            }
+        }
     }
 }

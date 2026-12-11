@@ -13,6 +13,11 @@
   <key>CFBundleURLTypes</key><array><dict>
     <key>CFBundleURLName</key><string>org.philipcook.Podcasts.widget</string>
     <key>CFBundleURLSchemes</key><array><string>org.philipcook.podcasts</string></array>
+  </dict><dict>
+    <key>CFBundleURLName</key><string>org.philipcook.Podcasts.subscription</string>
+    <key>CFBundleURLSchemes</key><array>
+      <string>podium</string><string>podcast</string><string>feed</string>
+    </array>
   </dict></array>
   <key>NSAppTransportSecurity</key><dict>
     <key>NSAllowsArbitraryLoads</key><true/>

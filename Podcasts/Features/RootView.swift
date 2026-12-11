@@ -27,6 +27,13 @@ struct RootView: View {
 
                 }
                 .sheet(isPresented: $store.showPlayer) { PlayerView() }
+                .sheet(item: $store.subscriptionSheet) { request in
+                    if let url = request.url {
+                        SubscriptionPreview(url: url).id(request.id)
+                    } else {
+                        SearchView()
+                    }
+                }
         }
         .alert("Unable to Complete Action", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
             Button("OK") { store.errorMessage = nil }

@@ -8,6 +8,11 @@ This file records durable repository-specific architecture and workflow facts fo
 - The project is `Podcasts.xcodeproj`, with a shared `Podcasts` scheme. The Xcode project uses folder-synchronized groups for `Podcasts/`, `PodcastsTests/`, and `PodcastsUITests/`; new Swift files in those folders are included by the corresponding target automatically.
 - The app uses Apple's frameworks and does not have third-party runtime dependencies. See `README.md` for setup, validation commands, platform constraints, and physical-device verification.
 
+## Responsiveness
+
+- Review each change for delays to taps, scrolling, navigation, launch and playback. Keep expensive parsing, audio work and historical aggregation off the main actor. Avoid library-wide scans, repeated sorting and rebuilding derived data in SwiftUI bodies or playback callbacks. Invalidate caches when their inputs change and cancel obsolete work.
+- For performance-sensitive changes, compare representative workloads and check correctness. Distinguish isolated timings from device measurements. Pay particular attention to large libraries, long feeds and busy playback while scrolling.
+
 ## Architecture
 
 - `Podcasts/Models/Models.swift` defines the versioned SwiftData schema (`LibrarySchema`) and persisted podcast/episode state, including placement, queue order, download state, progress, transcript, chapters, and resumable analysis checkpoints.

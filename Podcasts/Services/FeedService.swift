@@ -319,3 +319,53 @@ final class RSSReader: NSObject, XMLParserDelegate {
         return ISO8601DateFormatter().date(from: raw)
     }
 }
+
+extension FeedService {
+    static func subscriptionURL(_ url: URL) throws -> URL {
+        let invalid = AppFailure.message(String(localized: "This podcast link is invalid."))
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.user == nil, parts.password == nil else { throw invalid }
+        switch parts.scheme?.lowercased() {
+        case "podium", "org.philipcook.podcasts":
+            guard parts.host?.lowercased() == "subscribe", parts.port == nil,
+                  ["", "/"].contains(parts.path), parts.fragment == nil,
+                  let items = parts.queryItems, items.count == 1,
+                  items.first?.name == "url", let value = items.first?.value else { throw invalid }
+            return try canonicalURL(value)
+        case "feed", "podcast":
+            let nested = String(url.absoluteString.dropFirst((parts.scheme?.count ?? 0) + 1))
+            if nested.lowercased().hasPrefix("https://") || nested.lowercased().hasPrefix("http://") {
+                return try canonicalURL(nested)
+            }
+            parts.scheme = "https"
+            guard let value = parts.url else { throw invalid }
+            return try canonicalURL(value.absoluteString)
+        default:
+            return try canonicalURL(url.absoluteString)
+        }
+    }
+
+    static func subscriptionSource(_ input: String) async throws -> (url: String, catalogID: Int?) {
+        guard let link = URL(string: input) else { throw AppFailure.message(String(localized: "Invalid podcast URL.")) }
+        let url = try subscriptionURL(link)
+        guard url.host == "podcasts.apple.com" else { return (url.absoluteString, nil) }
+        let component = url.lastPathComponent
+        guard component.hasPrefix("id"), let id = Int(component.dropFirst(2)), id > 0,
+              var lookup = URLComponents(string: "https://itunes.apple.com/lookup") else {
+            throw AppFailure.message(String(localized: "Enter an Apple Podcasts show link."))
+        }
+        var items = [URLQueryItem(name: "id", value: String(id))]
+        if let country = url.pathComponents.dropFirst().first, country.count == 2, country.allSatisfy(\.isLetter) {
+            items.append(URLQueryItem(name: "country", value: country))
+        }
+        lookup.queryItems = items
+        struct Response: Decodable { let results: [CatalogPodcast] }
+        guard let endpoint = lookup.url else { throw AppFailure.message(String(localized: "Invalid podcast URL.")) }
+        let (data, _) = try await fetchData(endpoint)
+        let response = try JSONDecoder().decode(Response.self, from: data)
+        guard let feed = response.results.first(where: { $0.id == id })?.feedUrl else {
+            throw AppFailure.message(String(localized: "This podcast has no RSS feed."))
+        }
+        return (try canonicalURL(feed).absoluteString, id)
+    }
+}

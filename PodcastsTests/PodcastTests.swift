@@ -197,6 +197,25 @@ final class FeedTests: XCTestCase {
         let feed = try RSSReader.parse(data, url: URL(string: "https://example.com/rss.xml")!)
         XCTAssertEqual(feed.title, "Large Feed")
     }
+    func testSubscriptionLinksPreserveFeedQueriesAndTransport() throws {
+        let link = try XCTUnwrap(URL(string: "podium://subscribe?url=https%3A%2F%2FExample.com%2Frss%3Fa%3D1%26token%3Dx%252By"))
+        XCTAssertEqual(try FeedService.subscriptionURL(link).absoluteString, "https://example.com/rss?a=1&token=x%2By")
+        let feed = try XCTUnwrap(URL(string: "feed://example.com/rss?key=123"))
+        XCTAssertEqual(try FeedService.subscriptionURL(feed).absoluteString, "https://example.com/rss?key=123")
+        let legacy = try XCTUnwrap(URL(string: "podcast:http://example.com/rss"))
+        XCTAssertEqual(try FeedService.subscriptionURL(legacy).absoluteString, "http://example.com/rss")
+    }
+
+    func testInvalidSubscriptionLinksAreRejected() throws {
+        for input in ["podium://subscribe", "podium://widget?url=https://example.com",
+                      "podium://subscribe?url=file:///tmp/feed", "podium://subscribe?url=https://a&url=https://b",
+                      "feed://user:password@example.com/rss", "podium://subscribe?url=https://user@example.com/rss",
+                      WidgetSnapshot.openPlayerURL.absoluteString] {
+            let link = try XCTUnwrap(URL(string: input))
+            XCTAssertThrowsError(try FeedService.subscriptionURL(link), input)
+        }
+    }
+
     func testCanonicalURLPreservesSchemeAndQueryAndRejectsCredentials() throws {
         XCTAssertEqual(try FeedService.canonicalURL(" HTTPS://Example.COM:443/feed?token=abc#fragment ").absoluteString,
                        "https://example.com/feed?token=abc")

@@ -76,6 +76,22 @@ Next from the final selected chapter marks the episode played and starts the nex
 Outside a selected chapter, Next seeks the next selected chapter if there is one; otherwise it is disabled.
 Deselected chapters are not chapter-navigation targets.
 
+### Adding a podcast by URL
+
+Library search accepts an RSS feed or Apple Podcasts show link. The preview lists all
+supported episodes, newest first. Tap **Subscribe** to add the show or **Done** to leave
+the library unchanged.
+
+To share links from Safari or Apple Podcasts, create a shortcut with **Show in Share Sheet**
+enabled. Set it to receive URLs and pass **Shortcut Input** to Podium’s **Add Podcast by URL**
+action. Sharing an Apple Podcasts episode link opens the parent show.
+
+Other apps can open `podium://subscribe?url=https%3A%2F%2Fexample.com%2Ffeed.xml`.
+Percent-encode the entire nested URL, including any query parameters. The existing
+`org.philipcook.podcasts` scheme also accepts the same subscribe route. Links using
+`feed://` or `podcast://` default to HTTPS. For an HTTP-only feed, pass the explicit
+HTTP URL through the subscribe route. Avoid publishing links containing private feed tokens.
+
 ### Episode lifecycle
 
 - Subscribing adds the newest existing episode to Inbox and keeps the back catalogue in Library.

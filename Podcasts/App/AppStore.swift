@@ -75,11 +75,17 @@ enum EpisodeList: String {
     }
 
     var showPlayer = false { didSet { if showPlayer != oldValue { AppLog.ui.notice("Player sheet \(self.showPlayer ? "opened" : "closed", privacy: .public)") } } }
+    var subscriptionSheet: SubscriptionSheet? {
+        didSet {
+            AppLog.ui.notice("Subscription sheet \(self.subscriptionSheet == nil ? "closed" : "opened", privacy: .public)")
+        }
+    }
     var selectedTab = 0 { didSet { if selectedTab != oldValue { AppLog.ui.notice("Selected tab \(self.selectedTab)") } } }
     var accentColor = Color(uiColor: .systemBlue)
     var backgroundAccentColor = Color(uiColor: .systemBackground)
     var refreshedArtwork: [String: UIImage] = [:]
     @ObservationIgnored lazy var downloads = DownloadManager(store: self)
+    @ObservationIgnored lazy var listeningStats = ListeningStats(defaults: defaults)
     @ObservationIgnored lazy var playback = PlaybackController(store: self)
     @ObservationIgnored lazy var analysis = AnalysisCoordinator(store: self)
     @ObservationIgnored lazy var widgets = WidgetPublisher(store: self)
@@ -337,8 +343,10 @@ enum EpisodeList: String {
         refresh()
         BackgroundWork.schedule()
     }
-    func merge(_ feed: PodcastFeed, into podcast: Podcast) {
-        var index = Dictionary(episodes.map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first })
+    func importNewSubscription(_ feed: PodcastFeed, into podcast: Podcast) {
+        // A new podcast UUID cannot have existing episodes. Only deduplicate this feed.
+        var index: [String: Episode] = [:]
+        index.reserveCapacity(feed.episodes.count)
         updatePodcast(feed, podcast: podcast)
         let latest = feed.episodes.max { $0.published < $1.published }?.key
         for item in feed.episodes {

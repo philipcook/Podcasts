@@ -13,7 +13,7 @@ extension AppStore {
         let initialCount = episodes.count
         context.insert(podcast)
         podcasts.append(podcast)
-        merge(feed, into: podcast)
+        importNewSubscription(feed, into: podcast)
         do { try save() }
         catch {
             for episode in episodes.dropFirst(initialCount) {
@@ -126,5 +126,26 @@ extension AppStore {
         }
 
         return OPMLImportSummary(imported: imported, skipped: skipped, failures: failures)
+    }
+}
+
+struct SubscriptionSheet: Identifiable {
+    let id = UUID()
+    var url: String?
+    var catalogID: Int?
+    var loadedFeed: PodcastFeed?
+}
+
+extension AppStore {
+    func openSubscription(_ url: URL) {
+        do {
+            let feed = try FeedService.subscriptionURL(url)
+            showPlayer = false
+            subscriptionSheet = SubscriptionSheet(url: feed.absoluteString)
+            AppLog.ui.notice("Opened external podcast preview")
+        } catch {
+            AppLog.ui.notice("Rejected invalid podcast link")
+            report(error)
+        }
     }
 }

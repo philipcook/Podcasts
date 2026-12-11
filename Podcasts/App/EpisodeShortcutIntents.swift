@@ -254,3 +254,18 @@ extension AppStore {
         playback.seek(seconds)
     }
 }
+
+struct AddPodcastByURLIntent: AppIntent {
+    static let title: LocalizedStringResource = "Add Podcast by URL"
+    static let description = IntentDescription("Opens a podcast feed or Apple Podcasts link for review before subscribing.")
+    static var supportedModes: IntentModes { .foreground }
+
+    @Parameter(title: "Podcast URL")
+    var url: URL
+
+    @MainActor func perform() async throws -> some IntentResult {
+        let store = try await shortcutStore()
+        store.openSubscription(url)
+        return .result()
+    }
+}

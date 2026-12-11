@@ -68,9 +68,11 @@ enum EpisodeRules {
     }
 
     static func nextChapter(at time: Double, chapters: [Chapter]) -> NextChapterAction? {
-        guard time.isFinite else { return nil }
-        let included = ChapterGroup.groups(for: chapters).filter(\.isIncluded)
-        guard let last = included.last else { return nil }
+        nextChapter(at: time, chapters: chapters, included: ChapterGroup.groups(for: chapters).filter(\.isIncluded))
+    }
+
+    static func nextChapter(at time: Double, chapters: [Chapter], included: [ChapterGroup]) -> NextChapterAction? {
+        guard time.isFinite, let last = included.last else { return nil }
         if contains(time, group: last, chapters: chapters) { return .complete }
         if let next = included.first(where: { $0.start > time }) { return .seek(next) }
         return nil
