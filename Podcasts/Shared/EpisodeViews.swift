@@ -372,21 +372,33 @@ struct EpisodeActions: View {
         return EpisodeAction.allCases.map(Optional.some)
     }
 
+    private static let playbackRow: [EpisodeAction] = [.play, .playNext, .playLast]
+
     var body: some View {
         ForEach(Array(contextActions.enumerated()), id: \.offset) { _, action in
             if let action {
-                if action.isVisible(for: episode, inbox: inbox,
-                                    canGoToPodcast: onGoToPodcast != nil && store.podcast(for: episode) != nil) {
-                    Button {
-                        action.perform(episode, store: store, inbox: inbox, onGoToPodcast: onGoToPodcast)
-                    } label: {
-                        Label(action.title(for: episode), systemImage: action.systemImage)
+                if action == .play {
+                    ControlGroup {
+                        ForEach(Self.playbackRow) { button(for: $0) }
                     }
-                    .disabled(!action.isEnabled(for: episode))
+                } else if !Self.playbackRow.contains(action) {
+                    button(for: action)
                 }
             } else {
                 Divider()
             }
+        }
+    }
+
+    @ViewBuilder private func button(for action: EpisodeAction) -> some View {
+        if action.isVisible(for: episode, inbox: inbox,
+                            canGoToPodcast: onGoToPodcast != nil && store.podcast(for: episode) != nil) {
+            Button {
+                action.perform(episode, store: store, inbox: inbox, onGoToPodcast: onGoToPodcast)
+            } label: {
+                Label(action.title(for: episode), systemImage: action.systemImage)
+            }
+            .disabled(!action.isEnabled(for: episode))
         }
     }
 }
