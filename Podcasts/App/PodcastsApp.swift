@@ -81,6 +81,7 @@ import UserNotifications
         return true
     }
     func applicationWillTerminate(_ application: UIApplication) {
+        Self.store?.finishInteractionWork()
         Self.store?.widgets.publishStopped()
     }
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,

@@ -44,6 +44,23 @@ final class PodcastBackgroundSettingTests: XCTestCase {
     }
 }
 
+final class AutoArchiveFilterTests: XCTestCase {
+    func testMatchesEachModeIgnoringCaseAndAccents() {
+        func matches(_ title: String, _ match: TitleMatch, _ text: String) -> Bool {
+            EpisodeRules.matchesAutoArchiveFilter(title, filters: [AutoArchiveFilter(match: match, text: text)])
+        }
+        XCTAssertTrue(matches("Bonus: Café Talk", .beginsWith, "bonus"))
+        XCTAssertFalse(matches("The Bonus Episode", .beginsWith, "bonus"))
+        XCTAssertTrue(matches("Weekly Recap (Rerun)", .endsWith, "(rerun) "))
+        XCTAssertFalse(matches("Rerun: Weekly Recap", .endsWith, "rerun"))
+        XCTAssertTrue(matches("Episode 4 – cafe trailer", .contains, "CAFÉ"))
+        XCTAssertTrue(matches("  Trailer ", .exact, "trailer"))
+        XCTAssertFalse(matches("Trailer 2", .exact, "trailer"))
+        XCTAssertFalse(matches("Anything", .contains, "   "))
+        XCTAssertFalse(EpisodeRules.matchesAutoArchiveFilter("Anything", filters: []))
+    }
+}
+
 final class InboxDateGroupTests: XCTestCase {
     func testGroupsDatesByRollingSevenDayWindow() throws {
         var calendar = Calendar(identifier: .gregorian)
@@ -835,6 +852,7 @@ private actor RefreshLoader {
         let store = try store()
         try store.subscribe(feed())
         let podcast = try XCTUnwrap(store.podcasts.first)
+        store.episodes.forEach { $0.placement = .inbox }
         XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 4)
         let playedEpisode = try XCTUnwrap(store.episodes.first)
         playedEpisode.played = true
@@ -852,12 +870,14 @@ private actor RefreshLoader {
         let store = try store()
         try store.subscribe(feed())
         let podcast = try XCTUnwrap(store.podcasts.first)
+        store.episodes.forEach { $0.placement = .inbox }
         XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 4)
 
         var otherFeed = feed()
         otherFeed.url = "https://example.com/other"
         try store.subscribe(otherFeed)
         let otherPodcast = try XCTUnwrap(store.podcasts.first { $0.id != podcast.id })
+        store.episodes.filter { $0.podcastID == otherPodcast.id }.forEach { $0.placement = .inbox }
         XCTAssertEqual(store.unplayedEpisodeCount(for: otherPodcast), 4)
         XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 4)
 
@@ -889,6 +909,7 @@ private actor RefreshLoader {
         try store.subscribe(feed())
         let podcast = try XCTUnwrap(store.podcasts.first)
         let episode = try XCTUnwrap(store.episodes.first)
+        store.episodes.forEach { $0.placement = .inbox }
         XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 4)
         let invalidated = expectation(description: "Unplayed counts remain cached")
         invalidated.isInverted = true
@@ -900,9 +921,25 @@ private actor RefreshLoader {
 
         episode.progress = 120
         episode.downloadProgress = 0.5
-        episode.placement = .queued
         XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 4)
         wait(for: [invalidated], timeout: 0.01)
+    }
+    func testUnplayedBadgeCountExcludesArchivedEpisodesAndTracksPlacementChanges() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let podcast = try XCTUnwrap(store.podcasts.first)
+        let archived = try XCTUnwrap(store.episodes.first { $0.placement == .history })
+        let active = try XCTUnwrap(store.episodes.first { $0.placement == .inbox })
+
+        XCTAssertFalse(archived.played)
+        XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 1)
+        store.moveToInbox(archived)
+        XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 2)
+        store.archive(active)
+        XCTAssertFalse(active.played)
+        XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 1)
+        store.moveToInbox(active)
+        XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 2)
     }
     func testMarkUnplayedRestoresArchivedEpisodeToInbox() throws {
         let store = try store()
@@ -917,6 +954,7 @@ private actor RefreshLoader {
         XCTAssertEqual(episode.progress, 0)
         XCTAssertEqual(episode.placement, .inbox)
         XCTAssertTrue(store.inbox.contains { $0.id == episode.id })
+        store.finishInteractionWork()
         let reloaded = try AppStore(context: ModelContext(store.container))
         let saved = try XCTUnwrap(reloaded.episode(withID: episode.id))
         XCTAssertFalse(saved.played)
@@ -944,6 +982,36 @@ private actor RefreshLoader {
         XCTAssertEqual(rows[0].placement, .queued)
         XCTAssertEqual(store.inbox.map(\.id), [rows[2].id, rows[3].id])
     }
+    func testArchiveAllPreservesPlayedStatusAndProgressForSelectedPodcast() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let podcast = try XCTUnwrap(store.podcasts.first)
+        let rows = store.episodes
+        rows[0].placement = .current
+        rows[0].progress = 42
+        rows[1].placement = .queued
+        rows[1].played = true
+        rows[2].placement = .someday
+        rows[3].placement = .history
+        var otherFeed = feed()
+        otherFeed.url = "https://example.com/other"
+        try store.subscribe(otherFeed)
+        let otherPodcast = try XCTUnwrap(store.podcasts.first { $0.id != podcast.id })
+
+        store.archiveAll(for: podcast)
+
+        XCTAssertNil(store.current)
+        XCTAssertTrue(rows.allSatisfy { $0.placement == .history })
+        XCTAssertEqual(rows.map(\.played), [false, true, false, false])
+        XCTAssertEqual(rows[0].progress, 42)
+        XCTAssertEqual(store.unplayedEpisodeCount(for: otherPodcast), 1)
+        let reloaded = try AppStore(context: ModelContext(store.container))
+        let saved = try XCTUnwrap(reloaded.episode(withID: rows[0].id))
+        XCTAssertEqual(saved.placement, .history)
+        XCTAssertFalse(saved.played)
+        XCTAssertEqual(saved.progress, 42)
+        XCTAssertTrue(try XCTUnwrap(reloaded.episode(withID: rows[1].id)).played)
+    }
     func testMarkAllPlayedArchivesOnlyUnplayedEpisodesOfSelectedPodcast() throws {
         let store = try store()
         try store.subscribe(feed())
@@ -963,14 +1031,14 @@ private actor RefreshLoader {
 
         XCTAssertNil(store.current)
         XCTAssertEqual(store.unplayedEpisodeCount(for: podcast), 0)
-        XCTAssertEqual(store.unplayedEpisodeCount(for: otherPodcast), 4)
+        XCTAssertEqual(store.unplayedEpisodeCount(for: otherPodcast), 1)
         XCTAssertEqual(alreadyPlayed.progress, 120)
         XCTAssertTrue(store.episodes.filter { $0.podcastID == podcast.id }.allSatisfy {
             $0.played && $0.placement == .history
         })
         let reloaded = try AppStore(context: ModelContext(store.container))
         XCTAssertEqual(reloaded.unplayedEpisodeCount(for: podcast), 0)
-        XCTAssertEqual(reloaded.unplayedEpisodeCount(for: otherPodcast), 4)
+        XCTAssertEqual(reloaded.unplayedEpisodeCount(for: otherPodcast), 1)
     }
     func testPodcastDescriptionPersistsAndUpdatesOnRefresh() async throws {
         let store = try store()
@@ -1292,6 +1360,74 @@ private actor RefreshLoader {
         XCTAssertFalse(store.queue.contains { $0.id == rows[0].id })
     }
 
+    func testCachedEpisodeListsTrackMembershipPlayedStateAndLibraryChanges() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let rows = store.episodes.sorted { $0.published > $1.published }
+        for episode in rows { episode.placement = .history }
+
+        func check(queue: [Episode] = [], inbox: [Episode] = [], someday: [Episode] = []) {
+            // Read twice to exercise both freshly built and cached lists.
+            for _ in 0..<2 {
+                XCTAssertEqual(store.queue.map(\.id), queue.map(\.id))
+                XCTAssertEqual(store.inbox.map(\.id), inbox.map(\.id))
+                XCTAssertEqual(store.someday.map(\.id), someday.map(\.id))
+            }
+        }
+
+        check()
+        rows[0].placement = .inbox
+        rows[1].placement = .queued
+        rows[2].placement = .someday
+        check(queue: [rows[1]], inbox: [rows[0]], someday: [rows[2]])
+        rows[0].played = true
+        check(queue: [rows[1]], someday: [rows[2]])
+        rows[0].played = false
+        check(queue: [rows[1]], inbox: [rows[0]], someday: [rows[2]])
+        rows[1].placement = .current
+        rows[2].placement = .inbox
+        check(inbox: [rows[0], rows[2]])
+
+        let added = Episode(podcastID: rows[0].podcastID, identity: "cached-list-added",
+                            title: "Added", enclosureURL: "https://example.com/added.mp3",
+                            published: .distantFuture, duration: nil, notes: "")
+        store.context.insert(added)
+        store.episodes.append(added)
+        check(inbox: [added, rows[0], rows[2]])
+        store.episodes.removeAll { $0.id == added.id }
+        store.context.delete(added)
+        check(inbox: [rows[0], rows[2]])
+    }
+
+    func testCachedEpisodeListsTrackPublicationAndCustomQueueOrdering() throws {
+        let store = try store()
+        try store.subscribe(feed(episodeCount: 6))
+        let rows = store.episodes.sorted { $0.published > $1.published }
+        for (index, episode) in rows.enumerated() {
+            episode.placement = index < 2 ? .queued : index < 4 ? .inbox : .someday
+            episode.queueOrder = index
+        }
+        XCTAssertEqual(store.queue.map(\.id), [rows[0].id, rows[1].id])
+        XCTAssertEqual(store.inbox.map(\.id), [rows[2].id, rows[3].id])
+        XCTAssertEqual(store.someday.map(\.id), [rows[4].id, rows[5].id])
+
+        for index in [1, 3, 5] { rows[index].published = .distantFuture }
+        XCTAssertEqual(store.queue.map(\.id), [rows[1].id, rows[0].id])
+        XCTAssertEqual(store.inbox.map(\.id), [rows[3].id, rows[2].id])
+        XCTAssertEqual(store.someday.map(\.id), [rows[5].id, rows[4].id])
+
+        store.useManualQueueOrder()
+        XCTAssertEqual(store.queue.map(\.id), [rows[0].id, rows[1].id])
+        rows[1].queueOrder = -1
+        XCTAssertEqual(store.queue.map(\.id), [rows[1].id, rows[0].id])
+        store.setSort(for: .queue, oldestFirst: true)
+        XCTAssertEqual(store.queue.map(\.id), [rows[0].id, rows[1].id])
+        store.setSort(for: .inbox, oldestFirst: true)
+        XCTAssertEqual(store.inbox.map(\.id), [rows[2].id, rows[3].id])
+        store.setSort(for: .someday, oldestFirst: true)
+        XCTAssertEqual(store.someday.map(\.id), [rows[4].id, rows[5].id])
+    }
+
     func testListSortDirectionsAreIndependentAndPersisted() throws {
         let defaults = testDefaults()
         let store = try store(defaults: defaults)
@@ -1558,6 +1694,10 @@ private actor RefreshLoader {
             XCTAssertTrue(store.episodes.contains { $0.id == episode.id })
             XCTAssertTrue(EpisodeAction.moveToInbox.isVisible(for: episode, inbox: false, canGoToPodcast: false))
         }
+        // Menu actions defer the save until after the interaction.
+        XCTAssertTrue(store.context.hasChanges)
+        store.finishInteractionWork()
+        XCTAssertFalse(store.context.hasChanges)
 
         let reloaded = try AppStore(context: ModelContext(store.container))
         XCTAssertTrue(reloaded.inbox.isEmpty)

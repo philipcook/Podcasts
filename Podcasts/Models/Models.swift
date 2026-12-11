@@ -112,6 +112,26 @@ enum Inactivity: Int, CaseIterable, Identifiable {
     }
 }
 
+enum TitleMatch: String, Codable, CaseIterable, Identifiable, Sendable {
+    case beginsWith, endsWith, contains, exact
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .beginsWith: String(localized: "Begins With")
+        case .endsWith: String(localized: "Ends With")
+        case .contains: String(localized: "Contains")
+        case .exact: String(localized: "Is Exactly")
+        }
+    }
+}
+
+struct AutoArchiveFilter: Codable, Equatable, Hashable, Identifiable, Sendable {
+    var id = UUID()
+    var match: TitleMatch
+    var text: String
+}
+
 @Model final class Podcast {
     @Attribute(.unique) var id: UUID
     @Attribute(.unique) var feedURL: String
@@ -130,6 +150,7 @@ enum Inactivity: Int, CaseIterable, Identifiable {
     var inactiveDays: Int
     var episodeLimit: Int
     var lastRefreshed: Date?
+    var autoArchiveFilters: [AutoArchiveFilter] = []
 
     init(feedURL: String, title: String, publisher: String, artworkURL: String? = nil,
          catalogID: Int? = nil, language: String = "en") {
@@ -376,7 +397,9 @@ enum LibrarySchemaV3: VersionedSchema {
 
 enum LibrarySchemaV4: VersionedSchema {
     static var versionIdentifier = Schema.Version(4, 0, 0)
-    static var models: [any PersistentModel.Type] { [Podcast.self, Episode.self, ShortcutChapterJob.self] }
+    static var models: [any PersistentModel.Type] {
+        [LibrarySchemaV5.Podcast.self, Episode.self, ShortcutChapterJob.self]
+    }
 
     @Model final class Episode {
         @Attribute(.unique) var id: UUID
@@ -440,20 +463,59 @@ enum LibrarySchemaV4: VersionedSchema {
     }
 }
 
-enum LibrarySchema: VersionedSchema {
+enum LibrarySchemaV5: VersionedSchema {
     static var versionIdentifier = Schema.Version(5, 0, 0)
+    static var models: [any PersistentModel.Type] { [Podcast.self, Episode.self, ShortcutChapterJob.self] }
+
+    @Model final class Podcast {
+        @Attribute(.unique) var id: UUID
+        @Attribute(.unique) var feedURL: String
+        var catalogID: Int?
+        var title: String
+        var publisher: String
+        var summary: String? = nil
+        var artworkURL: String?
+        var language: String
+        var autoDownload: Bool
+        var automaticDownloadAnalysisOverride: Bool?
+        var skipAdsOverride: Bool?
+        var skipFirst: Double
+        var skipLast: Double
+        var inactiveDays: Int
+        var episodeLimit: Int
+        var lastRefreshed: Date?
+
+        init(feedURL: String, title: String, publisher: String) {
+            id = UUID()
+            self.feedURL = feedURL
+            self.title = title
+            self.publisher = publisher
+            language = "en"
+            autoDownload = false
+            skipFirst = 0
+            skipLast = 0
+            inactiveDays = -1
+            episodeLimit = -1
+        }
+    }
+}
+
+enum LibrarySchema: VersionedSchema {
+    static var versionIdentifier = Schema.Version(6, 0, 0)
     static var models: [any PersistentModel.Type] { [Podcast.self, Episode.self, ShortcutChapterJob.self] }
 }
 
 enum LibraryMigration: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
-        [LibrarySchemaV1.self, LibrarySchemaV2.self, LibrarySchemaV3.self, LibrarySchemaV4.self, LibrarySchema.self]
+        [LibrarySchemaV1.self, LibrarySchemaV2.self, LibrarySchemaV3.self, LibrarySchemaV4.self,
+         LibrarySchemaV5.self, LibrarySchema.self]
     }
     static var stages: [MigrationStage] {
         [.lightweight(fromVersion: LibrarySchemaV1.self, toVersion: LibrarySchemaV2.self),
          .lightweight(fromVersion: LibrarySchemaV2.self, toVersion: LibrarySchemaV3.self),
          .lightweight(fromVersion: LibrarySchemaV3.self, toVersion: LibrarySchemaV4.self),
-         .lightweight(fromVersion: LibrarySchemaV4.self, toVersion: LibrarySchema.self)]
+         .lightweight(fromVersion: LibrarySchemaV4.self, toVersion: LibrarySchemaV5.self),
+         .lightweight(fromVersion: LibrarySchemaV5.self, toVersion: LibrarySchema.self)]
     }
 }
 

@@ -2,6 +2,26 @@ import XCTest
 @testable import Podcasts
 
 final class ListeningStatsTests: XCTestCase {
+    @MainActor func testAutoArchivedCountPersistsAcrossActiveAndPastDays() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let stats = ListeningStats(defaults: defaults)
+        let timeline = SilenceTimeline(pauses: [], level: .medium, speed: 1)
+        stats.begin(at: 0, rate: 1, id: UUID(), title: "Show")
+        stats.advance(to: 1, timeline: timeline)
+        stats.recordAutoArchived(2)
+        stats.recordAutoArchived(1, now: .now.addingTimeInterval(-3 * 86400))
+        let live = try await stats.summary(.all)
+        XCTAssertEqual(live.autoArchived, 3)
+        stats.end()
+        let saved = ListeningStats(defaults: defaults)
+        let all = try await saved.summary(.all)
+        let today = try await saved.summary(.today)
+        XCTAssertEqual(all.autoArchived, 3)
+        XCTAssertEqual(today.autoArchived, 2)
+    }
+
     @MainActor func testPlaybackExcludesSeeksAndBufferingAndPersistsSavings() async throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

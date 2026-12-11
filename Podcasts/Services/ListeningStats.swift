@@ -33,6 +33,7 @@ struct ListeningSummary: Sendable, Equatable {
 
     var podcasts: [Show]
     var skipped: Double
+    var autoArchived = 0
     var total: Double { podcasts.reduce(0) { $0 + $1.seconds } }
 }
 
@@ -41,6 +42,8 @@ struct ListeningSummary: Sendable, Equatable {
     private struct Day: Codable, Sendable {
         var podcasts: [UUID: ListeningSummary.Show] = [:]
         var skipped: Double = 0
+        // Optional so day records written before this counter existed still decode.
+        var autoArchived: Int?
 
         static func read(_ number: Int, from defaults: UserDefaults, prefix: String) -> Day {
             defaults.data(forKey: prefix + String(number))
@@ -49,6 +52,7 @@ struct ListeningSummary: Sendable, Equatable {
 
         mutating func add(_ other: Day) {
             skipped += other.skipped
+            if let count = other.autoArchived { autoArchived = (autoArchived ?? 0) + count }
             for var show in other.podcasts.values {
                 show.seconds += podcasts[show.id]?.seconds ?? 0
                 podcasts[show.id] = show
@@ -109,7 +113,7 @@ struct ListeningSummary: Sendable, Equatable {
                 if $0.seconds != $1.seconds { return $0.seconds > $1.seconds }
                 return $0.title.localizedStandardCompare($1.title) == .orderedAscending
             }
-            return ListeningSummary(podcasts: sorted, skipped: totals.skipped)
+            return ListeningSummary(podcasts: sorted, skipped: totals.skipped, autoArchived: totals.autoArchived ?? 0)
         }
     }
 
@@ -160,14 +164,33 @@ struct ListeningSummary: Sendable, Equatable {
     }
 
     private func flush() {
-        guard pending > 0, let number = activeDay,
-              let data = try? PropertyListEncoder().encode(activeRecord) else { return }
+        guard pending > 0, let number = activeDay else { return }
+        write(activeRecord, day: number)
+        pending = 0
+    }
+
+    private func write(_ record: Day, day number: Int) {
+        guard let data = try? PropertyListEncoder().encode(record) else { return }
         defaults.set(data, forKey: prefix + String(number))
         if !storedDays.contains(number) {
             storedDays.append(number)
             defaults.set(storedDays, forKey: prefix + "index")
         }
-        pending = 0
+    }
+
+    func recordAutoArchived(_ count: Int, now: Date = .now, calendar: Calendar = .current) {
+        guard count > 0 else { return }
+        let number = dayNumber(now, calendar: calendar)
+        if number == activeDay {
+            activeRecord.autoArchived = (activeRecord.autoArchived ?? 0) + count
+            write(activeRecord, day: number)
+            pending = 0
+        } else {
+            var record = Day.read(number, from: defaults, prefix: prefix)
+            record.autoArchived = (record.autoArchived ?? 0) + count
+            write(record, day: number)
+            historyVersion += 1
+        }
     }
 
     func summary(_ period: ListeningPeriod, now: Date = .now,

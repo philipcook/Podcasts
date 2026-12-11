@@ -116,17 +116,28 @@ struct PodcastDetail: View {
     @State private var searchText = ""
     @State private var refreshingArtwork = false
     @State private var selectedEpisode: Episode?
+    @State private var confirmingMarkAllPlayed = false
+    @State private var confirmingArchiveAll = false
 
     private enum EpisodeFilter: String, CaseIterable, Identifiable {
-        case all = "All", unplayed = "Unplayed", played = "Played"
+        case all = "All", unplayed = "Unplayed", played = "Played", archive = "Archive"
         var id: String { rawValue }
+
+        func includes(_ episode: Episode) -> Bool {
+            switch self {
+            case .all: true
+            case .unplayed: !episode.played
+            case .played: episode.played
+            case .archive: episode.placement == .history
+            }
+        }
     }
 
     private var visibleEpisodes: [Episode] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         return store.episodes.filter {
             $0.podcastID == podcast.id &&
-            (episodeFilter == .all || $0.played == (episodeFilter == .played)) &&
+            episodeFilter.includes($0) &&
             (query.isEmpty || $0.title.localizedStandardContains(query))
         }.sorted { $0.published > $1.published }
     }
@@ -222,7 +233,7 @@ struct PodcastDetail: View {
                 Menu {
                     Picker("Episodes", selection: $episodeFilter) {
                         ForEach(EpisodeFilter.allCases) { filter in
-                            Text(filter.rawValue).tag(filter)
+                            Text(LocalizedStringKey(filter.rawValue)).tag(filter)
                         }
                     }
                 } label: {
@@ -230,10 +241,36 @@ struct PodcastDetail: View {
                           ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                 }
                 .accessibilityLabel("Filter episodes")
-                .accessibilityValue(episodeFilter.rawValue)
+                .accessibilityValue(Text(LocalizedStringKey(episodeFilter.rawValue)))
+                Menu("Podcast actions", systemImage: "ellipsis.circle") {
+                    Button("Mark All as Played", systemImage: "checkmark.circle") {
+                        confirmingMarkAllPlayed = true
+                    }
+                    .disabled(!store.episodes.contains { $0.podcastID == podcast.id && !$0.played })
+                    Button("Archive All", systemImage: "archivebox") {
+                        confirmingArchiveAll = true
+                    }
+                    .disabled(!store.episodes.contains { $0.podcastID == podcast.id && $0.placement != .history })
+                }
                 Button("Podcast Settings", systemImage: "gearshape") { settings = true }
                     .accessibilityLabel("Podcast Settings")
             }
+        }
+        .confirmationDialog("Mark all episodes as played?", isPresented: $confirmingMarkAllPlayed,
+                            titleVisibility: .visible) {
+            Button("Mark All as Played", role: .destructive) {
+                store.markAllPlayed(for: podcast)
+            }
+        } message: {
+            Text("All unplayed episodes will be archived, including those outside the current filter. Downloaded audio will be removed and playback will stop if an affected episode is playing.")
+        }
+        .confirmationDialog("Archive all episodes?", isPresented: $confirmingArchiveAll,
+                            titleVisibility: .visible) {
+            Button("Archive All", role: .destructive) {
+                store.archiveAll(for: podcast)
+            }
+        } message: {
+            Text("All episodes will be archived, including those outside the current filter. Downloaded audio will be removed and playback will stop if an affected episode is playing. Played status and progress will be kept.")
         }
         .sheet(isPresented: $settings) {
             NavigationStack {
@@ -313,6 +350,18 @@ struct PodcastSettings: View {
                 Text("Applies to Inbox and Up Next. Now Playing is excluded, even while paused. Inactivity is measured since last playback, or arrival if never played. Archiving removes downloads but keeps episode history.")
             }
             Section {
+                NavigationLink {
+                    AutoArchiveFiltersView(podcast: podcast)
+                } label: {
+                    LabeledContent("Auto-Archive Filters") {
+                        Text(podcast.autoArchiveFilters.isEmpty ? String(localized: "None")
+                             : podcast.autoArchiveFilters.count.formatted())
+                    }
+                }
+            } footer: {
+                Text("New episodes whose titles match a filter are archived instead of arriving in the Inbox.")
+            }
+            Section {
                 Button("Unsubscribe from Podcast", role: .destructive) {
                     confirmingUnsubscribe = true
                 }
@@ -350,6 +399,68 @@ struct PodcastSettings: View {
         podcast.skipLast = last
         skipError = nil
         store.settingsChanged()
+    }
+}
+
+struct AutoArchiveFiltersView: View {
+    @Environment(AppStore.self) private var store
+    var podcast: Podcast
+    @State private var match = TitleMatch.contains
+    @State private var text = ""
+
+    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canAdd: Bool {
+        !trimmed.isEmpty && !podcast.autoArchiveFilters.contains {
+            $0.match == match && $0.text.compare(trimmed, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        }
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Match", selection: $match) {
+                    ForEach(TitleMatch.allCases) { Text($0.label).tag($0) }
+                }
+                TextField("Episode Title Text", text: $text)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.done)
+                    .onSubmit(add)
+                Button("Add Filter", action: add)
+                    .disabled(!canAdd)
+            } header: {
+                Text("New Filter")
+            } footer: {
+                Text("Matching ignores case and accents. Adding a filter also archives matching episodes already in the Inbox. Queue, Someday and Now Playing are not affected.")
+            }
+            Section("Filters") {
+                if podcast.autoArchiveFilters.isEmpty {
+                    Text("No filters").foregroundStyle(.secondary)
+                }
+                ForEach(podcast.autoArchiveFilters) { filter in
+                    LabeledContent(filter.match.label) {
+                        Text("“\(filter.text)”")
+                    }
+                }
+                .onDelete { offsets in
+                    var filters = podcast.autoArchiveFilters
+                    filters.remove(atOffsets: offsets)
+                    store.setAutoArchiveFilters(filters, for: podcast)
+                }
+            }
+        }
+        .navigationTitle("Auto-Archive Filters")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !podcast.autoArchiveFilters.isEmpty { EditButton() }
+        }
+    }
+
+    private func add() {
+        guard canAdd else { return }
+        store.setAutoArchiveFilters(podcast.autoArchiveFilters + [AutoArchiveFilter(match: match, text: trimmed)],
+                                    for: podcast)
+        text = ""
     }
 }
 

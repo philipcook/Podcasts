@@ -14,6 +14,22 @@ enum EpisodeRules {
         return now.timeIntervalSince(origin) >= Double(days) * 86400
     }
 
+    /// Case- and diacritic-insensitive title matching. Empty filter text never matches.
+    static func matchesAutoArchiveFilter(_ title: String, filters: [AutoArchiveFilter]) -> Bool {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
+        return filters.contains { filter in
+            let text = filter.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return false }
+            return switch filter.match {
+            case .beginsWith: title.range(of: text, options: options.union(.anchored)) != nil
+            case .endsWith: title.range(of: text, options: options.union([.anchored, .backwards])) != nil
+            case .contains: title.range(of: text, options: options) != nil
+            case .exact: title.compare(text, options: options) == .orderedSame
+            }
+        }
+    }
+
     static func excess(_ episodes: [Episode], limit: Int) -> [Episode] {
         guard limit > 0 else { return [] }
         return Array(episodes.filter { $0.placement == .inbox || $0.placement == .queued }

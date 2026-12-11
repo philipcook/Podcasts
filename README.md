@@ -47,6 +47,9 @@ To reorder **Up Next**, touch and hold an episode row, then drag it to its new p
 Queue, Inbox and Someday default to newest publication date first; each toolbar's Sort button
 switches its remembered direction. Queue follows this order for playback. A manual move or
 Play Next/Last creates a custom queue order until Sort is tapped again.
+Episode lists reuse their filtered, sorted results until membership or ordering changes.
+Inbox date sections are grouped in one pass, and retention checks inspect active episodes
+rather than the archived back catalogue when applying queue and Inbox actions.
 Episode list rows use a consistent height that scales with Dynamic Type. Titles are limited
 to two lines with trailing truncation, and the text block is vertically centred. Podcast-detail
 episode rows use the same podcast, episode and date/duration layout without repeated artwork.
@@ -115,7 +118,11 @@ HTTP URL through the subscribe route. Avoid publishing links containing private 
 - Inactivity uses last playback activity, or arrival if never played. Episode limits keep the newest
   active Inbox/Up Next episodes. Archived episodes are not active for retention or automatic downloads.
   Now Playing is excluded from both rules, including while paused.
-- Defaults: Auto-Download off; Skip First/Last zero; Inactive Episodes Never; Episode Limit No Limit.
+- Auto-Archive Filters (per podcast) match episode titles by Begins With, Ends With, Contains or Is Exactly,
+  ignoring case and accents. Matching new episodes are archived on arrival and never auto-downloaded; adding
+  a filter also archives matching Inbox episodes, leaving Queue, Someday and Now Playing alone. The daily
+  count appears as Auto-Archived by Filters in Settings › Listening Stats.
+- Defaults: Auto-Download off; Skip First/Last zero; Inactive Episodes Never; Episode Limit No Limit; no Auto-Archive Filters.
 - Auto-Download downloads newly received Inbox episodes for that podcast. Turning it on does not
   download episodes already in Inbox; moving an episode to Inbox also follows the setting.
 - OPML import is additive and idempotent: it adds missing feeds, skips duplicates, and leaves

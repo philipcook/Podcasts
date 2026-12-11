@@ -602,19 +602,26 @@ enum EpisodeAction: String, CaseIterable, Identifiable {
         let podcast = store.podcast(for: episode)
         guard isVisible(for: episode, inbox: inbox, canGoToPodcast: onGoToPodcast != nil && podcast != nil),
               isEnabled(for: episode) else { return }
-        switch self {
-        case .goToPodcast:
-            if let podcast { onGoToPodcast?(podcast) }
-        case .download: store.download(episode)
-        case .play: store.play(episode)
-        case .playNext: store.enqueue(episode, first: true)
-        case .playLast: store.enqueue(episode, first: false)
-        case .archive: store.archive(episode)
-        case .moveToInbox: store.moveToInbox(episode)
-        case .moveToSomeday: store.moveToSomeday(episode)
-        case .markUnplayed: store.markUnplayed(episode)
-        case .markPlayed: store.archive(episode, played: true)
-        case .generateChapters: store.generate(episode)
+        // Chapter generation coordinates its own saves with analysis, so it keeps saving immediately.
+        guard self != .generateChapters else {
+            store.generate(episode)
+            return
+        }
+        store.performInteraction {
+            switch self {
+            case .goToPodcast:
+                if let podcast { onGoToPodcast?(podcast) }
+            case .download: store.download(episode)
+            case .play: store.play(episode)
+            case .playNext: store.enqueue(episode, first: true)
+            case .playLast: store.enqueue(episode, first: false)
+            case .archive: store.archive(episode)
+            case .moveToInbox: store.moveToInbox(episode)
+            case .moveToSomeday: store.moveToSomeday(episode)
+            case .markUnplayed: store.markUnplayed(episode)
+            case .markPlayed: store.archive(episode, played: true)
+            case .generateChapters: break
+            }
         }
     }
 }
@@ -787,13 +794,12 @@ struct ChapterSelectionRow: View {
         .background {
             if progress > 0 {
                 GeometryReader { geometry in
-                    RoundedRectangle(cornerRadius: 6)
-                       .fill(store.backgroundAccentColor)
+                    Rectangle()
+                        .fill(store.backgroundAccentColor)
                         .frame(width: geometry.size.width * progress)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .clipShape(Capsule())
-                .padding(4)
                 .accessibilityHidden(true)
                 .allowsHitTesting(false)
             }

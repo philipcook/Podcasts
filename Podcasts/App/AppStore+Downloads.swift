@@ -4,6 +4,7 @@ import OSLog
 
 extension AppStore {
     func download(_ episode: Episode) {
+        if deferInteractionDownload(episode) { return }
         do { try downloads.start(episode) } catch { report(error) }
     }
     func cancelDownload(_ episode: Episode) {

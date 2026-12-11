@@ -57,6 +57,7 @@ struct RootView: View {
             if phase == .active {
                 store.foreground()
             } else if phase == .background {
+                store.finishInteractionWork()
                 store.persist()
                 BackgroundWork.schedule()
             }
@@ -93,17 +94,11 @@ struct QueueView: View {
             List {
                 if let current = store.current {
                     Section("Now Playing") {
-                        HStack {
-                            Button { store.showPlayer = true } label: {
-                                EpisodeRow(episode: current, artworkSurface: .queue, style: .queue,
-                                           publishDateStyle: .queue)
-                            }
-                                .buttonStyle(.plain)
-                            Button { store.playback.toggle() } label: {
-                                Image(systemName: store.playback.playing ? "pause.fill" : "play.fill").font(.title2)
-                            }
-                            .buttonStyle(.borderless).accessibilityLabel(store.playback.playing ? "Pause" : "Play")
+                        Button { store.showPlayer = true } label: {
+                            EpisodeRow(episode: current, artworkSurface: .queue, style: .queue,
+                                       publishDateStyle: .queue)
                         }
+                        .buttonStyle(.plain)
                         .contextMenu { EpisodeActions(episode: current, onGoToPodcast: { selectedPodcast = $0 }) }
                         .modifier(EpisodeSwipeActions(episode: current, section: .queue, inbox: false,
                                                       onGoToPodcast: { selectedPodcast = $0 }))
@@ -140,6 +135,9 @@ struct QueueView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     SortToolbarButton(list: .queue, oldestFirst: store.queueOldestFirst,
                                       customOrder: store.queueUsesCustomOrder)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    PlaybackToolbarButton()
                 }
             }
         }
@@ -193,13 +191,15 @@ struct InboxView: View {
     @AppStorage(InboxDateGroupingSetting.key) private var groupInboxByDate = true
 
     var body: some View {
+        let inboxEpisodes = store.inbox
+        let groupedEpisodes = groupInboxByDate
+            ? Dictionary(grouping: inboxEpisodes) { InboxDateGroup.group(for: $0.published) }
+            : [:]
         NavigationStack {
             List {
                 if groupInboxByDate {
                     ForEach(InboxDateGroup.allCases) { group in
-                        let episodes = store.inbox.filter {
-                            InboxDateGroup.group(for: $0.published) == group
-                        }
+                        let episodes = groupedEpisodes[group] ?? []
                         if !episodes.isEmpty {
                             Section(group.title) {
                                 ForEach(episodes) { episode in
@@ -209,7 +209,7 @@ struct InboxView: View {
                         }
                     }
                 } else {
-                    ForEach(store.inbox) { episode in
+                    ForEach(inboxEpisodes) { episode in
                         inboxRow(episode)
                     }
                 }
@@ -217,7 +217,7 @@ struct InboxView: View {
             .listStyle(.insetGrouped)
             .listRowSpacing(8)
             .overlay {
-                if store.inbox.isEmpty {
+                if inboxEpisodes.isEmpty {
                     ContentUnavailableView("Inbox Is Empty", systemImage: "tray",
                                            description: Text("Unplayed episodes outside Queue and Someday appear here."))
                 }
@@ -377,6 +377,21 @@ private struct SortToolbarButton: View {
                 Text(title)
             }
         }
+    }
+}
+
+private struct PlaybackToolbarButton: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        Button {
+            store.playback.toggle()
+        } label: {
+            Image(systemName: store.playback.playing ? "pause.fill" : "play.fill")
+        }
+        .disabled(store.current == nil)
+        .accessibilityLabel(store.playback.playing ? "Pause" : "Play")
+        .accessibilityIdentifier("toolbar-play-pause")
     }
 }
 

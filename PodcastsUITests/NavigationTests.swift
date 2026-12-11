@@ -231,12 +231,21 @@ final class NavigationTests: XCTestCase {
         app.tabBars.buttons["Library"].tap()
         let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast-card-")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertTrue(card.label.contains("2 unplayed episodes"))
         card.tap()
+        let filter = app.buttons["Filter episodes"]
+        filter.tap()
+        app.buttons["Archive"].tap()
         let archived = app.staticTexts["Episode 3"].firstMatch
         if !archived.isHittable { app.swipeUp() }
         XCTAssertTrue(archived.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Episode 4"].exists)
+        XCTAssertFalse(app.staticTexts["Episode 2"].exists)
         archived.press(forDuration: 1.2)
         app.buttons["Move to Inbox"].firstMatch.tap()
+        XCTAssertFalse(archived.exists)
+        app.navigationBars.buttons["Library"].tap()
+        XCTAssertTrue(card.label.contains("3 unplayed episodes"))
         app.tabBars.buttons["Inbox"].tap()
         XCTAssertTrue(app.staticTexts["Episode 3"].waitForExistence(timeout: 5))
     }
@@ -362,6 +371,69 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["This removes the podcast and its episodes from your library, including downloaded audio."].waitForExistence(timeout: 5))
         app.buttons["Cancel"].tap()
         XCTAssertTrue(card.exists)
+    }
+
+    func testPodcastDetailMarksAllPlayedRegardlessOfFilter() {
+        let app = launch()
+        app.tabBars.buttons["Library"].tap()
+        let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast-card-")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.tap()
+
+        let filter = app.buttons["Filter episodes"]
+        filter.tap()
+        app.buttons["Played"].tap()
+        let actions = app.navigationBars.buttons["Podcast actions"]
+        actions.tap()
+        let markAll = app.buttons["Mark All as Played"]
+        XCTAssertTrue(markAll.isEnabled)
+        markAll.tap()
+        app.buttons["Cancel"].tap()
+        actions.tap()
+        XCTAssertTrue(markAll.isEnabled)
+        markAll.tap()
+        app.sheets.buttons["Mark All as Played"].tap()
+        actions.tap()
+        XCTAssertFalse(markAll.isEnabled)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        filter.tap()
+        app.buttons["Unplayed"].tap()
+        XCTAssertTrue(app.staticTexts["No Matching Episodes"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Inbox"].tap()
+        XCTAssertFalse(app.staticTexts["Episode 3"].exists)
+        app.tabBars.buttons["Queue"].tap()
+        XCTAssertFalse(app.staticTexts["Episode 2"].exists)
+    }
+
+    func testPodcastDetailArchiveAllPreservesUnplayedEpisodes() {
+        let app = launch()
+        app.tabBars.buttons["Library"].tap()
+        let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast-card-")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.tap()
+        let filter = app.buttons["Filter episodes"]
+        filter.tap()
+        app.buttons["Played"].tap()
+
+        let actions = app.navigationBars.buttons["Podcast actions"]
+        actions.tap()
+        app.buttons["Archive All"].tap()
+        app.buttons["Cancel"].tap()
+        actions.tap()
+        app.buttons["Archive All"].tap()
+        app.sheets.buttons["Archive All"].tap()
+
+        actions.tap()
+        XCTAssertFalse(app.buttons["Archive All"].isEnabled)
+        XCTAssertTrue(app.buttons["Mark All as Played"].isEnabled)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        filter.tap()
+        app.buttons["Archive"].tap()
+        let archived = app.staticTexts["Episode 3"].firstMatch
+        if !archived.isHittable { app.swipeUp() }
+        XCTAssertTrue(archived.waitForExistence(timeout: 5))
+        archived.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Mark as Played"].firstMatch.exists)
     }
 
     func testPlayedEpisodeContextMenuMarksUnplayed() {

@@ -27,6 +27,11 @@ enum EpisodeList: String {
     var playbackMessage: String?
     private(set) var preparingStreamID: UUID?
     @ObservationIgnored private var streamPreparation: Task<Void, Never>?
+    @ObservationIgnored private var interactionDepth = 0
+    @ObservationIgnored private var interactionWork: Task<Void, Never>?
+    @ObservationIgnored private var interactionDownloads: [(id: UUID, placement: Placement)] = []
+    /// Long enough for the context menu dismissal to begin before the save occupies the main actor.
+    private static let interactionSaveDelay = Duration.milliseconds(400)
 
     var deferNetworkWork: Bool { networkAvailable == false || (pathMonitor != nil && networkAvailable == nil) }
 
@@ -160,20 +165,43 @@ enum EpisodeList: String {
         return episodes.first { $0.placement == .current }
     }
     func episode(withID id: UUID) -> Episode? { episodesByID[id] ?? episodes.first { $0.id == id } }
+    private var episodeListsVersion = 0
+    @ObservationIgnored private var episodeLists: [EpisodeList: [Episode]] = [:]
+
+    private func cachedEpisodes(for list: EpisodeList, build: () -> [Episode]) -> [Episode] {
+        _ = episodeListsVersion
+        if let cached = episodeLists[list] { return cached }
+        let rows = withObservationTracking(build) { [weak self] in
+            // Model mutations are main-actor isolated; invalidate before the next list read.
+            MainActor.assumeIsolated {
+                self?.episodeLists.removeValue(forKey: list)
+                self?.episodeListsVersion &+= 1
+            }
+        }
+        episodeLists[list] = rows
+        return rows
+    }
+
     var queue: [Episode] {
-        let queued = episodes.filter { $0.placement == .queued }
-        guard queueUsesCustomOrder else { return sortedByPublication(queued, oldestFirst: queueOldestFirst) }
-        return queued.sorted {
-            if $0.queueOrder != $1.queueOrder { return $0.queueOrder < $1.queueOrder }
-            return $0.identity < $1.identity
+        cachedEpisodes(for: .queue) {
+            let queued = episodes.filter { $0.placement == .queued }
+            guard queueUsesCustomOrder else { return sortedByPublication(queued, oldestFirst: queueOldestFirst) }
+            return queued.sorted {
+                if $0.queueOrder != $1.queueOrder { return $0.queueOrder < $1.queueOrder }
+                return $0.identity < $1.identity
+            }
         }
     }
     var inbox: [Episode] {
-        sortedByPublication(episodes.filter { !$0.played && $0.placement == .inbox },
-                            oldestFirst: inboxOldestFirst)
+        cachedEpisodes(for: .inbox) {
+            sortedByPublication(episodes.filter { $0.placement == .inbox && !$0.played },
+                                oldestFirst: inboxOldestFirst)
+        }
     }
     var someday: [Episode] {
-        sortedByPublication(episodes.filter { $0.placement == .someday }, oldestFirst: somedayOldestFirst)
+        cachedEpisodes(for: .someday) {
+            sortedByPublication(episodes.filter { $0.placement == .someday }, oldestFirst: somedayOldestFirst)
+        }
     }
 
     private func sortedByPublication(_ episodes: [Episode], oldestFirst: Bool) -> [Episode] {
@@ -286,7 +314,9 @@ enum EpisodeList: String {
         if let unplayedCounts { return unplayedCounts[podcast.id, default: 0] }
         let counts = withObservationTracking {
             episodes.reduce(into: [UUID: Int]()) { counts, episode in
-                if !episode.played { counts[episode.podcastID, default: 0] += 1 }
+                if !episode.played && episode.placement != .history {
+                    counts[episode.podcastID, default: 0] += 1
+                }
             }
         } onChange: { [weak self] in
             // Library models are main-actor owned; invalidate synchronously before the next read.
@@ -310,7 +340,54 @@ enum EpisodeList: String {
 
     func save() throws { try context.save() }
     func persist() {
+        if interactionDepth > 0 {
+            scheduleInteractionWork()
+            return
+        }
         do { try save() } catch { report(error) }
+    }
+
+    /// Runs a context menu or swipe action without waiting for the main-actor SwiftData save or download
+    /// bookkeeping, which otherwise delays the menu dismissal and row update. Model changes apply immediately.
+    func performInteraction(_ action: () -> Void) {
+        interactionDepth += 1
+        defer { interactionDepth -= 1 }
+        action()
+    }
+
+    private func scheduleInteractionWork() {
+        guard interactionWork == nil else { return }
+        interactionWork = Task { [weak self] in
+            try? await Task.sleep(for: Self.interactionSaveDelay)
+            guard !Task.isCancelled else { return }
+            self?.finishInteractionWork()
+        }
+    }
+
+    /// Saves deferred action changes and starts their downloads. Also called on backgrounding and termination.
+    func finishInteractionWork() {
+        interactionWork?.cancel()
+        interactionWork = nil
+        let pending = interactionDownloads
+        interactionDownloads = []
+        guard context.hasChanges || !pending.isEmpty else { return }
+        logger.notice("Saving deferred action changes; downloads: \(pending.count, privacy: .public)")
+        if context.hasChanges { persist() }
+        for (id, placement) in pending {
+            // Skip episodes moved elsewhere before the deferred work ran.
+            guard let episode = episode(withID: id), episode.placement == placement else { continue }
+            download(episode)
+        }
+    }
+
+    /// Download starts save before resuming their task, so interactive actions start them with the deferred save.
+    func deferInteractionDownload(_ episode: Episode) -> Bool {
+        guard interactionDepth > 0 else { return false }
+        if !interactionDownloads.contains(where: { $0.id == episode.id }) {
+            interactionDownloads.append((episode.id, episode.placement))
+        }
+        scheduleInteractionWork()
+        return true
     }
     func report(_ error: Error) {
         logger.error("\((error as NSError).code, privacy: .public)")
@@ -503,10 +580,15 @@ enum EpisodeList: String {
             updatePodcast(feed, podcast: podcast)
             var batchStart = ContinuousClock.now
             var receivedForDownload: [UUID] = []
+            var filteredCount = 0
             for (offset, item) in feed.episodes.enumerated() {
-                if let episode = merge(item, into: podcast, index: &index),
-                   podcast.autoDownload {
-                    receivedForDownload.append(episode.id)
+                if let episode = merge(item, into: podcast, index: &index) {
+                    if EpisodeRules.matchesAutoArchiveFilter(episode.title, filters: podcast.autoArchiveFilters) {
+                        episode.placement = .history
+                        filteredCount += 1
+                    } else if podcast.autoDownload {
+                        receivedForDownload.append(episode.id)
+                    }
                 }
                 if (offset + 1).isMultiple(of: 50) || ContinuousClock.now - batchStart >= .milliseconds(8) {
                     if context.hasChanges { try save() }
@@ -519,6 +601,10 @@ enum EpisodeList: String {
             }
             try save()
             startAutomaticDownloads(receivedForDownload)
+            if filteredCount > 0 {
+                AppLog.feeds.notice("Auto-archived \(filteredCount) new episodes by title filter: \(podcast.id.uuidString, privacy: .public)")
+                listeningStats.recordAutoArchived(filteredCount)
+            }
             defaults.set(feed.validators, forKey: "feed.validators." + podcast.id.uuidString)
         } catch {
             AppLog.feeds.error("Feed failed: \(podcast.id.uuidString, privacy: .public): \((error as NSError).code, privacy: .public)")
@@ -704,7 +790,6 @@ enum EpisodeList: String {
         if first { rest.insert(episode, at: 0) } else { rest.append(episode) }
         assignOrder(rest)
         if rest.map(\.id) != original.map(\.id) { useCustomQueueOrder() }
-        persist()
         enforceRetention()
         if movedToQueue && episode.placement == .queued { download(episode) }
     }
@@ -715,7 +800,6 @@ enum EpisodeList: String {
         episode.placement = .inbox
         if episode.played { episode.progress = 0 }
         episode.played = false
-        persist()
         enforceRetention()
         if movedToInbox, episode.placement == .inbox, podcast(for: episode)?.autoDownload == true {
             download(episode)
@@ -736,9 +820,10 @@ enum EpisodeList: String {
     }
     func archive(_ episode: Episode, played: Bool = false) {
         logger.notice("Archive\(played ? " as played" : "", privacy: .public): \(episode.id.uuidString, privacy: .public)")
+        let wasCurrent = episode.placement == .current
         archiveWithoutSaving(episode, played: played)
         persist()
-        refreshAccentColor()
+        if wasCurrent { refreshAccentColor() }
     }
 
     func markUnplayed(_ episode: Episode) {
@@ -753,9 +838,21 @@ enum EpisodeList: String {
         persist()
     }
 
+    func archiveAll(for podcast: Podcast) {
+        let active = episodes.filter { $0.podcastID == podcast.id && $0.placement != .history }
+        guard !active.isEmpty else { return }
+        logger.notice("Archive all for podcast: \(podcast.id.uuidString, privacy: .public)")
+        for episode in active {
+            archiveWithoutSaving(episode)
+        }
+        persist()
+        refreshAccentColor()
+    }
+
     func markAllPlayed(for podcast: Podcast) {
         let unplayed = episodes.filter { $0.podcastID == podcast.id && !$0.played }
         guard !unplayed.isEmpty else { return }
+        logger.notice("Mark all played for podcast: \(podcast.id.uuidString, privacy: .public)")
         for episode in unplayed {
             archiveWithoutSaving(episode, played: true)
         }
@@ -764,10 +861,10 @@ enum EpisodeList: String {
     }
 
     func refreshAccentColor() {
-        let lastPlayed = episodes
+        let episode = current ?? episodes
             .filter { $0.lastActivity != nil }
             .max { ($0.lastActivity ?? .distantPast) < ($1.lastActivity ?? .distantPast) }
-        guard let episode = current ?? lastPlayed,
+        guard let episode,
               let rawURL = podcast(for: episode)?.artworkURL,
               let url = URL(string: rawURL) else {
             accentArtworkTask?.cancel()
@@ -837,7 +934,9 @@ enum EpisodeList: String {
         persist()
     }
     private func assignOrder(_ episodes: [Episode]) {
-        for (index, episode) in episodes.enumerated() { episode.queueOrder = index }
+        for (index, episode) in episodes.enumerated() where episode.queueOrder != index {
+            episode.queueOrder = index
+        }
     }
     private func episodeLimit(_ podcast: Podcast) -> Int {
         podcast.episodeLimit < 0 ? defaults.integer(forKey: "retention.limit") : podcast.episodeLimit
@@ -850,7 +949,8 @@ enum EpisodeList: String {
             if context.hasChanges { persist() }
             return
         }
-        let grouped = Dictionary(grouping: episodes, by: \.podcastID)
+        let active = episodes.lazy.filter { $0.placement == .inbox || $0.placement == .queued }
+        let grouped = Dictionary(grouping: active, by: \.podcastID)
         for podcast in podcasts {
             guard hasRetention(podcast) else { continue }
             let rows = grouped[podcast.id] ?? []
@@ -864,6 +964,20 @@ enum EpisodeList: String {
     func settingsChanged() {
         persist()
         enforceRetention()
+    }
+    /// Saves the filters and archives matching Inbox episodes. Queue, Someday and Now Playing are left alone.
+    func setAutoArchiveFilters(_ filters: [AutoArchiveFilter], for podcast: Podcast) {
+        guard podcast.autoArchiveFilters != filters else { return }
+        podcast.autoArchiveFilters = filters
+        let matches = episodes.filter {
+            $0.podcastID == podcast.id && $0.placement == .inbox
+                && EpisodeRules.matchesAutoArchiveFilter($0.title, filters: filters)
+        }
+        for episode in matches { archiveWithoutSaving(episode) }
+        persist()
+        AppLog.feeds.notice("Auto-archive filters for \(podcast.id.uuidString, privacy: .public): \(filters.count) filters, archived \(matches.count)")
+        listeningStats.recordAutoArchived(matches.count)
+        if !matches.isEmpty { refreshAccentColor() }
     }
     func setAutomaticDownloadAnalysisOverride(_ enabled: Bool?, for podcast: Podcast) {
         let previous = podcast.automaticDownloadAnalysisOverride
