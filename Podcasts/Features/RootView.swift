@@ -244,30 +244,11 @@ struct InboxView: View {
     }
 
     private func inboxRow(_ episode: Episode) -> some View {
-        HStack(spacing: 8) {
-            Button { selectedEpisode = episode } label: {
-                EpisodeRow(episode: episode, artworkSurface: .inbox, style: .inbox,
-                           publishDateStyle: groupInboxByDate ? .inbox : .standard)
-            }
-            .buttonStyle(.plain)
-            Button {
-                if episode.localFilename != nil { store.play(episode) }
-                else { store.download(episode) }
-            } label: {
-                InboxEpisodeActionGlyph(
-                    isDownloaded: episode.localFilename != nil,
-                    isDownloading: episode.downloadState == "Downloading",
-                    progress: episode.downloadProgress
-                )
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.tint)
-            .accessibilityLabel(
-                episode.localFilename != nil ? "Play episode" :
-                    episode.downloadState == "Downloading" ? "Downloading episode" : "Download episode"
-            )
-            .disabled(episode.localFilename == nil && episode.downloadState == "Downloading")
+        Button { selectedEpisode = episode } label: {
+            EpisodeRow(episode: episode, artworkSurface: .inbox, style: .inbox,
+                       publishDateStyle: groupInboxByDate ? .inbox : .standard)
         }
+        .buttonStyle(.plain)
         .contextMenu { EpisodeActions(episode: episode, inbox: true, onGoToPodcast: { selectedPodcast = $0 }) }
         .modifier(EpisodeSwipeActions(episode: episode, section: .inbox, inbox: true,
                                       onGoToPodcast: { selectedPodcast = $0 }))
@@ -395,40 +376,10 @@ private struct PlaybackToolbarButton: View {
     }
 }
 
-private struct InboxEpisodeActionGlyph: View {
-    let isDownloaded: Bool
-    let isDownloading: Bool
-    let progress: Double
-
-    private var fraction: CGFloat {
-        if isDownloaded { return 1 }
-        guard isDownloading, progress.isFinite else { return 0 }
-        return CGFloat(min(max(progress, 0), 1))
-    }
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(style: StrokeStyle(lineWidth: 2))
-                .foregroundStyle(.tint.opacity(isDownloading ? 0.25 : 1))
-            Circle()
-                .trim(from: 0, to: fraction)
-                .stroke(style: StrokeStyle(lineWidth: 2, lineCap: fraction == 1 ? .butt : .round))
-                .foregroundStyle(.tint)
-                .rotationEffect(.degrees(-90))
-            Image(systemName: isDownloaded ? "play.fill" : "arrow.down")
-                .font(.system(size: 15, weight: isDownloaded ? .light : .black))
-                .foregroundStyle(.tint)
-        }
-        .frame(width: 24, height: 24)
-        .frame(width: 44, height: 44)
-        .animation(.linear(duration: 0.2), value: fraction)
-    }
-}
-
 private extension View {
     func episodeListRow(currentEpisode: Episode? = nil) -> some View {
         listRowSeparator(.hidden)
+            .episodeRowInsets()
             .listRowBackground(EpisodeListRowBackground(currentEpisode: currentEpisode))
     }
 }

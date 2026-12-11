@@ -23,43 +23,50 @@ struct EpisodeRow: View {
         let podcast = store.podcast(for: episode)
         HStack(spacing: 12) {
             if showsArtwork { EpisodeArtwork(episode: episode, surface: artworkSurface, size: 56) }
-            VStack(alignment: .leading, spacing: 4) {
-                if style == .compact {
-                    Text(episode.title).font(rowFont(headlineFontSize, weight: .semibold)).lineLimit(2, reservesSpace: true).truncationMode(.tail)
-                    Text(TimeText.remaining(episode)).font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
-                    Text(podcast?.title ?? "Podcast").font(rowFont(captionFontSize)).foregroundStyle(.secondary).lineLimit(1)
-                } else {
-                    if showsPodcastName {
-                        Text(podcast?.title ?? "Podcast").font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
+            ZStack {
+                if style != .compact {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: "Ag").font(rowFont(subheadlineFontSize))
+                        Text(verbatim: "Ag").font(rowFont(headlineFontSize, weight: .bold))
+                            .lineLimit(2, reservesSpace: true)
+                        Text(verbatim: "Ag").font(rowFont(subheadlineFontSize))
                     }
-                    Text(episode.title).font(rowFont(headlineFontSize, weight: .bold)).lineLimit(2, reservesSpace: true).truncationMode(.tail)
-                    HStack(spacing: 0) {
-                        Text(metadata).lineLimit(1)
-                        if style == .inbox {
-                            Text(" • ").accessibilityHidden(true)
-                            Image(systemName: episode.localFilename == nil ? "cloud" : "iphone")
-                                .accessibilityLabel(episode.localFilename == nil ? Text("Not downloaded") : Text("Downloaded"))
-                        }
-                    }
-                    .font(rowFont(subheadlineFontSize))
-                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .hidden()
+                    .accessibilityHidden(true)
                 }
-                if style == .compact &&
-                    (episode.downloadState == "Downloading" || episode.localFilename != nil || episode.placement == .history) {
-                    HStack {
-                        if episode.downloadState == "Downloading" {
-                            ProgressView(value: episode.downloadProgress).accessibilityLabel("Downloading")
-                        } else if episode.localFilename != nil {
-                            Label("Downloaded", systemImage: "arrow.down.circle.fill").font(rowFont(caption2FontSize)).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    if style == .compact {
+                        Text(episode.title).font(rowFont(headlineFontSize, weight: .semibold)).lineLimit(2, reservesSpace: true).truncationMode(.tail)
+                        Text(TimeText.remaining(episode)).font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(podcast?.title ?? "Podcast").font(rowFont(captionFontSize)).foregroundStyle(.secondary).lineLimit(1)
+                    } else {
+                        if showsPodcastName {
+                            Text(podcast?.title ?? "Podcast").font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
                         }
-                        if episode.placement == .history {
-                            Text(episode.played ? "Played" : "Archived").font(rowFont(captionFontSize)).foregroundStyle(.secondary)
-                        }
+                        Text(episode.title).font(rowFont(headlineFontSize, weight: .bold)).lineLimit(2).truncationMode(.tail)
+                        Text(metadata)
+                            .font(rowFont(subheadlineFontSize))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
-                    .lineLimit(1)
+                    if style == .compact &&
+                        (episode.downloadState == "Downloading" || episode.localFilename != nil || episode.placement == .history) {
+                        HStack {
+                            if episode.downloadState == "Downloading" {
+                                ProgressView(value: episode.downloadProgress).accessibilityLabel("Downloading")
+                            } else if episode.localFilename != nil {
+                                Label("Downloaded", systemImage: "arrow.down.circle.fill").font(rowFont(caption2FontSize)).foregroundStyle(.secondary)
+                            }
+                            if episode.placement == .history {
+                                Text(episode.played ? "Played" : "Archived").font(rowFont(captionFontSize)).foregroundStyle(.secondary)
+                            }
+                        }
+                        .lineLimit(1)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .contentShape(Rectangle())
     }
@@ -88,6 +95,12 @@ struct EpisodeRow: View {
         case .queue:
             EpisodePublishDate.recentWeek(for: episode.published)
         }
+    }
+}
+
+extension View {
+    func episodeRowInsets() -> some View {
+        listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
     }
 }
 
@@ -230,7 +243,7 @@ enum EpisodeAction: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: LocalizedStringKey {
         switch self {
-        case .goToPodcast: "Go to Podcast"
+        case .goToPodcast: "Podcast"
         case .download: "Download"
         case .play: "Play"
         case .playNext: "Play Next"
@@ -240,14 +253,11 @@ enum EpisodeAction: String, CaseIterable, Identifiable {
         case .moveToSomeday: "Move to Someday"
         case .markUnplayed: "Mark as Unplayed"
         case .markPlayed: "Mark as Played"
-        case .generateChapters: "Generate or Regenerate Chapters"
+        case .generateChapters: "Generate Chapters"
         }
     }
 
     func title(for episode: Episode) -> LocalizedStringKey {
-        if self == .generateChapters {
-            return episode.chapters.isEmpty ? "Generate Chapters" : "Regenerate Chapters"
-        }
         return title
     }
 
@@ -323,16 +333,59 @@ struct EpisodeActions: View {
     var inbox: Bool = false
     var onGoToPodcast: ((Podcast) -> Void)?
 
+    private var contextActions: [EpisodeAction?] {
+        if inbox || episode.placement == .inbox {
+            return [
+                .goToPodcast, nil,
+                .download, .play, .playNext, .playLast, nil,
+                .moveToSomeday, nil,
+                .markPlayed, .archive, nil,
+                .generateChapters
+            ]
+        }
+        if episode.placement == .queued || episode.placement == .current {
+            return [
+                .goToPodcast, nil,
+                .play, .playNext, .playLast, nil,
+                .moveToInbox, .moveToSomeday, nil,
+                .markPlayed, .archive, nil,
+                .generateChapters
+            ]
+        }
+        if episode.placement == .someday {
+            return [
+                .goToPodcast, nil,
+                .play, .playNext, .playLast, nil,
+                .moveToInbox, nil,
+                .markPlayed, .archive, nil,
+                .generateChapters
+            ]
+        }
+        if episode.placement == .history {
+            return [
+                .play, .playNext, .playLast, nil,
+                .moveToInbox, .moveToSomeday, nil,
+                .markUnplayed, .archive, nil,
+                .generateChapters
+            ]
+        }
+        return EpisodeAction.allCases.map(Optional.some)
+    }
+
     var body: some View {
-        ForEach(EpisodeAction.allCases) { action in
-            if action.isVisible(for: episode, inbox: inbox,
-                                canGoToPodcast: onGoToPodcast != nil && store.podcast(for: episode) != nil) {
-                Button {
-                    action.perform(episode, store: store, inbox: inbox, onGoToPodcast: onGoToPodcast)
-                } label: {
-                    Label(action.title(for: episode), systemImage: action.systemImage)
+        ForEach(Array(contextActions.enumerated()), id: \.offset) { _, action in
+            if let action {
+                if action.isVisible(for: episode, inbox: inbox,
+                                    canGoToPodcast: onGoToPodcast != nil && store.podcast(for: episode) != nil) {
+                    Button {
+                        action.perform(episode, store: store, inbox: inbox, onGoToPodcast: onGoToPodcast)
+                    } label: {
+                        Label(action.title(for: episode), systemImage: action.systemImage)
+                    }
+                    .disabled(!action.isEnabled(for: episode))
                 }
-                .disabled(!action.isEnabled(for: episode))
+            } else {
+                Divider()
             }
         }
     }

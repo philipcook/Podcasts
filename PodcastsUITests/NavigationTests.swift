@@ -177,6 +177,30 @@ import XCTest
         assertRow(3, duration: "30m • 4 MB")
     }
 
+    func testInboxRowsHaveEqualHeightAndCenteredContent() {
+        let app = XCUIApplication()
+        app.launchArguments = ["UI_TESTING"]
+        app.launchEnvironment["UI_TEST_ROW_HEIGHTS"] = "1"
+        app.launch()
+        app.tabBars.buttons["Inbox"].tap()
+
+        let shortRow = app.cells.containing(.staticText, identifier: "Episode 3").firstMatch
+        let longTitle = "A very long episode title that wraps across two lines to check the height and alignment of episode rows"
+        let longRow = app.cells.containing(.staticText, identifier: longTitle).firstMatch
+        XCTAssertTrue(shortRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(longRow.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(longRow.staticTexts[longTitle].frame.height, shortRow.staticTexts["Episode 3"].frame.height)
+        XCTAssertEqual(shortRow.frame.height, longRow.frame.height, accuracy: 1)
+
+        for row in [shortRow, longRow] {
+            let podcast = row.staticTexts["Example Podcast"]
+            let metadata = row.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "30m")).firstMatch
+            XCTAssertTrue(podcast.exists)
+            XCTAssertTrue(metadata.exists)
+            XCTAssertEqual((podcast.frame.minY + metadata.frame.maxY) / 2, row.frame.midY, accuracy: 2)
+        }
+    }
+
     func testPodcastEpisodeRowsUseQueueLayout() {
         let app = launch()
         app.tabBars.buttons["Library"].tap()
@@ -205,7 +229,7 @@ import XCTest
         let episode = app.staticTexts["Episode 2"].firstMatch
         XCTAssertTrue(episode.waitForExistence(timeout: 10))
         episode.press(forDuration: 1.2)
-        for action in ["Play", "Play Next", "Play Last", "Archive", "Move to Inbox", "Move to Someday", "Mark as Played", "Generate Chapters"] {
+        for action in ["Podcast", "Play", "Play Next", "Play Last", "Archive", "Move to Inbox", "Move to Someday", "Mark as Played", "Generate Chapters"] {
             XCTAssertTrue(app.buttons[action].firstMatch.exists, "Missing \(action)")
         }
 
@@ -325,8 +349,8 @@ import XCTest
             let saved = app.staticTexts[title].firstMatch
             XCTAssertTrue(saved.waitForExistence(timeout: 5))
             saved.press(forDuration: 1.2)
-            for action in ["Go to Podcast", "Play", "Play Next", "Play Last", "Archive",
-                           "Move to Inbox", "Move to Someday", "Mark as Played", "Generate Chapters"] {
+            for action in ["Podcast", "Play", "Play Next", "Play Last", "Archive",
+                           "Move to Inbox", "Mark as Played", "Generate Chapters"] {
                 XCTAssertTrue(app.buttons[action].firstMatch.exists, "Missing \(action)")
             }
             XCTAssertFalse(app.buttons["Download"].exists)
@@ -449,6 +473,10 @@ import XCTest
         let episode = app.staticTexts["Episode 4"].firstMatch
         XCTAssertTrue(episode.waitForExistence(timeout: 5))
         episode.press(forDuration: 1.2)
+        for action in ["Play", "Play Next", "Play Last", "Archive",
+                       "Move to Inbox", "Move to Someday", "Mark as Unplayed", "Generate Chapters"] {
+            XCTAssertTrue(app.buttons[action].firstMatch.exists, "Missing \(action)")
+        }
         XCTAssertTrue(app.buttons["Mark as Unplayed"].firstMatch.exists)
         XCTAssertFalse(app.buttons["Mark as Played"].exists)
         app.buttons["Mark as Unplayed"].tap()
@@ -502,8 +530,8 @@ import XCTest
             XCTAssertTrue(episode.waitForExistence(timeout: 5))
             episode.press(forDuration: 1.2)
 
-            let action = app.buttons["Go to Podcast"].firstMatch
-            XCTAssertTrue(action.waitForExistence(timeout: 5), "Missing Go to Podcast for \(title)")
+            let action = app.buttons["Podcast"].firstMatch
+            XCTAssertTrue(action.waitForExistence(timeout: 5), "Missing Podcast for \(title)")
             action.tap()
 
             let podcast = app.navigationBars["Example Podcast"]

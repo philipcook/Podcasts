@@ -226,18 +226,23 @@ import UserNotifications
         store.context.insert(podcast)
         store.podcasts.append(podcast)
         let longShowNotes = ProcessInfo.processInfo.environment["UI_TEST_LONG_SHOW_NOTES"] == "1"
+        let rowHeights = ProcessInfo.processInfo.environment["UI_TEST_ROW_HEIGHTS"] == "1"
         for index in 0..<4 {
             let notes = longShowNotes
                 ? (1...20).map { "<p>Show notes paragraph \($0): \(String(repeating: "A longer description of this episode. ", count: 6))</p>" }.joined()
                     + "<p>End of show notes.</p>"
                 : "<p>Episode show notes.</p>"
-            let episode = Episode(podcastID: podcast.id, identity: "fixture-\(index)", title: "Episode \(index + 1)",
+            let title = rowHeights && index == 3
+                ? "A very long episode title that wraps across two lines to check the height and alignment of episode rows"
+                : "Episode \(index + 1)"
+            let episode = Episode(podcastID: podcast.id, identity: "fixture-\(index)", title: title,
                                   enclosureURL: "https://example.com/\(index).mp3", published: Date(timeIntervalSince1970: Double(index) * 86400),
                                   duration: 1800, notes: notes)
             episode.fileSize = 4_000_000
             episode.placement = index == 0 ? .current : index == 1 ? .queued : index == 2 ? .inbox : .history
+            if rowHeights && index == 3 { episode.placement = .inbox }
             if index == 0 { episode.progress = 720 }
-            episode.played = index == 3
+            episode.played = index == 3 && !rowHeights
             store.context.insert(episode)
             store.episodes.append(episode)
         }

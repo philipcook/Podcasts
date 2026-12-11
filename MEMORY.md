@@ -32,7 +32,7 @@ This file records durable repository-specific architecture and workflow facts fo
 
 - Queue and Inbox rows use a compact three-line structure: podcast name, bold episode title, then publish date and remaining length. Queue's current-episode row uses the playback-progress fill; Inbox row padding is deliberately compact.
 - Long-pressing an Inbox or Queue episode provides **Go to Podcast** and opens the existing podcast detail destination. Keep this wiring intact when changing `RootView.swift`.
-- Inbox episode rows show a trailing download/play glyph. Downloaded episodes show play; undownloaded episodes show download; tapping a download animates progress from 12 o'clock clockwise around the glyph. Episode-row download text and controls are not displayed in Queue.
+- Inbox episode rows open episode details; download and playback actions remain available through episode actions. Episode-row download text and controls are not displayed in Queue.
 - The Library is a three-column artwork grid. The podcast detail page has large centred artwork, bold podcast name, publisher, collapsed expandable description, All/Unplayed/Played filtering, and an episode search field.
 - Long-pressing or using the refresh accessibility action on podcast artwork in the detail page forces artwork refresh. Missing artwork must be handled without disrupting the detail view or feed refresh.
 - The app derives a runtime accent colour from the currently or most recently played podcast artwork. The exact extraction may be service/infrastructure work, but `AppStore.accentColor` is the shared UI tint source.

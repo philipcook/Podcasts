@@ -109,6 +109,7 @@ struct PodcastDetail: View {
                     .modifier(EpisodeSwipeActions(episode: episode, section: .library,
                                                   inbox: episode.placement == .inbox))
                     .listRowSeparator(.hidden)
+                    .episodeRowInsets()
                 }
             }
         }
@@ -234,10 +235,10 @@ struct PodcastSettings: View {
                     ForEach(Inactivity.allCases) { Text($0.label).tag($0.rawValue) }
                 }.onChange(of: podcast.inactiveDays) { store.settingsChanged() }
                 Picker("Episode Limit", selection: $podcast.episodeLimit) {
+                    Text("Use App Default").tag(-1)
                     Text("No Limit").tag(0)
                     Text("1 most recent").tag(1)
                     Text("2 most recent").tag(2)
-                    Text("Use App Default").tag(-1)
                     ForEach([5, 10, 20], id: \.self) { Text("\($0) most recent").tag($0) }
                 }.onChange(of: podcast.episodeLimit) { store.settingsChanged() }
             } footer: {
