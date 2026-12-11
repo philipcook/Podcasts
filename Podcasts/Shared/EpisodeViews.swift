@@ -753,6 +753,23 @@ struct ChapterPlaybackState {
     }
 }
 
+struct ChapterPlaybackRows: View {
+    @Environment(AppStore.self) private var store
+    let episode: Episode
+    let chapters: [ChapterGroup]
+    var replayOnTitleTap = false
+
+    var body: some View {
+        let position = store.current?.id == episode.id && store.playback.canUseTimeline(for: episode)
+            ? store.playback.position : nil
+        let state = ChapterPlaybackState(chapters: chapters, position: position)
+        ForEach(chapters) { chapter in
+            ChapterSelectionRow(episode: episode, chapter: chapter, replayOnTitleTap: replayOnTitleTap,
+                                playbackState: state)
+        }
+    }
+}
+
 struct ChapterSelectionRow: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
@@ -881,9 +898,6 @@ struct EpisodeDetail: View {
                 }
                 if !episode.chapters.isEmpty {
                     let chapters = ChapterGroup.groups(for: episode.chapters)
-                    let position = store.current?.id == episode.id && store.playback.canUseTimeline(for: episode)
-                        ? store.playback.position : nil
-                    let playbackState = ChapterPlaybackState(chapters: chapters, position: position)
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             Text("Chapters").font(.headline)
@@ -892,9 +906,7 @@ struct EpisodeDetail: View {
                                 ChaptersView(episode: episode)
                             }.font(.subheadline)
                         }
-                        ForEach(chapters) { chapter in
-                            ChapterSelectionRow(episode: episode, chapter: chapter, playbackState: playbackState)
-                        }
+                        ChapterPlaybackRows(episode: episode, chapters: chapters)
                         if episode.analysisMediaID == nil || episode.savedTranscriptMediaID != episode.analysisMediaID ||
                             episode.savedTranscript.isEmpty {
                             Text("A matching transcript is required to exclude editorial chapters.")

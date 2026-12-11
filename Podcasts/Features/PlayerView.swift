@@ -208,9 +208,6 @@ struct ChaptersView: View {
 
     var body: some View {
         let chapters = ChapterGroup.groups(for: episode.chapters)
-        let position = store.current?.id == episode.id && store.playback.canUseTimeline(for: episode)
-            ? store.playback.position : nil
-        let playbackState = ChapterPlaybackState(chapters: chapters, position: position)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if episode.chapters.isEmpty || episode.pendingGeneration || episode.analysisError != nil {
@@ -220,10 +217,7 @@ struct ChaptersView: View {
                     Text("These chapters do not match the current audio. Play the analyzed download or generate chapters for this version before seeking.")
                         .font(.footnote).foregroundStyle(.orange)
                 }
-                ForEach(chapters) { chapter in
-                    ChapterSelectionRow(episode: episode, chapter: chapter, replayOnTitleTap: true,
-                                        playbackState: playbackState)
-                }
+                ChapterPlaybackRows(episode: episode, chapters: chapters, replayOnTitleTap: true)
                 if !episode.chapters.isEmpty && (episode.analysisMediaID == nil ||
                     episode.savedTranscriptMediaID != episode.analysisMediaID || episode.savedTranscript.isEmpty) {
                     Text("A matching transcript is required to exclude editorial chapters.")
@@ -241,7 +235,20 @@ struct ChaptersView: View {
 struct TranscriptView: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
-    static func paragraphs(from transcript: [TranscriptSegment]) -> [TranscriptSegment] {
+    @State private var presentation: (Input, Presentation)? = nil
+
+    private struct Input: Equatable {
+        let episodeID: UUID
+        let mediaID: String?
+        let segments: [TranscriptSegment]
+    }
+
+    struct Presentation: Sendable {
+        let paragraphs: [TranscriptSegment]
+        let copyText: String
+    }
+
+    nonisolated static func paragraphs(from transcript: [TranscriptSegment]) -> [TranscriptSegment] {
         return stride(from: 0, to: transcript.count, by: 30).map { index in
             let pieces = transcript[index..<min(index + 30, transcript.count)]
             return TranscriptSegment(id: index, start: pieces[pieces.startIndex].start,
@@ -249,10 +256,21 @@ struct TranscriptView: View {
                                      text: pieces.map(\.text).joined(separator: " "))
         }
     }
+
+    @concurrent nonisolated static func prepare(_ segments: [TranscriptSegment]) async -> Presentation {
+        let paragraphs = Self.paragraphs(from: segments)
+        let copyText = paragraphs.map { "\(TimeText.clock($0.start))\n\($0.text)" }.joined(separator: "\n\n")
+        return Presentation(paragraphs: paragraphs, copyText: copyText)
+    }
+
     var body: some View {
-        let paragraphs = Self.paragraphs(from: episode.savedTranscript)
+        let input = Input(episodeID: episode.id, mediaID: episode.savedTranscriptMediaID, segments: episode.savedTranscript)
+        let content = presentation.flatMap { $0.0 == input ? $0.1 : nil }
+        let paragraphs = content?.paragraphs ?? []
+        let canSeek = store.playback.canSeekTranscript(for: episode)
         List {
-            if paragraphs.isEmpty { AnalysisStatus(episode: episode) }
+            if input.segments.isEmpty { AnalysisStatus(episode: episode) }
+            else if content == nil { ProgressView() }
             ForEach(paragraphs) { segment in
                 Button {
                     if store.playback.canSeekTranscript(for: episode) { store.playback.seek(segment.start) }
@@ -261,16 +279,20 @@ struct TranscriptView: View {
                         Text(TimeText.clock(segment.start)).font(.caption.monospacedDigit()).foregroundStyle(.tint)
                         Text(segment.text).foregroundStyle(.primary).textSelection(.enabled)
                     }
-                }.buttonStyle(.plain).disabled(!store.playback.canSeekTranscript(for: episode))
+                }.buttonStyle(.plain).disabled(!canSeek)
             }
+        }
+        .task(id: input) {
+            let prepared = await Self.prepare(input.segments)
+            guard !Task.isCancelled else { return }
+            presentation = (input, prepared)
         }
         .navigationTitle("Transcript")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button("Copy Transcript", systemImage: "doc.on.doc") {
-                    UIPasteboard.general.string = paragraphs
-                        .map { "\(TimeText.clock($0.start))\n\($0.text)" }
-                        .joined(separator: "\n\n")
+                    guard let content else { return }
+                    UIPasteboard.general.string = content.copyText
                 }
                 .labelStyle(.iconOnly)
                 .disabled(paragraphs.isEmpty)

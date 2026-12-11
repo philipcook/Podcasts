@@ -140,6 +140,15 @@ struct TranscriptChunk: Sendable {
 }
 
 enum ChapterValidation {
+    @concurrent static func prepare(_ speech: [TranscriptSegment], show: String,
+                                    duration: Double) async throws -> (EpisodeBookends, [TranscriptChunk]) {
+        try Task.checkCancellation()
+        let bookends = EpisodeBookends(speech: speech, show: show, duration: duration)
+        let chunks = try chunks(speech)
+        try Task.checkCancellation()
+        return (bookends, chunks)
+    }
+
     enum InvalidOutput: LocalizedError {
         case noChapters
         case invalidBoundaries
@@ -299,6 +308,13 @@ enum ChapterValidation {
             }
             result.append(chapter)
         }
+        return result
+    }
+
+    @concurrent static func reconcileForPublication(_ chapters: [Chapter]) async throws -> [Chapter] {
+        try Task.checkCancellation()
+        let result = try reconcile(chapters)
+        try Task.checkCancellation()
         return result
     }
 }
@@ -761,8 +777,8 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
         }
         try engine.checkLanguage(podcast.language)
         guard let duration = episode.duration else { throw AppFailure.message("Audio duration is unavailable.") }
-        let bookends = EpisodeBookends(speech: speech, show: podcast.title, duration: duration)
-        let chunks = try ChapterValidation.chunks(speech)
+        let (bookends, chunks) = try await ChapterValidation.prepare(speech, show: podcast.title, duration: duration)
+        try checkCurrentJob(episode, mediaID: mediaID)
         guard (0...chunks.count).contains(episode.completedChunks) else {
             episode.workingChapters = []
             episode.completedChunks = 0
@@ -800,12 +816,21 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
             episode.completedChunks = index + 1
             try store.save()
         }
-        try publish(episode, mediaID: mediaID, preserveChoices: retryingUnclassified, store: store)
+        let reconciled = try await ChapterValidation.reconcileForPublication(episode.workingChapters)
+        try checkCurrentJob(episode, mediaID: mediaID)
+        try publish(reconciled, for: episode, mediaID: mediaID, preserveChoices: retryingUnclassified, store: store)
     }
 
-    private func publish(_ episode: Episode, mediaID: String, preserveChoices: Bool,
+    private func checkCurrentJob(_ episode: Episode, mediaID: String) throws {
+        try Task.checkCancellation()
+        guard activeID == episode.id, episode.pendingGeneration, episode.localFilename == mediaID else {
+            throw CancellationError()
+        }
+    }
+
+    private func publish(_ reconciled: [Chapter], for episode: Episode, mediaID: String, preserveChoices: Bool,
                          store: AppStore) throws {
-        var chapters = store.applyingChapterDefaults(to: try ChapterValidation.reconcile(episode.workingChapters), podcastID: episode.podcastID)
+        var chapters = store.applyingChapterDefaults(to: reconciled, podcastID: episode.podcastID)
         let previousChapters = episode.chapters
         let previousMediaID = episode.analysisMediaID
         let previousPrompt = episode.analysisPrompt

@@ -549,6 +549,30 @@ private actor RefreshLoader {
         XCTAssertEqual(oneSection.upNext, lists.upNext)
     }
 
+    func testCarPlayQueueProgressChangesSubtitleWithoutInvalidatingRows() throws {
+        let store = try store()
+        try UITestFixtures.seed(store)
+        let current = try XCTUnwrap(store.current)
+        current.duration = 180
+        current.progress = 0
+        for episode in store.queue { episode.duration = 120 }
+        let invalidated = expectation(description: "Progress does not invalidate CarPlay list rows")
+        invalidated.isInverted = true
+        let lists = withObservationTracking {
+            CarPlayEpisodeLists(store: store, playing: true, itemLimit: 10, sectionLimit: 2)
+        } onChange: {
+            invalidated.fulfill()
+        }
+
+        let before = lists.queueWithPlaybackState(store: store)
+        current.progress = 61
+        let after = lists.queueWithPlaybackState(store: store)
+        XCTAssertNotNil(before.last?.subtitle)
+        XCTAssertNotEqual(before.last?.subtitle, after.last?.subtitle)
+        XCTAssertEqual(before.map(\.rows), after.map(\.rows))
+        wait(for: [invalidated], timeout: 0.01)
+    }
+
     func testCarPlaySomedayGroupingFollowsPodcastTitleOrder() throws {
         let store = try store()
         let zulu = Podcast(feedURL: "https://example.com/zulu", title: "Zulu", publisher: "Publisher")
@@ -2346,6 +2370,21 @@ final class TranscriptViewTests: XCTestCase {
         XCTAssertTrue(TranscriptView.paragraphs(from: []).isEmpty)
     }
 
+    func testPreparedTranscriptUsesMatchingParagraphsAndCopyTimestamps() async {
+        let original = (0..<31).map {
+            TranscriptSegment(id: $0, start: Double($0 * 2), end: Double($0 * 2 + 1), text: "Word")
+        }
+        let prepared = await TranscriptView.prepare(original)
+        XCTAssertEqual(prepared.paragraphs.map(\.start), [0, 60])
+        XCTAssertTrue(prepared.copyText.hasSuffix("\n\n1:00\nWord"))
+
+        var replacement = original
+        replacement[30].text = "Replaced"
+        let updated = await TranscriptView.prepare(replacement)
+        XCTAssertEqual(updated.paragraphs.last?.text, "Replaced")
+        XCTAssertTrue(updated.copyText.hasSuffix("\n\n1:00\nReplaced"))
+    }
+
     func testParagraphsPreserveSpeechAndTimestampsAcrossSliceBoundaries() {
         for count in [1, 30, 31, 60, 61, 95] {
             let transcript = (0..<count).map {
@@ -2360,6 +2399,49 @@ final class TranscriptViewTests: XCTestCase {
             XCTAssertEqual(paragraphs.map(\.text).joined(separator: " "),
                            transcript.map(\.text).joined(separator: " "))
         }
+    }
+}
+
+final class WidgetPublicationTests: XCTestCase {
+    func testStoppedSnapshotUsesAvailableArtworkAndReplacesPlayingSnapshot() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let artwork = directory.appendingPathComponent("Artwork")
+        try FileManager.default.createDirectory(at: artwork, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("Widget.json")
+        let image = artwork.appendingPathComponent("current.jpg")
+        let obsolete = artwork.appendingPathComponent("obsolete.jpg")
+        try Data([1]).write(to: image)
+        try Data([2]).write(to: obsolete)
+
+        let id = UUID()
+        let nextID = UUID()
+        let item = WidgetSnapshot.Item(id: id, title: "Current", podcastTitle: "Show",
+                                       published: .now, artworkFile: nil, position: 15, duration: 120)
+        let next = WidgetSnapshot.Item(id: nextID, title: "Next", podcastTitle: "Show",
+                                       published: .now, artworkFile: nil, position: 0, duration: 60)
+        let requests = [
+            id: WidgetPublisher.WidgetArtworkRequest(url: image, name: "current.jpg"),
+            nextID: WidgetPublisher.WidgetArtworkRequest(url: obsolete, name: "obsolete.jpg")
+        ]
+        let writer = WidgetPublisher.WidgetFiles()
+        var snapshot = WidgetSnapshot(generated: .now,
+                                      player: .init(episode: item, isCurrent: true, playing: true, advancing: true, speed: 1),
+                                      upNext: [next], upNextCount: 1, rewindSeconds: 30, forwardSeconds: 60, accent: nil)
+        let playing = WidgetPublisher.WidgetFiles.attachArtwork(requests, available: ["current.jpg"], to: snapshot)
+        try await writer.commit(playing, to: url, in: artwork, keeping: ["current.jpg"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: obsolete.path))
+
+        snapshot.player?.playing = false
+        snapshot.player?.advancing = false
+        snapshot.player?.episode.position = 22
+        try writer.commitStopped(snapshot, artwork: requests, to: url, in: artwork)
+        let saved = try JSONDecoder().decode(WidgetSnapshot.self, from: Data(contentsOf: url))
+        XCTAssertEqual(saved.player?.episode.artworkFile, "current.jpg")
+        XCTAssertEqual(saved.player?.episode.position, 22)
+        XCTAssertEqual(saved.player?.advancing, false)
+        XCTAssertEqual(saved.player?.playing, false)
+        XCTAssertNil(saved.upNext.first?.artworkFile)
     }
 }
 
@@ -2410,6 +2492,21 @@ private struct FixtureAnalysisEngine: AnalysisEngine {
 }
 
 @MainActor final class AnalysisPipelineTests: XCTestCase {
+    func testCancelledPreparationDoesNotReturnChunksForPublication() async {
+        let speech = [TranscriptSegment(id: 0, start: 0, end: 1, text: "Fixture speech")]
+        let work = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await ChapterValidation.prepare(speech, show: "Fixture", duration: 1)
+        }
+        do {
+            _ = try await work.value
+            XCTFail("Cancelled preparation returned chapter input")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("Expected cancellation, got \(error)")
+        }
+    }
+
     private func episodeFixture(defaults: UserDefaults = .standard) throws -> (AppStore, Episode) {
         let container = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self),
                                            migrationPlan: LibraryMigration.self,

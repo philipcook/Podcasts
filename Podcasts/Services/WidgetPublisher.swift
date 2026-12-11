@@ -15,12 +15,15 @@ import WidgetKit
     private var observing = false
     private var pending: Task<Void, Never>?
     private var writing: Task<Void, Never>?
+    private var needsWrite = false
+    private var stopped = false
+    private let files = WidgetFiles()
     private var reportedUnavailable = false
 
     init(store: AppStore) { self.store = store }
 
     private var enabled: Bool {
-        guard !Self.disabled, let store, AppDelegate.store === store else { return false }
+        guard !stopped, !Self.disabled, let store, AppDelegate.store === store else { return false }
         return true
     }
 
@@ -40,23 +43,35 @@ import WidgetKit
         observeIfNeeded()
         pending?.cancel()
         pending = nil
-        let previous = writing
+        needsWrite = true
+        guard writing == nil else { return }
         writing = Task { [weak self] in
-            await previous?.value
-            await self?.write()
+            guard let self else { return }
+            defer { self.writing = nil }
+            while self.needsWrite && self.enabled && !Task.isCancelled {
+                self.needsWrite = false
+                await self.write()
+            }
         }
     }
 
     /// Records a paused state synchronously; used when the app is about to terminate.
     func publishStopped() {
-        guard enabled, var snapshot = last, snapshot.player?.isCurrent == true else { return }
-        snapshot.generated = .now
+        guard enabled, let store else { return }
+        stopped = true
+        pending?.cancel()
+        writing?.cancel()
+        guard let directory = WidgetSnapshot.artworkDirectory, let url = WidgetSnapshot.fileURL else { return }
+        let publication = makePublication(store)
+        var snapshot = publication.snapshot
         snapshot.player?.playing = false
         snapshot.player?.advancing = false
-        if let store, let current = store.current {
-            snapshot.player?.episode.position = store.playback.progress(for: current)?.elapsed ?? current.progress
+        do {
+            try files.commitStopped(snapshot, artwork: publication.artwork, to: url, in: directory)
+            WidgetCenter.shared.reloadTimelines(ofKind: WidgetSnapshot.kind)
+        } catch {
+            reportWriteError(error)
         }
-        save(snapshot)
     }
 
     private func observeIfNeeded() {
@@ -93,47 +108,62 @@ import WidgetKit
     }
 
     private func write() async {
-        guard let store, let directory = WidgetSnapshot.artworkDirectory else {
+        guard let store, let directory = WidgetSnapshot.artworkDirectory, let url = WidgetSnapshot.fileURL else {
             if !reportedUnavailable {
                 reportedUnavailable = true
                 AppLog.ui.error("Widget App Group container is unavailable")
             }
             return
         }
-        let featured = ([store.current ?? store.nextPlayableEpisode].compactMap(\.self) + store.queue)
-            .prefix(WidgetSnapshot.upNextLimit + 1)
-        var artwork: [UUID: String] = [:]
-        for podcast in featured.compactMap({ store.podcast(for: $0) }) where artwork[podcast.id] == nil {
-            artwork[podcast.id] = await artworkFile(for: podcast, in: directory)
+        let publication = makePublication(store)
+        var available: Set<String> = []
+        for request in Set(publication.artwork.values) {
+            guard !Task.isCancelled else { return }
+            let file = directory.appendingPathComponent(request.name)
+            if await WidgetFiles.exists(file) {
+                available.insert(request.name)
+            } else if let image = await ArtworkCache.shared.image(for: request.url, pixelSize: 240) {
+                guard !Task.isCancelled else { return }
+                do {
+                    try await WidgetFiles.saveArtwork(image, to: file, in: directory)
+                    available.insert(request.name)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    AppLog.ui.error("Widget artwork write failed: \((error as NSError).code, privacy: .public)")
+                }
+            }
         }
-        guard !Task.isCancelled else { return }
-        let snapshot = makeSnapshot(store, artwork: artwork)
+        guard enabled, !Task.isCancelled else { return }
+        let snapshot = WidgetFiles.attachArtwork(publication.artwork, available: available, to: publication.snapshot)
         if let last, last.rendersSame(as: snapshot) { return }
-        guard save(snapshot) else { return }
-        removeUnusedArtwork(in: directory, keeping: Set(artwork.values))
-        AppLog.ui.notice("Widget updated: player=\(snapshot.player != nil, privacy: .public) playing=\(snapshot.player?.playing ?? false, privacy: .public) upNext=\(snapshot.upNext.count, privacy: .public)")
-    }
-
-    @discardableResult private func save(_ snapshot: WidgetSnapshot) -> Bool {
-        guard let url = WidgetSnapshot.fileURL else { return false }
         do {
-            try JSONEncoder().encode(snapshot).write(to: url, options: [.atomic])
+            try await files.commit(snapshot, to: url, in: directory, keeping: available)
+            guard enabled, !Task.isCancelled else { return }
             last = snapshot
             WidgetCenter.shared.reloadTimelines(ofKind: WidgetSnapshot.kind)
-            return true
+            AppLog.ui.notice("Widget updated: player=\(snapshot.player != nil, privacy: .public) playing=\(snapshot.player?.playing ?? false, privacy: .public) upNext=\(snapshot.upNext.count, privacy: .public)")
         } catch {
-            AppLog.ui.error("Widget snapshot write failed: \((error as NSError).code, privacy: .public)")
-            return false
+            reportWriteError(error)
         }
     }
 
-    private func makeSnapshot(_ store: AppStore, artwork: [UUID: String]) -> WidgetSnapshot {
+    private func reportWriteError(_ error: Error) {
+        AppLog.ui.error("Widget snapshot write failed: \((error as NSError).code, privacy: .public)")
+    }
+
+    private func makePublication(_ store: AppStore) -> (snapshot: WidgetSnapshot, artwork: [UUID: WidgetArtworkRequest]) {
+        var artwork: [UUID: WidgetArtworkRequest] = [:]
         func item(_ episode: Episode, current: Bool = false) -> WidgetSnapshot.Item {
             let progress = store.playback.progress(for: episode)
             let duration = progress.map(\.duration).flatMap { $0 > 0 ? $0 : nil } ?? episode.duration
+            let podcast = store.podcast(for: episode)
+            if let podcast, let raw = podcast.artworkURL, let url = URL(string: raw) {
+                artwork[episode.id] = WidgetArtworkRequest(url: url, name: "\(podcast.id.uuidString)-\(Self.stableHash(raw)).jpg")
+            }
             return WidgetSnapshot.Item(id: episode.id, title: current ? store.playback.displayTitle(for: episode) : episode.title,
-                                       podcastTitle: store.podcast(for: episode)?.title ?? "",
-                                       published: episode.published, artworkFile: artwork[episode.podcastID],
+                                       podcastTitle: podcast?.title ?? "",
+                                       published: episode.published, artworkFile: nil,
                                        position: progress?.elapsed ?? episode.progress, duration: duration)
         }
         let current = store.current
@@ -145,39 +175,101 @@ import WidgetKit
                                   advancing: current != nil && playback.playing && !playback.isStarting,
                                   speed: playback.effectiveSpeed)
         }
-        let upNext = store.queue.filter { $0.id != featured?.id }
+        let queue = store.queue
+        let upNext = queue.lazy.filter { $0.id != featured?.id }.prefix(WidgetSnapshot.upNextLimit)
+        // A featured episode only comes out of Up Next when there is no current episode.
+        let upNextCount = queue.count - (current == nil && featured != nil ? 1 : 0)
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
         let accent = UIColor(store.accentColor).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
             ? [red, green, blue].map(Double.init) : nil
-        return WidgetSnapshot(generated: .now, player: player,
-                              upNext: upNext.prefix(WidgetSnapshot.upNextLimit).map { item($0) },
-                              upNextCount: upNext.count,
-                              rewindSeconds: store.rewindInterval.rawValue,
-                              forwardSeconds: store.forwardInterval.rawValue,
-                              accent: accent)
+        let snapshot = WidgetSnapshot(generated: .now, player: player,
+                                      upNext: upNext.map { item($0) },
+                                      upNextCount: upNextCount,
+                                      rewindSeconds: store.rewindInterval.rawValue,
+                                      forwardSeconds: store.forwardInterval.rawValue,
+                                      accent: accent)
+        return (snapshot, artwork)
     }
 
-    private func artworkFile(for podcast: Podcast, in directory: URL) async -> String? {
-        guard let raw = podcast.artworkURL, let url = URL(string: raw) else { return nil }
-        let name = "\(podcast.id.uuidString)-\(Self.stableHash(raw)).jpg"
-        let file = directory.appendingPathComponent(name)
-        if FileManager.default.fileExists(atPath: file.path) { return name }
-        guard let image = await ArtworkCache.shared.image(for: url, pixelSize: 240),
-              let data = image.jpegData(compressionQuality: 0.85) else { return nil }
-        do {
+    struct WidgetArtworkRequest: Hashable, Sendable {
+        let url: URL
+        let name: String
+    }
+
+    struct WidgetFiles: Sendable {
+        private let queue = DispatchQueue(label: "org.philipcook.Podcasts.widget-files", qos: .utility)
+
+        @concurrent static func exists(_ file: URL) async -> Bool {
+            FileManager.default.fileExists(atPath: file.path)
+        }
+
+        @concurrent static func saveArtwork(_ image: UIImage, to file: URL, in directory: URL) async throws {
+            try Task.checkCancellation()
+            guard let data = image.jpegData(compressionQuality: 0.85) else {
+                throw AppFailure.message("Could not encode widget artwork.")
+            }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: file, options: [.atomic])
-            return name
-        } catch {
-            AppLog.ui.error("Widget artwork write failed: \((error as NSError).code, privacy: .public)")
-            return nil
         }
-    }
 
-    private func removeUnusedArtwork(in directory: URL, keeping names: Set<String>) {
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        for name in files where !names.contains(name) {
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        static func attachArtwork(_ requests: [UUID: WidgetArtworkRequest], available: Set<String>,
+                                  to snapshot: WidgetSnapshot) -> WidgetSnapshot {
+            func artwork(for id: UUID) -> String? {
+                guard let name = requests[id]?.name, available.contains(name) else { return nil }
+                return name
+            }
+            var snapshot = snapshot
+            if let id = snapshot.player?.episode.id {
+                snapshot.player?.episode.artworkFile = artwork(for: id)
+            }
+            for index in snapshot.upNext.indices {
+                let id = snapshot.upNext[index].id
+                snapshot.upNext[index].artworkFile = artwork(for: id)
+            }
+            return snapshot
+        }
+
+        func commit(_ snapshot: WidgetSnapshot, to url: URL, in directory: URL, keeping names: Set<String>) async throws {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                queue.async {
+                    do {
+                        try JSONEncoder().encode(snapshot).write(to: url, options: [.atomic])
+                        Self.removeUnusedArtwork(in: directory, keeping: names)
+                        continuation.resume()
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+        }
+
+        // The publisher cancels further work before calling this. The serial queue orders this
+        // write after any already-submitted commit, without waiting for artwork downloads.
+        func commitStopped(_ snapshot: WidgetSnapshot, artwork: [UUID: WidgetArtworkRequest],
+                           to url: URL, in directory: URL) throws {
+            try queue.sync {
+                let available = Set(artwork.values.map(\.name).filter {
+                    FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+                })
+                let snapshot = Self.attachArtwork(artwork, available: available, to: snapshot)
+                try JSONEncoder().encode(snapshot).write(to: url, options: [.atomic])
+            }
+        }
+
+        private static func removeUnusedArtwork(in directory: URL, keeping names: Set<String>) {
+            do {
+                for name in try FileManager.default.contentsOfDirectory(atPath: directory.path) where !names.contains(name) {
+                    do {
+                        try FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+                    } catch {
+                        AppLog.ui.error("Widget artwork removal failed: \((error as NSError).code, privacy: .public)")
+                    }
+                }
+            } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+                // Artwork directory is absent until the first successful artwork download.
+            } catch {
+                AppLog.ui.error("Widget artwork listing failed: \((error as NSError).code, privacy: .public)")
+            }
         }
     }
 

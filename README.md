@@ -308,6 +308,11 @@ physical iPhone with Apple Intelligence enabled:
 
 Physical-device AI quality and system-managed background behavior require separate device validation.
 
+For performance comparisons, use the same large fixture library and long transcript in both
+Release builds. In Instruments, compare main-thread work and hitches during cold launch, playback
+with CarPlay connected, opening Chapters or Transcript, chapter preparation, and widget updates.
+Use a fixture device or isolated data, not a personal library.
+
 With a CarPlay-enabled build, verify cold launch with the phone locked after first unlock,
 one-tap playback, queue changes in both directions, offline downloaded playback, and an
 unavailable stream. Check narrow and wide displays, touch and rotary input, and reconnection
