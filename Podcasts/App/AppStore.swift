@@ -42,7 +42,7 @@ enum EpisodeList: String {
         guard pathMonitor == nil else { return }
         let monitor = NWPathMonitor()
         pathMonitor = monitor
-        monitor.pathUpdateHandler = { [weak self] path in
+        monitor.pathUpdateHandler = { @Sendable [weak self] path in
             let available = path.status == .satisfied
             let mobile = path.usesInterfaceType(.cellular)
             Task { @MainActor in

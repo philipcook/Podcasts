@@ -154,24 +154,31 @@ import UserNotifications
 @MainActor enum BackgroundWork {
     static let refreshID = "org.philipcook.Podcasts.refresh"
     static let analysisID = "org.philipcook.Podcasts.analysis"
+    /// BGTask is thread-safe for completion and expiration but not annotated Sendable.
+    private struct TaskHandle: @unchecked Sendable { let task: BGTask }
+
+    // BGTaskScheduler invokes launch and expiration handlers on a background queue,
+    // so they must not be main-actor isolated.
     static func register() {
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: refreshID, using: nil) { task in
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: refreshID, using: nil) { @Sendable task in
+            let handle = TaskHandle(task: task)
             let work = Task { @MainActor in
-                guard let store = AppDelegate.store else { task.setTaskCompleted(success: false); return }
+                guard let store = AppDelegate.store else { handle.task.setTaskCompleted(success: false); return }
                 await store.refreshFeeds()
-                task.setTaskCompleted(success: !Task.isCancelled)
+                handle.task.setTaskCompleted(success: !Task.isCancelled)
                 schedule()
             }
-            task.expirationHandler = { work.cancel() }
+            task.expirationHandler = { @Sendable in work.cancel() }
         }
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: analysisID, using: nil) { task in
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: analysisID, using: nil) { @Sendable task in
+            let handle = TaskHandle(task: task)
             let work = Task { @MainActor in
-                guard let store = AppDelegate.store else { task.setTaskCompleted(success: false); return }
+                guard let store = AppDelegate.store else { handle.task.setTaskCompleted(success: false); return }
                 await store.analysis.waitForPending()
-                task.setTaskCompleted(success: !Task.isCancelled)
+                handle.task.setTaskCompleted(success: !Task.isCancelled)
                 schedule()
             }
-            task.expirationHandler = {
+            task.expirationHandler = { @Sendable in
                 work.cancel()
                 Task { @MainActor in AppDelegate.store?.analysis.pause() }
             }

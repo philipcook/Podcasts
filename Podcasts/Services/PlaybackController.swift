@@ -70,7 +70,7 @@ import UIKit
                 self.tick(self.timeline.original(time))
             }
         }
-        playbackObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+        playbackObserver = player.observe(\.timeControlStatus, options: [.new]) { @Sendable [weak self] player, _ in
             guard player.timeControlStatus == .playing, let item = player.currentItem else { return }
             Task { @MainActor in
                 guard let self, self.playing, self.player.currentItem === item else { return }
@@ -181,7 +181,8 @@ import UIKit
         statusObserver = nil
         updateSkipBoundaries(for: nil)
         player.replaceCurrentItem(with: item)
-        statusObserver = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+        // AVFoundation can report item status from a background queue.
+        statusObserver = item.observe(\.status, options: [.initial, .new]) { @Sendable [weak self] item, _ in
             if item.status == .failed {
                 let message = item.error?.localizedDescription ?? "The episode audio could not be played."
                 Task { @MainActor in
@@ -620,15 +621,17 @@ import UIKit
         guard let image = await ArtworkCache.shared.image(for: url, pixelSize: 512),
               loadedID == episode.id else { return }
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-        info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        // MediaPlayer renders artwork on its own queue, so the handler must not be main-actor isolated.
+        info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
     private func configureRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
-        center.playCommand.addTarget { [weak self] _ in Task { @MainActor in self?.resume() }; return .success }
-        center.pauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.pause() }; return .success }
-        center.togglePlayPauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.toggle() }; return .success }
-        center.nextTrackCommand.addTarget { [weak self] _ in
+        // MediaPlayer may invoke command handlers off the main thread, so they only hop to the main actor.
+        center.playCommand.addTarget { @Sendable [weak self] _ in Task { @MainActor in self?.resume() }; return .success }
+        center.pauseCommand.addTarget { @Sendable [weak self] _ in Task { @MainActor in self?.pause() }; return .success }
+        center.togglePlayPauseCommand.addTarget { @Sendable [weak self] _ in Task { @MainActor in self?.toggle() }; return .success }
+        center.nextTrackCommand.addTarget { @Sendable [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
                 if self.headphoneControls == .skipBackAndForward { self.skipForward() }
@@ -636,7 +639,7 @@ import UIKit
             }
             return .success
         }
-        center.previousTrackCommand.addTarget { [weak self] _ in
+        center.previousTrackCommand.addTarget { @Sendable [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
                 if self.headphoneControls == .skipBackAndForward { self.skipBackward() }
@@ -645,19 +648,21 @@ import UIKit
             return .success
         }
         refreshRemoteSkipIntervals()
-        center.skipBackwardCommand.addTarget { [weak self] _ in Task { @MainActor in self?.skipBackward() }; return .success }
-        center.skipForwardCommand.addTarget { [weak self] _ in Task { @MainActor in self?.skipForward() }; return .success }
-        center.changePlaybackRateCommand.supportedPlaybackRates = Self.speeds.map { NSNumber(value: $0) }
-        center.changePlaybackRateCommand.addTarget { [weak self] event in
+        center.skipBackwardCommand.addTarget { @Sendable [weak self] _ in Task { @MainActor in self?.skipBackward() }; return .success }
+        center.skipForwardCommand.addTarget { @Sendable [weak self] _ in Task { @MainActor in self?.skipForward() }; return .success }
+        let speeds = Self.speeds
+        center.changePlaybackRateCommand.supportedPlaybackRates = speeds.map { NSNumber(value: $0) }
+        center.changePlaybackRateCommand.addTarget { @Sendable [weak self] event in
             guard let event = event as? MPChangePlaybackRateCommandEvent,
-                  Self.speeds.contains(Double(event.playbackRate)) else { return .commandFailed }
+                  speeds.contains(Double(event.playbackRate)) else { return .commandFailed }
             let rate = Double(event.playbackRate)
             Task { @MainActor in self?.setPlaybackRate(rate) }
             return .success
         }
-        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+        center.changePlaybackPositionCommand.addTarget { @Sendable [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
-            Task { @MainActor in self?.seek(event.positionTime) }
+            let position = event.positionTime
+            Task { @MainActor in self?.seek(position) }
             return .success
         }
         observeRemoteChapterAvailability()
