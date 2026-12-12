@@ -80,7 +80,6 @@ struct PodcastArtworkBackground: View {
     private let episode: Episode?
     private let artworkSize: CGFloat = 320
     @Environment(AppStore.self) private var store
-    @Environment(\.colorScheme) private var colorScheme
     @AppStorage private var style: PodcastBackgroundStyle
     @AppStorage private var episodeArtworkStyle: EpisodeArtworkStyle
     @State private var accentColor = Color(uiColor: .systemBlue)
@@ -137,9 +136,9 @@ struct PodcastArtworkBackground: View {
                             .overlay {
                                 LinearGradient(
                                     stops: [
-                                        .init(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.14), location: 0),
-                                        .init(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.22), location: 0.45),
-                                        .init(color: .black.opacity(colorScheme == .dark ? 0.68 : 0.58), location: 1)
+                                        .init(color: .black.opacity(0.22), location: 0),
+                                        .init(color: .black.opacity(0.30), location: 0.45),
+                                        .init(color: .black.opacity(0.68), location: 1)
                                     ],
                                     startPoint: .top,
                                     endPoint: .bottom
@@ -152,9 +151,9 @@ struct PodcastArtworkBackground: View {
                         .overlay {
                             LinearGradient(
                                 stops: [
-                                    .init(color: .black.opacity(colorScheme == .dark ? 0.24 : 0.20), location: 0),
-                                    .init(color: .black.opacity(colorScheme == .dark ? 0.04 : 0.03), location: 0.48),
-                                    .init(color: .black.opacity(colorScheme == .dark ? 0.46 : 0.36), location: 1)
+                                    .init(color: .black.opacity(0.24), location: 0),
+                                    .init(color: .black.opacity(0.04), location: 0.48),
+                                    .init(color: .black.opacity(0.46), location: 1)
                                 ],
                                 startPoint: .top,
                                 endPoint: .bottom
@@ -166,7 +165,7 @@ struct PodcastArtworkBackground: View {
                                 RadialGradient(
                                     stops: [
                                         .init(color: .clear, location: 0.35),
-                                        .init(color: .black.opacity(colorScheme == .dark ? 0.38 : 0.28), location: 1)
+                                        .init(color: .black.opacity(0.38), location: 1)
                                     ],
                                     center: .center,
                                     startRadius: min(size.width, size.height) * 0.16,
@@ -219,41 +218,37 @@ struct PodcastArtworkBackground: View {
 
 enum ArtworkAccent {
     static func color(from image: UIImage) -> UIColor? {
-        color(from: image, saturation: 0.78, lightBrightness: 0.62, darkBrightness: 0.82)
+        color(from: image, saturation: 0.78, brightness: 0.82)
     }
 
     static func backgroundColor(from image: UIImage) -> UIColor? {
-        color(from: image, saturation: 0.2, lightBrightness: 0.95, darkBrightness: 0.18)
+        color(from: image, saturation: 0.2, brightness: 0.18)
     }
 
     static func gradientBackgroundColor(from image: UIImage) -> UIColor? {
-        color(from: image, saturation: 0.42, lightBrightness: 0.76, darkBrightness: 0.22)
+        color(from: image, saturation: 0.42, brightness: 0.22)
     }
 
     static func relatedBackgroundColor(from color: UIColor) -> UIColor {
-        UIColor { traits in
-            let resolved = color.resolvedColor(with: traits)
-            var hue: CGFloat = 0
-            var saturation: CGFloat = 0
-            var brightness: CGFloat = 0
-            var alpha: CGFloat = 0
-            guard resolved.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha) else {
-                return resolved
-            }
-            return UIColor(
-                hue: (hue + 0.12).truncatingRemainder(dividingBy: 1),
-                saturation: saturation,
-                brightness: brightness,
-                alpha: alpha
-            )
+        var hue: CGFloat = 0
+        var saturation: CGFloat = 0
+        var brightness: CGFloat = 0
+        var alpha: CGFloat = 0
+        guard color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha) else {
+            return color
         }
+        return UIColor(
+            hue: (hue + 0.12).truncatingRemainder(dividingBy: 1),
+            saturation: saturation,
+            brightness: brightness,
+            alpha: alpha
+        )
     }
 
     private static func color(
         from image: UIImage,
         saturation outputSaturation: CGFloat,
-        lightBrightness: CGFloat,
-        darkBrightness: CGFloat
+        brightness outputBrightness: CGFloat
     ) -> UIColor? {
         guard let source = image.cgImage else { return nil }
         let width = 32
@@ -300,13 +295,11 @@ enum ArtworkAccent {
               weights[bucket] > 0 else { return nil }
         let hue = atan2(hueY[bucket], hueX[bucket]) / (2 * .pi)
         let normalizedHue = hue < 0 ? hue + 1 : hue
-        return UIColor { traits in
-            UIColor(
-                hue: normalizedHue,
-                saturation: outputSaturation,
-                brightness: traits.userInterfaceStyle == .dark ? darkBrightness : lightBrightness,
-                alpha: 1
-            )
-        }
+        return UIColor(
+            hue: normalizedHue,
+            saturation: outputSaturation,
+            brightness: outputBrightness,
+            alpha: 1
+        )
     }
 }
