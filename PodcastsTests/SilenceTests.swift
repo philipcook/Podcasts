@@ -38,3 +38,60 @@ final class SilenceTests: XCTestCase {
         }
     }
 }
+
+extension SilenceTests {
+    func testConvertedChapterDoesNotReenterAdvert() throws {
+        let timeline = SilenceTimeline(pauses: [6.2..<8.4], level: .medium)
+        let chapters = [
+            Chapter(id: "ad", title: "Advert", start: 1, end: 10, isAdvertisement: true),
+            Chapter(id: "show", title: "Show", start: 10, end: 90, isAdvertisement: false)
+        ]
+        let target = try XCTUnwrap(EpisodeRules.chapterSkip(at: 1, chapters: chapters, bypassIDs: [])?.target)
+        let time = timeline.playbackTime(target, rounding: .up)
+        XCTAssertEqual(time.value, 4920)
+        let landing = timeline.original(time.seconds)
+        XCTAssertEqual(landing, 10)
+        XCTAssertNil(EpisodeRules.chapterSkip(at: landing, chapters: chapters, bypassIDs: []))
+    }
+
+    func testChapterSeeksAfterHundredsOfCuts() throws {
+        let pauses = (0..<800).map { index -> Range<Double> in
+            let start = Double(index * 5) + 1.02
+            return start..<(start + 1.51)
+        }
+        let timeline = SilenceTimeline(pauses: pauses, level: .medium)
+        XCTAssertEqual(timeline.cuts.count, 800)
+        for (index, pause) in pauses.enumerated() {
+            let target = pause.upperBound + 0.1234
+            let time = timeline.playbackTime(target, rounding: .up)
+            let landing = timeline.original(time.seconds)
+            XCTAssertGreaterThanOrEqual(landing, target)
+            XCTAssertLessThan(landing - target, 1.0 / 600)
+            XCTAssertEqual(timeline.playbackTime(landing, rounding: .up).value, time.value)
+            let cut = timeline.cuts[index]
+            let inside = timeline.playbackTime(pause.lowerBound + 0.5)
+            XCTAssertEqual(inside.value, cut.join)
+            XCTAssertEqual(timeline.original(inside.seconds), SilenceTimeline.seconds(cut.end))
+            XCTAssertEqual(timeline.removedBefore(time.seconds), Double(index + 1) * 1.11, accuracy: 1e-9)
+        }
+    }
+
+    func testAutomaticSkipRequiresProgressBeforeRepeating() {
+        var guardState = ChapterSkipGuard()
+        XCTAssertEqual(guardState.request(10), 10)
+        for _ in 0..<50 {
+            XCTAssertEqual(guardState.observe(9.999999999999998), 10)
+            XCTAssertNil(guardState.request(10))
+        }
+        XCTAssertEqual(guardState.observe(10.25), 10.25)
+        XCTAssertNil(guardState.retryPosition)
+        XCTAssertEqual(guardState.request(10), 10)
+        for _ in 0..<50 {
+            XCTAssertEqual(guardState.observe(4), 4)
+            XCTAssertNil(guardState.request(10))
+        }
+        _ = guardState.observe(4.25)
+        XCTAssertEqual(guardState.request(10), 10)
+        XCTAssertEqual(guardState.request(20), 20)
+    }
+}

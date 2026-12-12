@@ -38,6 +38,33 @@ import WidgetKit
         }
     }
 
+    private var revision = 0
+
+    // Remote commands may be the last work before suspension. Pre-empt any
+    // artwork downloads and publish using only the files already on disk.
+    func publishPlayback() {
+        guard enabled else { return }
+        revision += 1
+        let request = revision
+        writing?.cancel()
+        writing = nil
+        last = nil // A cancelled writer may already have queued a disk commit.
+        pending?.cancel()
+        pending = nil
+        needsWrite = false
+        let background = UIApplication.shared.beginBackgroundTask(withName: "Playback widget")
+        writing = Task { [weak self] in
+            defer {
+                if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
+            }
+            guard let self, self.enabled, !Task.isCancelled else { return }
+            await self.write(cachedOnly: true)
+            guard self.revision == request, self.enabled else { return }
+            self.writing = nil
+            self.setNeedsPublish()
+        }
+    }
+
     func publish() {
         guard enabled else { return }
         observeIfNeeded()
@@ -45,9 +72,10 @@ import WidgetKit
         pending = nil
         needsWrite = true
         guard writing == nil else { return }
+        let request = revision
         writing = Task { [weak self] in
             guard let self else { return }
-            defer { self.writing = nil }
+            defer { if self.revision == request { self.writing = nil } }
             while self.needsWrite && self.enabled && !Task.isCancelled {
                 self.needsWrite = false
                 await self.write()
@@ -95,7 +123,7 @@ import WidgetKit
     /// Everything the widget shows except continuously changing playback position.
     private static func trackedState(_ store: AppStore) -> [String] {
         var state = [
-            "\(store.playback.playing)", "\(store.playback.isStarting)", "\(store.playback.duration)",
+            "\(store.playback.playing)", "\(store.playback.advancing)", "\(store.playback.isStarting)", "\(store.playback.duration)",
             "\(store.rewindInterval.rawValue)", "\(store.forwardInterval.rawValue)",
             "\(store.accentColor)", "\(store.queue.count)"
         ]
@@ -107,7 +135,7 @@ import WidgetKit
         return state
     }
 
-    private func write() async {
+    private func write(cachedOnly: Bool = false) async {
         guard let store, let directory = WidgetSnapshot.artworkDirectory, let url = WidgetSnapshot.fileURL else {
             if !reportedUnavailable {
                 reportedUnavailable = true
@@ -122,7 +150,7 @@ import WidgetKit
             let file = directory.appendingPathComponent(request.name)
             if await WidgetFiles.exists(file) {
                 available.insert(request.name)
-            } else if let image = await ArtworkCache.shared.image(for: request.url, pixelSize: 240) {
+            } else if !cachedOnly, let image = await ArtworkCache.shared.image(for: request.url, pixelSize: 240) {
                 guard !Task.isCancelled else { return }
                 do {
                     try await WidgetFiles.saveArtwork(image, to: file, in: directory)
@@ -172,7 +200,7 @@ import WidgetKit
         let player = featured.map {
             WidgetSnapshot.Player(episode: item($0, current: current != nil), isCurrent: current != nil,
                                   playing: current != nil && (playback.playing || playback.isStarting),
-                                  advancing: current != nil && playback.playing && !playback.isStarting,
+                                  advancing: current != nil && playback.advancing,
                                   speed: playback.effectiveSpeed)
         }
         let queue = store.queue

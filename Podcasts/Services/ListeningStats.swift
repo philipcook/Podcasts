@@ -153,10 +153,10 @@ struct ListeningSummary: Sendable, Equatable {
             let end = midnight < now ? position - now.timeIntervalSince(midnight) * previous.rate : position
             guard end > cursor else { break }
             let elapsed = (end - cursor) / previous.rate
-            let original = timeline.original(end) - timeline.original(cursor)
+            let removed = timeline.removedBefore(end) - timeline.removedBefore(cursor)
             let show = ListeningSummary.Show(id: previous.id, title: previous.title)
             activeRecord.podcasts[previous.id, default: show].seconds += elapsed
-            activeRecord.skipped += max(0, (original - (end - cursor)) / previous.rate)
+            activeRecord.skipped += max(0, removed / previous.rate)
             pending += elapsed
             if pending >= 10 { flush() }
             date = midnight

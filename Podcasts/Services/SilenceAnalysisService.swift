@@ -92,8 +92,8 @@ enum SilenceAnalysisService {
         }
         for cut in timeline.cuts {
             try Task.checkCancellation()
-            try append(until: CMTime(seconds: cut.start, preferredTimescale: 600))
-            cursor = CMTime(seconds: cut.end, preferredTimescale: 600)
+            try append(until: CMTime(value: cut.start, timescale: SilenceTimeline.timescale))
+            cursor = CMTime(value: cut.end, timescale: SilenceTimeline.timescale)
         }
         try append(until: range.end)
         try output.validateSegments(segments)

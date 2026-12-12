@@ -43,6 +43,11 @@ import UIKit
     @ObservationIgnored private var replayIDs: Set<Chapter.ID> = []
     @ObservationIgnored private var replayEnd: Double?
     @ObservationIgnored private var seekInProgress = false
+    @ObservationIgnored private var monitor: Task<Void, Never>?
+    @ObservationIgnored private var recovery = PlaybackRecovery()
+    @ObservationIgnored private var chapterSkipGuard = ChapterSkipGuard()
+    @ObservationIgnored private var deferredAudio: (AVAsset, SilenceTimeline)?
+    private(set) var advancing = false
     @ObservationIgnored private var seekGeneration = 0
     @ObservationIgnored private var lastSaved: Double = 0
     @ObservationIgnored private var interruptionWasPlaying = false
@@ -71,10 +76,14 @@ import UIKit
             }
         }
         playbackObserver = player.observe(\.timeControlStatus, options: [.new]) { @Sendable [weak self] player, _ in
-            guard player.timeControlStatus == .playing, let item = player.currentItem else { return }
+            guard let item = player.currentItem else { return }
             Task { @MainActor in
                 guard let self, self.playing, self.player.currentItem === item else { return }
-                self.hasPlayedCurrentItem = true
+                let status = self.player.timeControlStatus
+                let reason = self.player.reasonForWaitingToPlay?.rawValue ?? "none"
+                AppLog.playback.notice("Player status=\(status.rawValue, privacy: .public) waiting=\(reason, privacy: .public) seeking=\(self.seekInProgress, privacy: .public)")
+                if status == .playing { self.hasPlayedCurrentItem = true }
+                self.setAdvancing(status == .playing && !self.seekInProgress)
             }
         }
         observeAudioSession()
@@ -85,6 +94,7 @@ import UIKit
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         if let skipBoundaryObserver { player.removeTimeObserver(skipBoundaryObserver) }
         notifications.forEach(NotificationCenter.default.removeObserver)
+        monitor?.cancel()
         loadTask?.cancel()
         trimTask?.cancel()
     }
@@ -108,6 +118,9 @@ import UIKit
     }
     func load(_ episode: Episode, autoplay: Bool, preparedAsset: AVURLAsset? = nil) {
         finishListening()
+        monitor?.cancel()
+        playing = false
+        advancing = false
         loadTask?.cancel()
         resetSilence()
         if loadedID != episode.id { playbackRateOverride = nil }
@@ -198,6 +211,8 @@ import UIKit
     }
 
     private func resetSilence() {
+        chapterSkipGuard = ChapterSkipGuard()
+        deferredAudio = nil
         trimTask?.cancel()
         trimTask = nil
         originalAsset = nil
@@ -217,8 +232,10 @@ import UIKit
         // Keep an in-flight decode when the level or speed changes. Read the
         // latest settings after decoding, before constructing the composition.
         if level != .off, preparingSilence, pauses == nil { return }
+        deferredAudio = nil
         trimTask?.cancel()
         preparingSilence = false
+        if silenceUnavailable && level != .off { return }
         silenceUnavailable = false
         guard level != .off else {
             if !timeline.cuts.isEmpty { switchAudio(asset, to: SilenceTimeline()) }
@@ -262,9 +279,10 @@ import UIKit
     private func restoreOriginal() {
         trimTask?.cancel()
         preparingSilence = false
+        deferredAudio = nil
         silenceUnavailable = true
         AppLog.playback.notice("Trim Silence unavailable, using original audio")
-        if let originalAsset, !timeline.cuts.isEmpty { switchAudio(originalAsset, to: SilenceTimeline()) }
+        if let originalAsset, !timeline.cuts.isEmpty { switchAudio(originalAsset, to: SilenceTimeline(), recovering: true) }
     }
 
     private func beginListening() {
@@ -279,9 +297,16 @@ import UIKit
         store?.listeningStats.end()
     }
 
-    private func switchAudio(_ asset: AVAsset, to next: SilenceTimeline) {
+    private func switchAudio(_ asset: AVAsset, to next: SilenceTimeline, recovering: Bool = false) {
+        if seekInProgress && !recovering {
+            deferredAudio = (asset, next)
+            AppLog.playback.notice("Deferring audio switch until seek completes")
+            return
+        }
         let current = player.currentTime().seconds
-        if !seekInProgress, player.currentItem?.status == .readyToPlay, current.isFinite { position = timeline.original(current) }
+        if !recovering, player.currentItem?.status == .readyToPlay, current.isFinite {
+            position = timeline.original(current)
+        }
         AppLog.playback.notice("Switching audio with \(next.cuts.count, privacy: .public) silence cuts")
         player.pause()
         finishListening()
@@ -289,7 +314,7 @@ import UIKit
         let item = AVPlayerItem(asset: asset)
         install(item)
         updateSkipBoundaries(for: store?.current)
-        seekPlayer(to: position)
+        seekPlayer(to: chapterSkipGuard.retryPosition ?? position)
         if playing { player.playImmediately(atRate: Float(effectiveSpeed)) }
     }
 
@@ -326,7 +351,11 @@ import UIKit
             catch { store.playbackMessage = error.localizedDescription }
             return
         }
-        if loading { playWhenReady = true; return }
+        if loading {
+            playWhenReady = true
+            store?.widgets.publishPlayback()
+            return
+        }
         if (loadedID == nil || player.currentItem?.status == .failed || loadFailed), let current = store?.current { load(current, autoplay: true); return }
         guard loadedID != nil else { return }
         playWhenReady = false
@@ -336,9 +365,11 @@ import UIKit
             try AVAudioSession.sharedInstance().setActive(true)
             audioSessionActive = true
             playing = true
+            startMonitoring()
             beginListening()
             player.playImmediately(atRate: Float(effectiveSpeed))
             updateNowPlaying()
+            store?.widgets.publishPlayback()
         } catch {
             startFailed = true
             store?.report(error)
@@ -387,7 +418,60 @@ import UIKit
         setTimer(minutes: nil)
         return true
     }
+    private func setAdvancing(_ value: Bool) {
+        guard advancing != value else { return }
+        advancing = value
+        updateNowPlaying()
+        // Coalesce transient waiting states during a normal seek.
+        if value { store?.widgets.publishPlayback() }
+    }
+
+    private func startMonitoring() {
+        monitor?.cancel()
+        recovery = PlaybackRecovery()
+        monitor = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                guard let self, self.playing, self.audioSessionActive, !Task.isCancelled else { return }
+                self.checkProgress()
+            }
+        }
+    }
+
+    private func checkProgress() {
+        guard !loading, !loadFailed, let item = player.currentItem, item.status != .failed,
+              loadedID == store?.current?.id else { return }
+        let time = player.currentTime().seconds
+        let action = recovery.sample(time: time, seeking: seekInProgress,
+                                     local: originalAsset != nil, trimmed: !timeline.cuts.isEmpty)
+        guard action != .wait else { return }
+        AppLog.playback.notice("Playback stalled at \(self.position, privacy: .public)s clock=\(time, privacy: .public) seeking=\(self.seekInProgress, privacy: .public) recovery=\(String(describing: action), privacy: .public)")
+        setAdvancing(false)
+        switch action {
+        case .retry:
+            finishListening()
+            if seekInProgress || originalAsset != nil {
+                seekPlayer(to: chapterSkipGuard.retryPosition ?? position)
+            } else {
+                beginListening()
+            }
+            player.playImmediately(atRate: Float(effectiveSpeed))
+        case .restoreOriginal:
+            restoreOriginal()
+        case .pause:
+            seekGeneration += 1
+            seekInProgress = false
+            item.cancelPendingSeeks()
+            pause()
+            loadFailed = true
+            store?.playbackMessage = String(localized: "Playback stalled. Press Play to try again.")
+        case .wait: break
+        }
+    }
+
     func pause() {
+        monitor?.cancel()
+        advancing = false
         store?.cancelStreamPreparation()
         if playing { AppLog.playback.notice("Pause at \(Int(self.position))s") }
         playWhenReady = false
@@ -396,6 +480,7 @@ import UIKit
         playing = false
         saveProgress()
         updateNowPlaying()
+        store?.widgets.publishPlayback()
         if audioSessionActive {
             do {
                 try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -418,6 +503,11 @@ import UIKit
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
     func seek(_ seconds: Double, replayGroup: ChapterGroup? = nil) {
+        chapterSkipGuard = ChapterSkipGuard()
+        performSeek(seconds, replayGroup: replayGroup)
+    }
+
+    private func performSeek(_ seconds: Double, replayGroup: ChapterGroup? = nil) {
         guard seconds.isFinite, loadedID != nil else { return }
         AppLog.playback.notice("Seek \(Int(self.position))s → \(Int(seconds))s\(replayGroup == nil ? "" : " (replay chapter)", privacy: .public)")
         replayIDs = Set(replayGroup?.memberIDs ?? [])
@@ -431,16 +521,25 @@ import UIKit
         seekGeneration += 1
         let generation = seekGeneration
         seekInProgress = true
+        recovery.seeking()
         position = target
-        player.seek(to: CMTime(seconds: timeline.playback(target), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) {
+        setAdvancing(false)
+        player.seek(to: timeline.playbackTime(target), toleranceBefore: .zero, toleranceAfter: .zero) {
             [weak self] finished in
             Task { @MainActor in
                 guard let self, self.seekGeneration == generation else { return }
                 self.seekInProgress = false
+                AppLog.playback.notice("Seek completed=\(finished, privacy: .public) target=\(target, privacy: .public) clock=\(self.player.currentTime().seconds, privacy: .public)")
                 if !finished, !self.timeline.cuts.isEmpty {
                     self.restoreOriginal()
                     return
                 }
+                if let (asset, timeline) = self.deferredAudio {
+                    self.deferredAudio = nil
+                    self.switchAudio(asset, to: timeline)
+                    return
+                }
+                self.setAdvancing(self.playing && self.player.timeControlStatus == .playing)
                 self.beginListening()
                 if finished { self.saveProgress(); self.updateNowPlaying() }
             }
@@ -542,7 +641,7 @@ import UIKit
     private func tick(_ seconds: Double) {
         guard !loading, !loadFailed, player.currentItem != nil, !seekInProgress, let loadedID, let episode = store?.current, episode.id == loadedID,
               seconds.isFinite else { return }
-        position = max(0, seconds)
+        position = chapterSkipGuard.observe(max(0, seconds))
         if let replayEnd, position >= replayEnd {
             replayIDs.removeAll()
             self.replayEnd = nil
@@ -562,7 +661,7 @@ import UIKit
         guard !loading, !loadFailed, player.currentItem != nil, !seekInProgress, let loadedID, let episode = store?.current, episode.id == loadedID else { return }
         let seconds = timeline.original(player.currentTime().seconds)
         guard seconds.isFinite else { return }
-        position = max(0, seconds)
+        position = chapterSkipGuard.observe(max(0, seconds))
         skipDeselectedChapter(in: episode)
     }
     @discardableResult private func skipDeselectedChapter(in episode: Episode) -> Bool {
@@ -571,8 +670,9 @@ import UIKit
         else { return false }
         let end = EpisodeRules.completionBoundary(duration: duration, skipLast: store?.podcast(for: episode)?.skipLast ?? 0)
         if let target = skip.target, duration <= 0 || target < end {
+            guard let destination = chapterSkipGuard.request(target) else { return false }
             AppLog.playback.notice("Auto-skip \(skip.chapter.id, privacy: .public) (\(String(describing: skip.chapter.kind), privacy: .public)) → \(Int(target))s")
-            seek(target)
+            performSeek(destination)
         } else {
             AppLog.playback.notice("Auto-skip \(skip.chapter.id, privacy: .public) (\(String(describing: skip.chapter.kind), privacy: .public)) completes episode")
             store?.completeCurrent()
@@ -587,7 +687,7 @@ import UIKit
         skipBoundaryTimes = times
         guard !times.isEmpty else { return }
         skipBoundaryObserver = player.addBoundaryTimeObserver(
-            forTimes: times.map { NSValue(time: CMTime(seconds: timeline.playback($0), preferredTimescale: 600)) }, queue: .main) {
+            forTimes: times.map { NSValue(time: timeline.playbackTime($0, rounding: .up)) }, queue: .main) {
             [weak self] in
             Task { @MainActor in self?.skipBoundaryReached() }
         }
@@ -610,7 +710,7 @@ import UIKit
         info[MPMediaItemPropertyArtist] = store?.podcast(for: current)?.title ?? Branding.name
         info[MPMediaItemPropertyPlaybackDuration] = duration
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
-        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? effectiveSpeed : 0
+        info[MPNowPlayingInfoPropertyPlaybackRate] = advancing ? effectiveSpeed : 0
         info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = effectiveSpeed
         info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
