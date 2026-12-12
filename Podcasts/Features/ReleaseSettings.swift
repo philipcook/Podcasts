@@ -91,42 +91,90 @@ private struct ChapterOverridePicker: View {
     }
 }
 
-struct ReleaseSettings: View {
+struct DownloadsSettings: View {
     @Environment(AppStore.self) private var store
     @AppStorage("downloads.wifiOnly") private var wifiOnly = false
+
+    var body: some View {
+        let downloaded = store.episodes.filter { $0.localFilename != nil }
+        let sizes = downloaded.compactMap(\.fileSize)
+        Form {
+            Section("Downloads") {
+                Toggle("Download Using Wi-Fi Only", isOn: $wifiOnly)
+                    .onChange(of: wifiOnly) { store.downloadPolicyChanged() }
+            }
+            Section("Storage") {
+                LabeledContent("Downloaded Episodes", value: downloaded.count, format: .number)
+                LabeledContent("Storage Used") {
+                    if sizes.count == downloaded.count {
+                        Text(ByteCountFormatter.string(fromByteCount: sizes.reduce(0, +), countStyle: .file))
+                    } else {
+                        Text("Unknown")
+                    }
+                }
+            }
+            Section {
+                NavigationLink("Manage Downloads") { DownloadsView() }
+            } footer: {
+                Text("Downloaded episodes are available offline.")
+            }
+        }
+        .navigationTitle("Downloads & Storage")
+    }
+}
+
+struct RetentionSettings: View {
+    @Environment(AppStore.self) private var store
     @AppStorage("retention.limit") private var limit = 0
     @AppStorage("retention.days") private var days = 0
+
     var body: some View {
-        Section("Downloads") {
-            NavigationLink("Downloads and Storage") { DownloadsView() }
-            Toggle("Wi-Fi Only for Downloads", isOn: $wifiOnly)
-                .onChange(of: wifiOnly) { store.downloadPolicyChanged() }
-        }
-        Section("Default Retention") {
-            Picker("Episode Limit", selection: $limit) {
-                Text("No Limit").tag(0)
-                ForEach([1, 2, 5, 10, 20], id: \.self) { Text("\($0) most recent").tag($0) }
-            }.onChange(of: limit) { store.enforceRetention() }
-            Picker("Inactive Episodes", selection: $days) {
-                ForEach(Inactivity.allCases) { Text($0.label).tag($0.rawValue) }
-            }.onChange(of: days) { store.enforceRetention() }
-        }
-        Section("Help") {
-            NavigationLink("Support") {
-                List {
-                    Section("Offline listening") { Text("Open Settings → Downloads and Storage before going offline. Episodes marked Downloaded are available locally.") }
-                    Section("Chapters") { Text("Open the Chapter Queue in Settings to inspect a waiting or failed job. Retry the affected episode when the Shortcut is ready.") }
-                }.navigationTitle("Support")
-            }
-            NavigationLink("Privacy Policy") {
-                List {
-                    Text("Podium stores your subscriptions, playback history, downloaded audio and saved transcripts on your device.")
-                    Text("Podcast searches are sent to Apple. Subscribing, refreshing, streaming and downloading contact the relevant feed, artwork and audio hosts. These services receive the network information needed to respond.")
-                    Text("Speech transcription runs on your iPhone. If you enable Shortcut chapters, your automation can pass the transcript to a service you choose. Its privacy terms apply.")
-                    Text("OPML exports contain feed addresses. Private podcast feed addresses can grant access to a subscription. Share exported files only with intended recipients.")
-                }.navigationTitle("Privacy Policy")
+        Form {
+            Section {
+                Picker("Episode Limit", selection: $limit) {
+                    Text("No Limit").tag(0)
+                    ForEach([1, 2, 5, 10, 20], id: \.self) { Text("\($0) most recent").tag($0) }
+                }.onChange(of: limit) { store.enforceRetention() }
+                Picker("Inactive Episodes", selection: $days) {
+                    ForEach(Inactivity.allCases) { Text($0.label).tag($0.rawValue) }
+                }.onChange(of: days) { store.enforceRetention() }
+            } header: {
+                Text("Default Retention")
+            } footer: {
+                Text("Episodes beyond these limits are automatically archived. Archiving removes downloaded audio and keeps listening progress and history. Individual podcasts can override these defaults. Now Playing is protected.")
             }
         }
+        .navigationTitle("Episode Retention")
+    }
+}
+
+struct SupportView: View {
+    var body: some View {
+        List {
+            Section("Offline Listening") {
+                Text("Open Settings → Downloads & Storage → Manage Downloads before going offline. Episodes marked Downloaded are available locally.")
+            }
+            Section("Chapter Generation") {
+                Text("Open Settings → Chapters to choose automatic analysis and which chapter types play by default.")
+                NavigationLink("Shortcut Automation") { ShortcutSetupView() }
+            }
+            Section("Troubleshooting") {
+                Text("Open Chapter Queue in Settings to inspect a waiting or failed job. Retry the affected episode when the shortcut is ready.")
+            }
+        }
+        .navigationTitle("Support")
+    }
+}
+
+struct PrivacyPolicyView: View {
+    var body: some View {
+        List {
+            Text("Podium stores your subscriptions, playback history, downloaded audio and saved transcripts on your device.")
+            Text("Podcast searches are sent to Apple. Subscribing, refreshing, streaming and downloading contact the relevant feed, artwork and audio hosts. These services receive the network information needed to respond.")
+            Text("Speech transcription runs on your iPhone. If you enable Shortcut chapters, your automation can pass the transcript to a service you choose. Its privacy terms apply.")
+            Text("OPML exports contain feed addresses. Private podcast feed addresses can grant access to a subscription. Share exported files only with intended recipients.")
+        }
+        .navigationTitle("Privacy Policy")
     }
 }
 
@@ -152,7 +200,7 @@ private struct DownloadsView: View {
                     }
                 }
             }
-        }.navigationTitle("Downloads and Storage")
+        }.navigationTitle("Manage Downloads")
     }
 }
 

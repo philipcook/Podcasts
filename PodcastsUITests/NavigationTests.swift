@@ -112,6 +112,9 @@ import XCTest
         for (language, label) in [("en-GB", "Automatically Analyse Downloads"), ("en-US", "Automatically Analyze Downloads")] {
             let app = launch(language: language)
             app.tabBars.buttons["Settings"].tap()
+            let chapters = app.buttons["Chapters"]
+            XCTAssertTrue(chapters.waitForExistence(timeout: 5))
+            chapters.tap()
             let toggle = app.switches[label]
             if !toggle.isHittable { app.swipeUp() }
             XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Expected \(language) to use \(label)")

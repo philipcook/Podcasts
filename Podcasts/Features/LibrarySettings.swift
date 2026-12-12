@@ -5,13 +5,8 @@ private struct SwipeActionSettings: View {
 
     var body: some View {
         Form {
-            Section {
-                Text("A short swipe reveals buttons. A long swipe performs the long swipe action.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
             ForEach(EpisodeSwipeSection.allCases) { section in
-                Section(section.title) {
+                Section {
                     ForEach(EpisodeSwipeGesture.allCases) { gesture in
                         Picker(gesture.title, selection: Binding(
                             get: { store.swipeAction(section: section, gesture: gesture) },
@@ -24,6 +19,12 @@ private struct SwipeActionSettings: View {
                         }
                         .accessibilityIdentifier("swipe-\(section.rawValue)-\(gesture.rawValue)")
                     }
+                } header: {
+                    Text(section.title)
+                } footer: {
+                    if section == .queue {
+                        Text("A short swipe reveals buttons. A long swipe performs the long swipe action.")
+                    }
                 }
             }
         }
@@ -32,207 +33,196 @@ private struct SwipeActionSettings: View {
 }
 
 struct SettingsView: View {
+    @AppStorage(InboxDateGroupingSetting.key) private var groupInboxByDate = true
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    NavigationLink { PlaybackSettings() } label: {
+                        SettingsLabel("Playback", "play.fill", .purple)
+                    }
+                    NavigationLink { ChapterSettings() } label: {
+                        SettingsLabel("Chapters", "list.bullet.rectangle.fill", .orange)
+                    }
+                    NavigationLink { DownloadsSettings() } label: {
+                        SettingsLabel("Downloads & Storage", "arrow.down.circle.fill", .blue)
+                    }
+                }
+                Section {
+                    NavigationLink { AppearanceSettings() } label: {
+                        SettingsLabel("Appearance", "paintpalette.fill", .pink)
+                    }
+                    Toggle(isOn: $groupInboxByDate) {
+                        SettingsLabel("Group Inbox by Date", "tray.fill", .blue)
+                    }
+                    .onChange(of: groupInboxByDate) { _, enabled in
+                        AppLog.ui.notice("Group Inbox by date \(enabled ? "enabled" : "disabled", privacy: .public)")
+                    }
+                    NavigationLink { SwipeActionSettings() } label: {
+                        SettingsLabel("Swipe Actions", "hand.draw.fill", .indigo)
+                    }
+                }
+                Section {
+                    NavigationLink { RetentionSettings() } label: {
+                        SettingsLabel("Episode Retention", "archivebox.fill", .brown)
+                    }
+                    NavigationLink { SubscriptionSettings() } label: {
+                        SettingsLabel("Subscriptions", "books.vertical.fill", .orange)
+                    }
+                }
+                Section {
+                    NavigationLink { ListeningStatsView() } label: {
+                        SettingsLabel("Listening Stats", "chart.bar.fill", .green)
+                    }
+                    ChapterQueueLink()
+                }
+                Section {
+                    NavigationLink { SupportView() } label: {
+                        SettingsLabel("Support", "questionmark.circle.fill", .blue)
+                    }
+                    NavigationLink { PrivacyPolicyView() } label: {
+                        SettingsLabel("Privacy Policy", "hand.raised.fill", .blue)
+                    }
+                    NavigationLink { AboutSettings() } label: {
+                        SettingsLabel("About", "info.circle.fill", .gray)
+                    }
+                }
+            }
+            .navigationTitle("Settings")
+        }
+    }
+}
+
+struct SettingsLabel: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    let color: Color
+
+    init(_ title: LocalizedStringKey, _ symbol: String, _ color: Color) {
+        self.title = title
+        self.symbol = symbol
+        self.color = color
+    }
+
+    var body: some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 29, height: 29)
+                .background(color.gradient, in: RoundedRectangle(cornerRadius: 7))
+        }
+    }
+}
+
+private struct PlaybackSettings: View {
+    @Environment(AppStore.self) private var store
+    @AppStorage(HeadphoneControls.settingKey) private var headphoneControls = HeadphoneControls.previousAndNextChapter
+
+    var body: some View {
+        @Bindable var store = store
+        Form {
+            Section("Audio") { SilencePicker() }
+            Section("Skip Intervals") {
+                Picker("Rewind", selection: $store.rewindInterval) {
+                    ForEach(PlaybackSkipInterval.allCases, id: \.self) { interval in
+                        Text("\(interval.rawValue) seconds").tag(interval)
+                    }
+                }
+                Picker("Forward", selection: $store.forwardInterval) {
+                    ForEach(PlaybackSkipInterval.allCases, id: \.self) { interval in
+                        Text("\(interval.rawValue) seconds").tag(interval)
+                    }
+                }
+            }
+            Section {
+                Picker("Headphone Controls", selection: $headphoneControls) {
+                    ForEach(HeadphoneControls.allCases) { control in
+                        Text(control.rawValue).tag(control)
+                    }
+                }
+                .onChange(of: headphoneControls) { _, selection in
+                    AppLog.playback.notice("Headphone controls: \(selection.rawValue, privacy: .public)")
+                    store.playback.refreshRemoteCommandAvailability()
+                }
+            } header: {
+                Text("Controls")
+            } footer: {
+                Text("Choose what the previous and next buttons on your headphones do.")
+            }
+        }
+        .navigationTitle("Playback")
+    }
+}
+
+private struct AboutSettings: View {
+    var body: some View {
+        Form {
+            LabeledContent("App Name", value: Branding.name)
+            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                LabeledContent("Version", value: version)
+            }
+            if let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+                LabeledContent("Build", value: build)
+            }
+        }
+        .navigationTitle("About")
+    }
+}
+
+private struct SubscriptionSettings: View {
     @Environment(AppStore.self) private var store
     @State private var importingOPML = false
     @State private var showingImporter = false
     @State private var showingExporter = false
     @State private var exportDocument = OPMLDocument()
     @State private var opmlMessage: String?
-    @AppStorage(ChapterAutomation.settingKey) private var shortcutChapters = false
-    @AppStorage(HeadphoneControls.settingKey) private var headphoneControls = HeadphoneControls.previousAndNextChapter
-    @AppStorage(EpisodeRowTextSizeSetting.key) private var episodeRowTextScale = EpisodeRowTextSizeSetting.defaultValue
-    @AppStorage(InboxDateGroupingSetting.key) private var groupInboxByDate = true
+
     var body: some View {
-        @Bindable var store = store
-        NavigationStack {
-            Form {
-                ReleaseSettings()
-                Section {
-                    NavigationLink {
-                        ListeningStatsView()
-                    } label: {
-                        Label("Listening Stats", systemImage: "chart.bar")
-                    }
+        Form {
+            Section {
+                Button("Import OPML", systemImage: "square.and.arrow.down") {
+                    showingImporter = true
                 }
-                Section("Subscriptions") {
-                    Button("Import OPML", systemImage: "square.and.arrow.down") {
-                        showingImporter = true
-                    }
-                    .disabled(importingOPML)
-                    Button("Export OPML", systemImage: "square.and.arrow.up") {
-                        let subscriptions = store.podcasts
-                            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-                            .map { (title: $0.title, feedURL: $0.feedURL) }
-                        exportDocument = OPMLDocument(data: OPMLService.export(subscriptions: subscriptions))
-                        showingExporter = true
-                    }
-                    .disabled(store.podcasts.isEmpty || importingOPML)
-                    if importingOPML { ProgressView("Importing feeds…") }
-                    if let opmlMessage {
-                        Text(opmlMessage).font(.footnote).textSelection(.enabled)
-                    }
-                }
-                Section("Inbox") {
-                    Toggle("Group Inbox by Date", isOn: $groupInboxByDate)
-                        .onChange(of: groupInboxByDate) { _, enabled in
-                            AppLog.ui.notice("Group Inbox by date \(enabled ? "enabled" : "disabled", privacy: .public)")
-                        }
-                }
-                Section("Playback") {
-                    SilencePicker()
-                    Toggle("Show Chapter Title in Mini-Player", isOn: $store.showChapterTitle)
-                    Picker("Rewind", selection: $store.rewindInterval) {
-                        ForEach(PlaybackSkipInterval.allCases, id: \.self) { interval in
-                            Text("\(interval.rawValue) seconds").tag(interval)
-                        }
-                    }
-                    Picker("Forward", selection: $store.forwardInterval) {
-                        ForEach(PlaybackSkipInterval.allCases, id: \.self) { interval in
-                            Text("\(interval.rawValue) seconds").tag(interval)
-                        }
-                    }
-                    Picker("Headphone Controls", selection: $headphoneControls) {
-                        ForEach(HeadphoneControls.allCases) { control in
-                            Text(control.rawValue).tag(control)
-                        }
-                    }
-                    .onChange(of: headphoneControls) { _, selection in
-                        AppLog.playback.notice("Headphone controls: \(selection.rawValue, privacy: .public)")
-                        store.playback.refreshRemoteCommandAvailability()
-                    }
-                }
-                Section {
-                    ForEach(EpisodeArtworkSurface.allCases) { surface in
-                        EpisodeArtworkPicker(surface: surface)
-                    }
-                } header: {
-                    Text("Episode Artwork")
-                } footer: {
-                    Text("Episode artwork falls back to podcast artwork when unavailable.")
-                }
-                Section {
-                    Text("Background").font(.headline)
-                    PodcastBackgroundStylePicker(surface: .nowPlaying)
-                    PodcastBackgroundStylePicker(surface: .episode)
-                    PodcastBackgroundStylePicker(surface: .podcast)
-                    PodcastBackgroundStylePicker(surface: .miniPlayer)
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Text Size")
-                        Slider(
-                            value: $episodeRowTextScale,
-                            in: EpisodeRowTextSizeSetting.range,
-                            step: 0.05,
-                            label: { Text("Text Size") },
-                            tick: { SliderTick($0) },
-                            onEditingChanged: { isEditing in
-                                guard !isEditing else { return }
-                                AppLog.ui.notice("Episode row text size \(Int((episodeRowTextScale * 100).rounded()), privacy: .public)%")
-                            }
-                        )
-                        .accessibilityValue(Text(episodeRowTextScale, format: .percent.precision(.fractionLength(0))))
-                    }
-                } header: {
-                        Text("Appearance")
-                } footer: {
-                    Text("Adjusts text size in episode rows throughout the app.")
-                }
-                Section {
-                    NavigationLink("Swipe Actions") { SwipeActionSettings() }
-                }
-                Section {
-                    Toggle("Automatically Analyze Downloads", isOn: $store.automaticallyAnalyzeDownloads)
-                } header: {
-                    Text("Chapter Analysis")
-                } footer: {
-                    Text("Automatically transcribe and queue chapters for new downloads. Podcasts can override this default. You can always generate chapters on demand.")
-                }
-                Section {
-                    if let message = AIAvailability.message { Text(message).foregroundStyle(.secondary) }
-                    Toggle("Chapters from Shortcut", isOn: $shortcutChapters)
-                        .onChange(of: shortcutChapters) { _, enabled in
-                            AppLog.chapters.notice("Shortcut chapters \(enabled ? "enabled" : "disabled", privacy: .public)")
-                            if enabled {
-                                for episode in store.episodes where episode.pendingGeneration && episode.localFilename != nil {
-                                    store.enqueueShortcutChapters(episode, dispatch: false)
-                                }
-                                Task {
-                                    await ChapterAutomation.requestAuthorization()
-                                    store.dispatchShortcutChapters()
-                                }
-                            }
-                            store.resumeAnalysis()
-                        }
-                } header: {
-                    Text("Chapters")
-                } footer: {
-                    Text("When on, downloads are transcribed on this iPhone but not classified. A silent “\(ChapterAutomation.notificationTitle)” notification, with a private chapter request identifier as its text, can run a Shortcuts automation that uses Get Transcript and Import Chapters. Allow notifications for this to work.")
-                }
-                Section("Chapter Queue") {
-                    let entries = ChapterQueueEntry.entries(episodes: store.episodes, jobs: store.shortcutChapterJobs)
-                    if entries.isEmpty {
-                        Text("No chapters queued").foregroundStyle(.secondary)
-                    }
-                    ForEach(entries) { entry in
-                        let episode = entry.episode
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(episode.title)
-                            Text(entry.status(activeID: store.analysis.activeID))
-                                .font(.caption).foregroundStyle(.secondary)
-                            if let error = episode.analysisError {
-                                Text(error).font(.caption).foregroundStyle(.red)
-                            }
-                            if let job = entry.job {
-                                if let error = job.error, error != episode.analysisError {
-                                    Text(error).font(.caption).foregroundStyle(.red)
-                                }
-                                HStack {
-                                    if job.status != .queued {
-                                        Button("Retry") { store.retryShortcutChapters(job) }
-                                            .disabled(!shortcutChapters)
-                                    } else if episode.analysisError != nil && !episode.pendingGeneration {
-                                        Button("Retry") { store.generate(episode) }
-                                    }
-                                    Button("Skip", role: .destructive) { store.removeShortcutChapterJob(job) }
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                        }
-                    }
-                }
-                Section {
-                    ForEach([ChapterKind.intro, .advert, .promotion, .outro], id: \.self) { kind in
-                        if let label = kind.label {
-                            Toggle(label, isOn: Binding(
-                                get: { store.includedChapterKinds.contains(kind) },
-                                set: { store.setChapterIncludedByDefault($0, kind: kind) }
-                            ))
-                        }
-                    }
-                } header: {
-                    Text("Chapter Defaults")
-                } footer: {
-                    Text("Turn on a chapter type to play it by default when chapters are generated or imported. This does not change saved selections.")
-                }
-                Section("About") {
-                    Text(Branding.name)
-                    if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-                       let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
-                        LabeledContent("Version", value: "\(version) (\(build))")
-                    }
-                }
+                .disabled(importingOPML)
+                if importingOPML { ProgressView("Importing feeds…") }
+            } header: {
+                Text("Import")
+            } footer: {
+                Text("Import subscriptions from another app. Existing subscriptions and their settings are preserved.")
             }
-            .navigationTitle("Settings")
-            .fileImporter(isPresented: $showingImporter,
-                          allowedContentTypes: [OPMLDocument.contentType, .xml]) { result in
-                importOPMLFile(result)
-            }
-            .fileExporter(isPresented: $showingExporter, document: exportDocument,
-                          contentType: OPMLDocument.contentType, defaultFilename: "subscriptions") { result in
-                if case .failure(let error) = result {
-                    opmlMessage = "Export failed: \(error.localizedDescription)"
-                } else {
-                    opmlMessage = "Subscriptions exported."
+            Section {
+                Button("Export OPML", systemImage: "square.and.arrow.up") {
+                    let subscriptions = store.podcasts
+                        .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+                        .map { (title: $0.title, feedURL: $0.feedURL) }
+                    exportDocument = OPMLDocument(data: OPMLService.export(subscriptions: subscriptions))
+                    showingExporter = true
                 }
+                .disabled(store.podcasts.isEmpty || importingOPML)
+            } header: {
+                Text("Export")
+            } footer: {
+                Text("Save your subscriptions for backup or use in another app. Files may contain private feed addresses. Share only with trusted recipients.")
+            }
+            if let opmlMessage {
+                Text(opmlMessage).font(.footnote).textSelection(.enabled)
+            }
+        }
+        .navigationTitle("Subscriptions")
+        .fileImporter(isPresented: $showingImporter,
+                      allowedContentTypes: [OPMLDocument.contentType, .xml]) { result in
+            importOPMLFile(result)
+        }
+        .fileExporter(isPresented: $showingExporter, document: exportDocument,
+                      contentType: OPMLDocument.contentType, defaultFilename: "subscriptions") { result in
+            if case .failure(let error) = result {
+                opmlMessage = "Export failed: \(error.localizedDescription)"
+            } else {
+                opmlMessage = "Subscriptions exported."
             }
         }
     }
@@ -270,6 +260,72 @@ struct SettingsView: View {
             }
         }
 
+    }
+}
+
+private struct AppearanceSettings: View {
+    @Environment(AppStore.self) private var store
+    @ScaledMetric(relativeTo: .headline) private var headline: CGFloat = 17
+    @ScaledMetric(relativeTo: .subheadline) private var subheadline: CGFloat = 15
+    @AppStorage(EpisodeRowTextSizeSetting.key) private var episodeRowTextScale = EpisodeRowTextSizeSetting.defaultValue
+
+    var body: some View {
+        @Bindable var store = store
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Podcast Name").font(.system(size: subheadline * episodeRowTextScale)).foregroundStyle(.secondary)
+                    Text("Episode Title").font(.system(size: headline * episodeRowTextScale, weight: .bold))
+                }
+                .accessibilityElement(children: .combine)
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent("Episode Text Size", value: episodeRowTextScale, format: .percent.precision(.fractionLength(0)))
+                    Slider(
+                        value: $episodeRowTextScale,
+                        in: EpisodeRowTextSizeSetting.range,
+                        step: 0.05,
+                        label: { Text("Episode Text Size") },
+                        tick: { SliderTick($0) },
+                        onEditingChanged: { isEditing in
+                            guard !isEditing else { return }
+                            AppLog.ui.notice("Episode row text size \(Int((episodeRowTextScale * 100).rounded()), privacy: .public)%")
+                        }
+                    )
+                    .accessibilityValue(Text(episodeRowTextScale, format: .percent.precision(.fractionLength(0))))
+                }
+            } header: {
+                Text("Episode Lists")
+            } footer: {
+                Text("Adjusts text size in episode rows throughout the app.")
+            }
+            Section("Mini-Player") {
+                Toggle("Show Chapter Title", isOn: $store.showChapterTitle)
+            }
+            Section("Artwork & Backgrounds") {
+                NavigationLink("Episode Artwork") {
+                    Form {
+                        Section {
+                            ForEach(EpisodeArtworkSurface.allCases) { surface in
+                                EpisodeArtworkPicker(surface: surface)
+                            }
+                        } footer: {
+                            Text("Episode artwork falls back to podcast artwork when unavailable.")
+                        }
+                    }
+                    .navigationTitle("Episode Artwork")
+                }
+                NavigationLink("Backgrounds") {
+                    Form {
+                        PodcastBackgroundStylePicker(surface: .nowPlaying)
+                        PodcastBackgroundStylePicker(surface: .miniPlayer)
+                        PodcastBackgroundStylePicker(surface: .episode)
+                        PodcastBackgroundStylePicker(surface: .podcast)
+                    }
+                    .navigationTitle("Backgrounds")
+                }
+            }
+        }
+        .navigationTitle("Appearance")
     }
 }
 

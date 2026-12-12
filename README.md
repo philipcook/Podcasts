@@ -59,7 +59,7 @@ Artwork is downsampled off the main thread to its displayed size, cached in memo
 Controls and accent-coloured labels follow the current or most recently played podcast's
 artwork colour, including Settings picker values when playback switches podcasts.
 
-**Settings › Background** independently selects None, Artwork, Gradient or Color Wash for
+**Settings › Appearance › Backgrounds** independently selects None, Artwork, Gradient or Color Wash for
 Now Playing, episode, podcast and mini-player backgrounds. Gradient and Color Wash use the
 podcast artwork's colour; existing Accent selections become Color Wash.
 
@@ -132,7 +132,7 @@ HTTP URL through the subscribe route. Avoid publishing links containing private 
 
 ### Transcription, chapters, and ads
 
-**Settings › Chapter Analysis › Automatically Analyze Downloads** is on by default. In **Podcast
+**Settings › Chapters › Automatically Analyze Downloads** is on by default. In **Podcast
 Settings › Analyze Downloads**, each show can follow the app default or override it. Turning off
 automatic analysis prevents new automatic jobs without changing saved chapters or jobs already
 queued. **Generate Chapters** and explicit Shortcut requests still work on demand and download
@@ -151,7 +151,7 @@ transcript input. On iOS 26.4 and later the app also counts the instructions, pr
 against the model's context window and reserves space for the response.
 
 All four marker types are deselected initially; editorial and unclassified speech is selected.
-In **Settings › Chapter Defaults**, turn on Intro, Advert, Promotion or Outro to include that type
+In **Settings › Chapters › Chapter Defaults**, turn on Intro, Advert, Promotion or Outro to include that type
 in playback for newly generated or imported chapters. Changing these defaults does not alter saved
 chapter selections.
 Use the chapter checkboxes on the episode page or in the player's **Chapters** sheet to choose what plays.
@@ -199,7 +199,7 @@ The app provides these actions in Shortcuts without opening its interface:
 
 ### Chapters from a Shortcut
 
-Turn on **Settings › Chapters from Shortcut** to use a cloud model, such as ChatGPT through the
+Turn on **Settings › Chapters › Chapters from Shortcut** to use a cloud model, such as ChatGPT through the
 Shortcuts **Use Model** action, instead of on-device classification. Downloads are still transcribed
 on the iPhone, but the app does not classify them. Downloads with automatic analysis enabled, and
 episodes requested with **Generate Chapters**, join a persistent FIFO queue. The app posts one silent notification
