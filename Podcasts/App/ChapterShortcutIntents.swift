@@ -130,6 +130,7 @@ struct ImportChaptersIntent: AppIntent {
             if let job = store.shortcutChapterJobs.first(where: {
                 $0.episodeID == episode.id && $0.mediaID == episode.localFilename && $0.status == .processing
             }) {
+                store.dismissShortcutNotification(for: job)
                 job.status = .failed
                 job.error = error.localizedDescription
                 store.persist()

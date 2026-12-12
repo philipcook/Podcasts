@@ -52,6 +52,10 @@ struct RootView: View {
                 if AIAvailability.message == nil { store.resumeAnalysis() }
             }
         }
+        .task(id: scenePhase) {
+            guard !uiTesting, scenePhase == .active else { return }
+            await ChapterAutomation.cleanUpDeliveredNotifications()
+        }
         .onChange(of: scenePhase) { _, phase in
             guard !uiTesting else { return }
             if phase == .active {

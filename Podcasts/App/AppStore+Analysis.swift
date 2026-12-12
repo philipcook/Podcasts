@@ -64,6 +64,8 @@ extension AppStore {
         episode.downloadProgress = 0
         let jobs = shortcutChapterJobs.filter { $0.episodeID == episode.id }
         for job in jobs {
+            dismissShortcutNotification(for: job)
+            shortcutDispatchAttempts[job.id] = nil
             context.delete(job)
             shortcutChapterJobs.removeAll { $0.id == job.id }
         }

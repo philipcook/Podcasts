@@ -61,6 +61,9 @@ extension AppStore {
         let transfers = removedEpisodes.map { ($0.id, $0.downloadToken) }
         let jobs = shortcutChapterJobs.filter { ids.contains($0.episodeID) }
         let removedJobs = Set(jobs.map(ObjectIdentifier.init))
+        let notifications = jobs.compactMap { job in
+            shortcutNotificationID(for: job).map { (job.id, job.episodeID, $0) }
+        }
         for job in jobs { context.delete(job) }
         for episode in removedEpisodes { context.delete(episode) }
         if let podcast { context.delete(podcast) }
@@ -69,6 +72,10 @@ extension AppStore {
             context.rollback()
             defaults.set(prior, forKey: pendingKey)
             throw error
+        }
+        for (jobID, episodeID, identifier) in notifications {
+            shortcutDispatchAttempts[jobID] = nil
+            ChapterAutomation.dismiss(identifier, episodeID: episodeID)
         }
         episodes.removeAll { removedObjects.contains(ObjectIdentifier($0)) }
         if let podcast { podcasts.removeAll { $0 === podcast } }

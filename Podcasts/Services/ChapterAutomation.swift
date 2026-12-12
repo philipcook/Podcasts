@@ -10,7 +10,7 @@ import UserNotifications
 @MainActor enum ChapterAutomation {
     static let settingKey = "chapters.shortcutAutomation"
     static let notificationTitle = "Transcript Available"
-    static let category = "chapterAutomation"
+    nonisolated static let category = "chapterAutomation"
     private static let logger = AppLog.chapters
     static func isEnabled(in defaults: UserDefaults) -> Bool { defaults.bool(forKey: settingKey) }
 
@@ -23,10 +23,49 @@ import UserNotifications
         }
     }
 
+    private nonisolated static let notificationLifetime: TimeInterval = 30
+
+    static func notificationID(attempt: String) -> String {
+        "\(category)-\(attempt)"
+    }
+
+    static func dismiss(_ identifier: String, episodeID: UUID) {
+        // Earlier versions used the episode ID for every attempt.
+        let legacy = "\(category)-\(episodeID.uuidString)"
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier, legacy])
+    }
+
+    nonisolated static func cleanUpDeliveredNotifications() async {
+        let center = UNUserNotificationCenter.current()
+        let delivered = await center.deliveredNotifications()
+        let now = Date.now
+        var stale: [String] = []
+        for notification in delivered where notification.request.content.categoryIdentifier == category {
+            let remaining = notificationLifetime - max(0, now.timeIntervalSince(notification.date))
+            if remaining <= 0 {
+                stale.append(notification.request.identifier)
+            } else {
+                // A relaunch can lose the original timer before Shortcuts has picked up the request.
+                scheduleRemoval(notification.request.identifier, after: remaining)
+            }
+        }
+        guard !stale.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: stale)
+        logger.notice("Clearing \(stale.count, privacy: .public) stale chapter notifications")
+    }
+
+    private nonisolated static func scheduleRemoval(_ identifier: String, after delay: TimeInterval) {
+        Task {
+            try? await Task.sleep(for: .seconds(delay))
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier])
+        }
+    }
+
     static func transcriptAvailable(for episode: Episode) async throws {
         guard let store = AppDelegate.store, let job = store.shortcutChapterJobs.first(where: {
             $0.episodeID == episode.id && $0.status == .processing && $0.mediaID == episode.localFilename
-        }), let reference = store.shortcutReference(job, episode: episode) else {
+        }), let reference = store.shortcutReference(job, episode: episode),
+           let identifier = store.shortcutNotificationID(for: job) else {
             throw AppFailure.message("Chapter request expired.")
         }
         let content = UNMutableNotificationContent()
@@ -35,20 +74,27 @@ import UserNotifications
         content.interruptionLevel = .passive
         content.categoryIdentifier = category
         content.userInfo = ["episodeID": episode.id.uuidString]
-        let identifier = "\(category)-\(episode.id.uuidString)"
+        let jobID = job.id
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
             throw AppFailure.message("Notifications are not enabled for Shortcut chapters.")
         }
-        try await center.add(request)
-        logger.notice("Posted Transcript Available notification: \(episode.id.uuidString, privacy: .public)")
-        Task {
-            // The automation only needs the delivery; don't leave it in Notification Centre.
-            try? await Task.sleep(for: .seconds(30))
-            center.removeDeliveredNotifications(withIdentifiers: [identifier])
+        // A retry or skip can supersede this attempt during either notification centre call.
+        @MainActor func isCurrent() -> Bool {
+            store.shortcutChapterJobs.contains {
+                $0.id == jobID && $0.status == .processing && store.shortcutNotificationID(for: $0) == identifier
+            }
         }
+        guard isCurrent() else { return }
+        try await center.add(request)
+        guard isCurrent() else {
+            center.removeDeliveredNotifications(withIdentifiers: [identifier])
+            return
+        }
+        logger.notice("Posted Transcript Available notification: \(episode.id.uuidString, privacy: .public)")
+        scheduleRemoval(identifier, after: notificationLifetime)
     }
 }
 
@@ -162,6 +208,16 @@ extension AppStore {
     private func attemptKey(_ job: ShortcutChapterJob) -> String { "shortcut.attempt." + job.id.uuidString }
     private func expiryKey(_ job: ShortcutChapterJob) -> String { "shortcut.expiry." + job.id.uuidString }
 
+    func shortcutNotificationID(for job: ShortcutChapterJob) -> String? {
+        guard let attempt = defaults.string(forKey: attemptKey(job)) else { return nil }
+        return ChapterAutomation.notificationID(attempt: attempt)
+    }
+
+    func dismissShortcutNotification(for job: ShortcutChapterJob) {
+        guard let identifier = shortcutNotificationID(for: job) else { return }
+        ChapterAutomation.dismiss(identifier, episodeID: job.episodeID)
+    }
+
     private func transcriptDigest(_ text: String) -> String {
         SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
@@ -227,6 +283,8 @@ extension AppStore {
             return episode.localFilename != job.mediaID
         }
         for job in invalid {
+            dismissShortcutNotification(for: job)
+            shortcutDispatchAttempts[job.id] = nil
             context.delete(job)
             shortcutChapterJobs.removeAll { $0.id == job.id }
         }
@@ -236,6 +294,8 @@ extension AppStore {
         }
         for job in shortcutChapterJobs where job.status == .processing {
             if defaults.double(forKey: expiryKey(job)) <= Date.now.timeIntervalSince1970 {
+                dismissShortcutNotification(for: job)
+                shortcutDispatchAttempts[job.id] = nil
                 job.status = .failed
                 job.error = "The Shortcut did not return chapters in time."
                 persist()
@@ -278,6 +338,7 @@ extension AppStore {
                 shortcutDispatchAttempts[jobID] = nil
                 guard let current = shortcutChapterJobs.first(where: { $0.id == jobID }),
                       current.status == .processing else { return }
+                dismissShortcutNotification(for: current)
                 current.status = .failed
                 current.error = error.localizedDescription
                 do { try save() }
@@ -291,6 +352,7 @@ extension AppStore {
     func retryShortcutChapters(_ job: ShortcutChapterJob) {
         guard shortcutChapterJobs.contains(where: { $0.id == job.id }),
               job.status == .processing || job.status == .failed else { return }
+        dismissShortcutNotification(for: job)
         shortcutDispatchAttempts[job.id] = nil
         job.status = .queued
         job.error = nil
@@ -302,6 +364,7 @@ extension AppStore {
 
     func removeShortcutChapterJob(_ job: ShortcutChapterJob) {
         guard shortcutChapterJobs.contains(where: { $0.id == job.id }) else { return }
+        dismissShortcutNotification(for: job)
         shortcutDispatchAttempts[job.id] = nil
         defaults.removeObject(forKey: attemptKey(job))
         defaults.removeObject(forKey: expiryKey(job))
@@ -334,6 +397,8 @@ extension AppStore {
                   shortcutReference(job, episode: episode) == url else {
                 throw AppFailure.message("This chapter request belongs to an earlier download or attempt.")
             }
+            // Both Get Transcript and Import Chapters confirm receipt of this exact attempt.
+            dismissShortcutNotification(for: job)
             return episode
         }
         let text = url.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines)
