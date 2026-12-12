@@ -229,7 +229,7 @@ import XCTest
         let episode = app.staticTexts["Episode 2"].firstMatch
         XCTAssertTrue(episode.waitForExistence(timeout: 10))
         episode.press(forDuration: 1.2)
-        for action in ["Podcast", "Play", "Play Next", "Play Last", "Archive", "Move to Inbox", "Move to Someday", "Mark as Played", "Generate Chapters"] {
+        for action in ["Podcast", "Play", "Play Next", "Play Last", "Archive", "Move to Inbox", "Move to Someday", "Mark Played", "Generate Chapters"] {
             XCTAssertTrue(app.buttons[action].firstMatch.exists, "Missing \(action)")
         }
 
@@ -350,7 +350,7 @@ import XCTest
             XCTAssertTrue(saved.waitForExistence(timeout: 5))
             saved.press(forDuration: 1.2)
             for action in ["Podcast", "Play", "Play Next", "Play Last", "Archive",
-                           "Move to Inbox", "Mark as Played", "Generate Chapters"] {
+                           "Move to Inbox", "Mark Played", "Generate Chapters"] {
                 XCTAssertTrue(app.buttons[action].firstMatch.exists, "Missing \(action)")
             }
             XCTAssertFalse(app.buttons["Download"].exists)
@@ -457,7 +457,7 @@ import XCTest
         if !archived.isHittable { app.swipeUp() }
         XCTAssertTrue(archived.waitForExistence(timeout: 5))
         archived.press(forDuration: 1.2)
-        XCTAssertTrue(app.buttons["Mark as Played"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Mark Played"].firstMatch.exists)
     }
 
     func testPlayedEpisodeContextMenuMarksUnplayed() {
@@ -474,12 +474,12 @@ import XCTest
         XCTAssertTrue(episode.waitForExistence(timeout: 5))
         episode.press(forDuration: 1.2)
         for action in ["Play", "Play Next", "Play Last", "Archive",
-                       "Move to Inbox", "Move to Someday", "Mark as Unplayed", "Generate Chapters"] {
+                       "Move to Inbox", "Move to Someday", "Mark Unplayed", "Generate Chapters"] {
             XCTAssertTrue(app.buttons[action].firstMatch.exists, "Missing \(action)")
         }
-        XCTAssertTrue(app.buttons["Mark as Unplayed"].firstMatch.exists)
-        XCTAssertFalse(app.buttons["Mark as Played"].exists)
-        app.buttons["Mark as Unplayed"].tap()
+        XCTAssertTrue(app.buttons["Mark Unplayed"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["Mark Played"].exists)
+        app.buttons["Mark Unplayed"].tap()
         app.tabBars.buttons["Inbox"].tap()
         XCTAssertTrue(app.staticTexts["Episode 4"].waitForExistence(timeout: 5))
     }

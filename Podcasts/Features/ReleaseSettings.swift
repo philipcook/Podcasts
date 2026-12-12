@@ -5,13 +5,17 @@ struct PlayerPreferences: View {
     @AppStorage("playback.speed") private var speed = 1.0
     let episode: Episode
     var body: some View {
-        Menu("Playback Speed") {
-            Picker("Default Playback Speed", selection: $speed) {
+        Menu("Playback Speed", systemImage: "speedometer") {
+            Picker(selection: $speed) {
                 ForEach(PlaybackController.speeds, id: \.self) { Text("\($0.formatted())×").tag($0) }
+            } label: {
+                Label("Default Playback Speed", systemImage: "speedometer")
             }
             .pickerStyle(.inline)
-        }.onChange(of: speed) { store.playback.refreshSpeed() }
-        Menu("Trim Silence") {
+        }
+        .labelStyle(.titleAndIcon)
+        .onChange(of: speed) { store.playback.refreshSpeed() }
+        Menu("Trim Silence", systemImage: "waveform.path") {
             SilencePicker(podcastID: episode.podcastID)
                 .id(episode.podcastID)
                 .pickerStyle(.inline)
@@ -23,13 +27,16 @@ struct PlayerPreferences: View {
                 Text("Trimming unavailable for this download")
             }
         }
-        Menu("Sleep Timer · \(store.playback.timerLabel)") {
+        .labelStyle(.titleAndIcon)
+        Menu("Sleep Timer", systemImage: "moon.zzz") {
             Button("Off") { store.playback.setTimer(minutes: nil) }
             Button("End of Episode") { store.playback.setTimer(minutes: nil, episode: episode.id) }
             ForEach([10, 15, 30, 45, 60], id: \.self) { minutes in
                 Button("\(minutes) minutes") { store.playback.setTimer(minutes: minutes) }
             }
         }
+        .labelStyle(.titleAndIcon)
+        .accessibilityValue(store.playback.timerLabel)
     }
 }
 
@@ -48,10 +55,14 @@ struct PodcastPlaybackPreferences: View {
     }
     var body: some View {
         Section("Playback Preferences") {
-            Picker("Playback Speed", selection: $speed) {
+            Picker(selection: $speed) {
                 Text("\(defaultSpeedLabel) (App Default)").tag(0.0)
                 ForEach(PlaybackController.speeds, id: \.self) { Text("\($0.formatted())×").tag($0) }
-            }.onChange(of: speed) { store.playback.refreshSpeed() }
+            } label: {
+                Label("Playback Speed", systemImage: "speedometer")
+            }
+            .labelStyle(.titleAndIcon)
+            .onChange(of: speed) { store.playback.refreshSpeed() }
             SilencePicker(podcastID: podcast.id)
             ForEach([ChapterKind.intro, .advert, .promotion, .outro], id: \.self) { kind in
                 ChapterOverridePicker(podcast: podcast, kind: kind)
@@ -158,7 +169,7 @@ struct SilencePicker: View {
     }
 
     var body: some View {
-        Picker("Trim Silence", selection: Binding(
+        Picker(selection: Binding(
             get: { choice },
             set: { store.setTrimSilence(SilenceLevel(rawValue: $0), for: podcastID) }
         )) {
@@ -168,6 +179,9 @@ struct SilencePicker: View {
             ForEach(SilenceLevel.allCases, id: \.self) { level in
                 Text(level.title).tag(level.rawValue)
             }
+        } label: {
+            Label("Trim Silence", systemImage: "waveform.path")
         }
+        .labelStyle(.titleAndIcon)
     }
 }

@@ -25,7 +25,7 @@ import UIKit
             case .moveToInbox: String(localized: "Move to Inbox")
             case .moveToSomeday: String(localized: "Move to Someday")
             case .archive: String(localized: "Archive")
-            case .markPlayed: String(localized: "Mark as Played")
+            case .markPlayed: String(localized: "Mark Played")
             case .download: String(localized: "Download")
             }
         }

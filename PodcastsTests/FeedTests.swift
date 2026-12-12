@@ -9,6 +9,33 @@ import XCTest
 @testable import Podcasts
 
 final class FeedTests: XCTestCase {
+    func testAppleEpisodeSharingMatchesGUIDOrAudioWithinTheSameShow() {
+        let link = "https://podcasts.apple.com/gb/podcast/example/id123?i=456"
+        let result = FeedService.CatalogEpisode(collectionId: 123, trackId: 456,
+            episodeGuid: "episode-guid", episodeUrl: "https://example.com/audio.mp3", trackViewUrl: link)
+        XCTAssertEqual(FeedService.matchingAppleEpisodeURL([result], catalogID: 123,
+            guid: "episode-guid", audioURL: "https://example.com/changed.mp3")?.absoluteString, link)
+        XCTAssertEqual(FeedService.matchingAppleEpisodeURL([result], catalogID: 123,
+            guid: "different-guid", audioURL: "https://example.com/audio.mp3")?.absoluteString, link)
+        XCTAssertNil(FeedService.matchingAppleEpisodeURL([result], catalogID: 789,
+            guid: "episode-guid", audioURL: "https://example.com/audio.mp3"))
+        XCTAssertNil(FeedService.matchingAppleEpisodeURL([result], catalogID: 123,
+            guid: "different-guid", audioURL: "https://example.com/different.mp3"))
+    }
+
+    func testAppleEpisodeSharingRejectsShowOnlyAndMismatchedOrUntrustedLinks() {
+        for link in ["https://podcasts.apple.com/podcast/id123",
+                     "https://podcasts.apple.com/podcast/id123?i=999",
+                     "https://podcasts.apple.com/podcast/id789?i=456",
+                     "https://example.com/podcast/id123?i=456",
+                     "http://podcasts.apple.com/podcast/id123?i=456"] {
+            let result = FeedService.CatalogEpisode(collectionId: 123, trackId: 456,
+                episodeGuid: "episode-guid", episodeUrl: nil, trackViewUrl: link)
+            XCTAssertNil(FeedService.matchingAppleEpisodeURL([result], catalogID: 123,
+                guid: "episode-guid", audioURL: "https://example.com/audio.mp3"))
+        }
+    }
+
     func testRSSParsesPodcastArtworkAudioDurationNotesAndDates() throws {
         let feed = try RSSReader.parse(Data("""
         <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:content="http://purl.org/rss/1.0/modules/content/">

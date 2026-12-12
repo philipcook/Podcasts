@@ -26,7 +26,7 @@ struct LibraryView: View {
             .navigationTitle("Library")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Search", systemImage: "magnifyingglass") { store.subscriptionSheet = SubscriptionSheet() }
+                    Button("Add Podcast", systemImage: "plus") { store.subscriptionSheet = SubscriptionSheet() }
                         .labelStyle(.iconOnly)
                 }
             }

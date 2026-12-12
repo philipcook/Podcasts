@@ -17,6 +17,7 @@ enum EpisodeList: String {
     var podcasts: [Podcast] = []
     var episodes: [Episode] = []
     var shortcutChapterJobs: [ShortcutChapterJob] = []
+    var sharingEpisodeID: UUID?
     var errorMessage: String?
     var refreshing = false
     private(set) var networkAvailable: Bool?

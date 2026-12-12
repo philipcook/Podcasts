@@ -321,6 +321,70 @@ final class RSSReader: NSObject, XMLParserDelegate {
 }
 
 extension FeedService {
+    struct CatalogEpisode: Decodable, Sendable {
+        var collectionId: Int?
+        var trackId: Int?
+        var episodeGuid: String?
+        var episodeUrl: String?
+        var trackViewUrl: String?
+    }
+
+    static func matchingAppleEpisodeURL(_ results: [CatalogEpisode], catalogID: Int,
+                                        guid: String, audioURL: String) -> URL? {
+        for result in results {
+            guard result.collectionId == catalogID,
+                  (!guid.isEmpty && result.episodeGuid == guid) || result.episodeUrl == audioURL,
+                  let trackID = result.trackId, trackID > 0,
+                  let rawURL = result.trackViewUrl, let url = URL(string: rawURL),
+                  isSupportedURL(url), url.scheme == "https", url.host == "podcasts.apple.com",
+                  url.lastPathComponent == "id\(catalogID)",
+                  URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                    .contains(where: { $0.name == "i" && $0.value == String(trackID) }) == true else { continue }
+            return url
+        }
+        return nil
+    }
+
+    static func appleEpisodeURL(catalogID: Int?, feedURL: String, podcastTitle: String,
+                                episodeTitle: String, guid: String, audioURL: String) async throws -> URL {
+        let unavailable = AppFailure.message(String(localized: "This episode could not be found on Apple Podcasts."))
+        var resolvedID = catalogID
+        if resolvedID == nil {
+            let feed = try canonicalURL(feedURL)
+            let podcasts = try await search(podcastTitle)
+            resolvedID = podcasts.first(where: {
+                guard let candidate = $0.feedUrl else { return false }
+                return (try? canonicalURL(candidate)) == feed
+            })?.id
+        }
+        guard let id = resolvedID, id > 0 else { throw unavailable }
+        struct Response: Decodable { var results: [CatalogEpisode] }
+        func episodes(at endpoint: String, items: [URLQueryItem]) async throws -> [CatalogEpisode] {
+            var components = URLComponents(string: endpoint)!
+            components.queryItems = items + [
+                URLQueryItem(name: "entity", value: "podcastEpisode"),
+                URLQueryItem(name: "limit", value: "200"),
+                URLQueryItem(name: "country", value: Locale.current.region?.identifier ?? "US")
+            ]
+            guard let url = components.url else { throw unavailable }
+            let (data, _) = try await fetchData(url, accept: "application/json")
+            return try JSONDecoder().decode(Response.self, from: data).results
+        }
+        let recent = try await episodes(at: "https://itunes.apple.com/lookup", items: [
+            URLQueryItem(name: "id", value: String(id))
+        ])
+        if let url = matchingAppleEpisodeURL(recent, catalogID: id, guid: guid, audioURL: audioURL) { return url }
+        // Search also gives older episodes a chance to match beyond the lookup window.
+        let searched = try await episodes(at: "https://itunes.apple.com/search", items: [
+            URLQueryItem(name: "term", value: "\(podcastTitle) \(episodeTitle)"),
+            URLQueryItem(name: "media", value: "podcast")
+        ])
+        guard let url = matchingAppleEpisodeURL(searched, catalogID: id, guid: guid, audioURL: audioURL) else {
+            throw unavailable
+        }
+        return url
+    }
+
     static func subscriptionURL(_ url: URL) throws -> URL {
         let invalid = AppFailure.message(String(localized: "This podcast link is invalid."))
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),

@@ -112,8 +112,8 @@ HTTP URL through the subscribe route. Avoid publishing links containing private 
   regardless of Auto-Download, and follows the same analysis preference as other downloads.
   Saved episodes stay out of Inbox and Queue until moved or played, and are exempt from automatic
   inactivity and episode-limit archiving.
-- Archive removes an episode from active lists and deletes its download, retaining metadata and progress in Library. Use Move to Inbox or Mark as Unplayed to restore it.
-- Mark as Played additionally sets its played status. Completion and Next Chapter from the final selected chapter mark played,
+- Archive removes an episode from active lists and deletes its download, retaining metadata and progress in Library. Use Move to Inbox or Mark Unplayed to restore it.
+- Mark Played additionally sets its played status. Completion and Next Chapter from the final selected chapter mark played,
   delete local audio, and advance to the next queued episode. Offline, playback continues with the first readable download in queue order. If none is available, playback stops and the remaining episodes stay queued.
   Turn it off in the Queue toolbar to stop and leave the rest of the queue in place. The former
   Settings preference resets to on when upgrading; subsequent choices are remembered.

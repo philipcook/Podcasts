@@ -251,8 +251,8 @@ enum EpisodeAction: String, CaseIterable, Identifiable {
         case .archive: "Archive"
         case .moveToInbox: "Move to Inbox"
         case .moveToSomeday: "Move to Someday"
-        case .markUnplayed: "Mark as Unplayed"
-        case .markPlayed: "Mark as Played"
+        case .markUnplayed: "Mark Unplayed"
+        case .markPlayed: "Mark Played"
         case .generateChapters: "Generate Chapters"
         }
     }
@@ -388,6 +388,11 @@ struct EpisodeActions: View {
                 Divider()
             }
         }
+        Divider()
+        Button("Share Podcast", systemImage: "square.and.arrow.up") {
+            store.sharePodcast(episode)
+        }
+        .disabled(store.sharingEpisodeID != nil)
     }
 
     @ViewBuilder private func button(for action: EpisodeAction) -> some View {
