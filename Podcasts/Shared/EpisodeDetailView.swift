@@ -7,6 +7,51 @@ struct EpisodeDetail: View {
     @AppStorage(PodcastArtworkBackgroundSetting.key(for: .episode))
     private var backgroundStyle = PodcastBackgroundStyle.none
     let episode: Episode
+
+    private var showNotesSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Divider()
+            Text("Show Notes").font(.headline)
+            ShowNotes(html: episode.notes)
+        }
+    }
+
+    private var actionControls: some View {
+        HStack {
+            Button("Play", systemImage: "play.fill") { store.play(episode) }
+                .buttonStyle(.borderedProminent)
+            Menu {
+                EpisodeActions(episode: episode, inbox: episode.placement == .inbox)
+            } label: {
+                Image(systemName: "ellipsis.circle").font(.title)
+            }
+            .accessibilityLabel("Episode actions")
+        }
+    }
+
+    @ViewBuilder
+    private var chapterSection: some View {
+        if !episode.chapters.isEmpty {
+            let chapters = ChapterGroup.groups(for: episode.chapters)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Chapters").font(.headline)
+                    Spacer()
+                    NavigationLink("Manage") {
+                        ChaptersView(episode: episode)
+                    }.font(.subheadline)
+                }
+                ChapterPlaybackRows(episode: episode, chapters: chapters)
+                if episode.analysisMediaID == nil ||
+                    episode.savedTranscriptMediaID != episode.analysisMediaID ||
+                    episode.savedTranscript.isEmpty {
+                    Text("A matching transcript is required to exclude editorial chapters.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -21,40 +66,16 @@ struct EpisodeDetail: View {
                     Text(episode.published == .distantPast ? "Publish date unknown" : episode.published.formatted(date: .abbreviated, time: .omitted))
                     Text(episode.duration.map(TimeText.clock) ?? "Duration unknown")
                 }.font(.subheadline).foregroundStyle(.secondary)
-                HStack {
-                    Button("Play", systemImage: "play.fill") { store.play(episode) }.buttonStyle(.borderedProminent)
-                    Menu { EpisodeActions(episode: episode, inbox: episode.placement == .inbox) }
-                        label: { Image(systemName: "ellipsis.circle").font(.title) }
-                        .accessibilityLabel("Episode actions")
-                }
-                if !episode.chapters.isEmpty {
-                    let chapters = ChapterGroup.groups(for: episode.chapters)
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Text("Chapters").font(.headline)
-                            Spacer()
-                            NavigationLink("Manage") {
-                                ChaptersView(episode: episode)
-                            }.font(.subheadline)
-                        }
-                        ChapterPlaybackRows(episode: episode, chapters: chapters)
-                        if episode.analysisMediaID == nil || episode.savedTranscriptMediaID != episode.analysisMediaID ||
-                            episode.savedTranscript.isEmpty {
-                            Text("A matching transcript is required to exclude editorial chapters.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                Divider()
-                Text("Show Notes").font(.headline)
-                ShowNotes(html: episode.notes)
+                actionControls
+                chapterSection
+                showNotesSection
             }.padding()
         }
         .background {
             PodcastArtworkBackground(url: store.podcast(for: episode)?.artworkURL, surface: .episode)
         }
         .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
-        .tint(backgroundStyle == .none ? .accent : .white)
+        .tint(backgroundStyle == .none ? Color.accentColor : Color.white)
         .navigationTitle("Episode")
         .navigationBarTitleDisplayMode(.inline)
     }

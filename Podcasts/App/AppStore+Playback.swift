@@ -152,7 +152,7 @@ extension AppStore {
                 }
                 try Task.checkCancellation()
                 guard let color = ArtworkAccent.color(from: image),
-                      let backgroundColor = ArtworkAccent.backgroundColor(from: image),
+                      let backgroundColor = ArtworkAccent.progressColor(from: image),
                       let self,
                       self.accentArtworkKey == key else { return }
                 self.accentColor = Color(uiColor: color)

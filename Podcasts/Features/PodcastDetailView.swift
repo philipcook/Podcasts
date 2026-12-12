@@ -38,24 +38,62 @@ struct PodcastDetail: View {
         }.sorted { $0.published > $1.published }
     }
 
+    private var podcastArtworkView: some View {
+        PodcastArtwork(url: podcast.artworkURL, size: 240)
+            .overlay {
+                if refreshingArtwork {
+                    ProgressView()
+                        .padding()
+                        .background(.regularMaterial, in: Circle())
+                }
+            }
+            .contentShape(Rectangle())
+            .onLongPressGesture { refreshArtwork() }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Podcast artwork")
+            .accessibilityHint("Touch and hold to refresh artwork")
+            .accessibilityAction(named: "Refresh artwork") { refreshArtwork() }
+    }
+
+    private func episodeRow(_ episode: Episode) -> some View {
+        Button { selectedEpisode = episode } label: {
+            EpisodeRow(episode: episode, artworkSurface: .library, style: .queue,
+                       showsPodcastName: false)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { EpisodeActions(episode: episode, inbox: episode.placement == .inbox) }
+        .modifier(EpisodeSwipeActions(episode: episode, section: .library,
+                                      inbox: episode.placement == .inbox))
+        .listRowSeparator(.hidden)
+        .episodeRowInsets()
+    }
+
+    private var hasUnplayedEpisodes: Bool {
+        store.episodes.contains { $0.podcastID == podcast.id && !$0.played }
+    }
+
+    private var hasArchivableEpisodes: Bool {
+        store.episodes.contains { $0.podcastID == podcast.id && $0.placement != .history }
+    }
+
+    private var podcastActionsMenu: some View {
+        Menu("Podcast actions", systemImage: "ellipsis.circle") {
+            Button("Mark All as Played", systemImage: "checkmark.circle") {
+                confirmingMarkAllPlayed = true
+            }
+            .disabled(!hasUnplayedEpisodes)
+            Button("Archive All", systemImage: "archivebox") {
+                confirmingArchiveAll = true
+            }
+            .disabled(!hasArchivableEpisodes)
+        }
+    }
+
     var body: some View {
         List {
             Section {
                 VStack(spacing: 12) {
-                    PodcastArtwork(url: podcast.artworkURL, size: 240)
-                        .overlay {
-                            if refreshingArtwork {
-                                ProgressView()
-                                    .padding()
-                                    .background(.regularMaterial, in: Circle())
-                            }
-                        }
-                        .contentShape(Rectangle())
-                        .onLongPressGesture { refreshArtwork() }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Podcast artwork")
-                        .accessibilityHint("Touch and hold to refresh artwork")
-                        .accessibilityAction(named: "Refresh artwork") { refreshArtwork() }
+                    podcastArtworkView
                     Text(podcast.title).font(.title2.bold()).multilineTextAlignment(.center)
                     Text(podcast.publisher).font(.subheadline).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -102,16 +140,7 @@ struct PodcastDetail: View {
                                            description: Text("Try another search or episode filter."))
                 }
                 ForEach(visibleEpisodes) { episode in
-                    Button { selectedEpisode = episode } label: {
-                        EpisodeRow(episode: episode, artworkSurface: .library, style: .queue,
-                                   showsPodcastName: false)
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu { EpisodeActions(episode: episode, inbox: episode.placement == .inbox) }
-                    .modifier(EpisodeSwipeActions(episode: episode, section: .library,
-                                                  inbox: episode.placement == .inbox))
-                    .listRowSeparator(.hidden)
-                    .episodeRowInsets()
+                    episodeRow(episode)
                 }
             }
         }
@@ -123,7 +152,7 @@ struct PodcastDetail: View {
             PodcastArtworkBackground(url: podcast.artworkURL, surface: .podcast)
         }
         .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
-        .tint(backgroundStyle == .none ? .accent : .white)
+        .tint(backgroundStyle == .none ? Color.accentColor : Color.white)
         .navigationTitle(podcast.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
@@ -141,16 +170,7 @@ struct PodcastDetail: View {
                 }
                 .accessibilityLabel("Filter episodes")
                 .accessibilityValue(Text(LocalizedStringKey(episodeFilter.rawValue)))
-                Menu("Podcast actions", systemImage: "ellipsis.circle") {
-                    Button("Mark All as Played", systemImage: "checkmark.circle") {
-                        confirmingMarkAllPlayed = true
-                    }
-                    .disabled(!store.episodes.contains { $0.podcastID == podcast.id && !$0.played })
-                    Button("Archive All", systemImage: "archivebox") {
-                        confirmingArchiveAll = true
-                    }
-                    .disabled(!store.episodes.contains { $0.podcastID == podcast.id && $0.placement != .history })
-                }
+                podcastActionsMenu
                 Button("Podcast Settings", systemImage: "gearshape") { settings = true }
                     .accessibilityLabel("Podcast Settings")
             }

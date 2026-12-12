@@ -228,6 +228,19 @@ enum ArtworkAccent {
         color(from: image, saturation: 0.2, brightness: 0.18)
     }
 
+    static func progressColor(from image: UIImage) -> UIColor? {
+        guard let color = backgroundColor(from: image) else { return nil }
+        var hue: CGFloat = 0
+        var saturation: CGFloat = 0
+        guard color.getHue(&hue, saturation: &saturation, brightness: nil, alpha: nil) else { return nil }
+        let progressHue = hue
+        let progressSaturation = saturation
+        return UIColor { traits in
+            UIColor(hue: progressHue, saturation: progressSaturation,
+                    brightness: traits.userInterfaceStyle == .dark ? 0.18 : 0.95, alpha: 1)
+        }
+    }
+
     static func gradientBackgroundColor(from image: UIImage) -> UIColor? {
         color(from: image, saturation: 0.42, brightness: 0.38, neutralFallback: true)
     }

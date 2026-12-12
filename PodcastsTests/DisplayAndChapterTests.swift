@@ -41,6 +41,25 @@ final class DisplayAndChapterTests: XCTestCase {
         XCTAssertEqual(brightness, 0.38, accuracy: 0.001)
     }
 
+    func testProgressColourAdaptsToAppearanceWithoutChangingGradient() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
+            UIColor(hue: 0.3, saturation: 0.8, brightness: 0.7, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        let color = try XCTUnwrap(ArtworkAccent.progressColor(from: image))
+        let appearances: [(UIUserInterfaceStyle, CGFloat)] = [(.light, 0.95), (.dark, 0.18)]
+        for (style, expectedBrightness) in appearances {
+            let resolved = color.resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+            var hue: CGFloat = 0
+            var saturation: CGFloat = 0
+            var brightness: CGFloat = 0
+            XCTAssertTrue(resolved.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil))
+            XCTAssertEqual(hue, 0.3, accuracy: 0.01)
+            XCTAssertEqual(saturation, 0.2, accuracy: 0.001)
+            XCTAssertEqual(brightness, expectedBrightness, accuracy: 0.001)
+        }
+    }
+
     @MainActor func testArtworkRefreshInvalidatesCachedSizes() async throws {
         let url = try XCTUnwrap(URL(string: "https://example.com/\(UUID().uuidString).png"))
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 128))

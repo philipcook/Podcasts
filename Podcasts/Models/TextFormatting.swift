@@ -47,9 +47,8 @@ enum TimeText {
         let wholeMinutes = floor(validSeconds / 60)
         let style = Duration.UnitsFormatStyle(
             allowedUnits: [.hours, .minutes],
-            width: .abbreviated,
-            locale: locale
-        )
+            width: .abbreviated
+        ).locale(locale)
         return Duration.seconds(wholeMinutes * 60).formatted(style)
     }
 }

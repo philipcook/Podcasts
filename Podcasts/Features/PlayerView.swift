@@ -55,7 +55,7 @@ struct MiniPlayer: View {
         }
         .padding(.horizontal)
         .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
-        .tint(backgroundStyle == .none ? .accent : .white)
+        .tint(backgroundStyle == .none ? Color.accentColor : Color.white)
         .background {
             PodcastArtworkBackground(
                 url: store.podcast(for: episode)?.artworkURL,
@@ -79,6 +79,17 @@ struct PlayerView: View {
         case chapters, transcript, showNotes, episode
         var id: String { rawValue }
     }
+
+    @ViewBuilder
+    private func destinationView(for episode: Episode, destination: PlayerDestination) -> some View {
+        switch destination {
+        case .chapters: ChaptersView(episode: episode)
+        case .transcript: TranscriptView(episode: episode)
+        case .showNotes: ShowNotesView(episode: episode)
+        case .episode: EpisodeDetail(episode: episode)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             if let episode = store.current {
@@ -100,7 +111,7 @@ struct PlayerView: View {
                     .padding([.horizontal, .bottom])
                 }
                 .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
-                .tint(backgroundStyle == .none ? .accent : .white)
+                .tint(backgroundStyle == .none ? Color.accentColor : Color.white)
                 .task(id: episode.localFilename) { store.loadPublisherChapters(for: episode) }
                 .navigationTitle("Now Playing")
                 .navigationBarTitleDisplayMode(.inline)
@@ -116,14 +127,8 @@ struct PlayerView: View {
                 }
                 .sheet(item: $destination) { item in
                     NavigationStack {
-                        Group {
-                            switch item {
-                            case .chapters: ChaptersView(episode: episode)
-                            case .transcript: TranscriptView(episode: episode)
-                            case .showNotes: ShowNotesView(episode: episode)
-                            case .episode: EpisodeDetail(episode: episode)
-                            }
-                        }.toolbar { Button("Done") { destination = nil } }
+                        destinationView(for: episode, destination: item)
+                            .toolbar { Button("Done") { destination = nil } }
                     }
                 }
                 .background {
@@ -205,21 +210,12 @@ struct PlayerView: View {
 }
 
 struct ShowNotesView: View {
-    @Environment(AppStore.self) private var store
-    @AppStorage(PodcastArtworkBackgroundSetting.key(for: .episode))
-    private var backgroundStyle = PodcastBackgroundStyle.none
     let episode: Episode
 
     var body: some View {
-        ScrollView {
+        List {
             ShowNotes(html: episode.notes)
-                .padding()
         }
-        .background {
-            PodcastArtworkBackground(url: store.podcast(for: episode)?.artworkURL, surface: .episode)
-        }
-        .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
-        .tint(backgroundStyle == .none ? .accent : .white)
         .navigationTitle("Show Notes")
         .navigationBarTitleDisplayMode(.inline)
     }
