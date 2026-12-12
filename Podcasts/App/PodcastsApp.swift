@@ -46,6 +46,7 @@ import UserNotifications
             if !testing { library.monitorNetwork() }
             _store = State(initialValue: library)
             AppDelegate.store = library
+            if !testing { WatchBridge.shared.start(library) }
             HomeScreenSceneDelegate.updateShortcut(playing: false)
             startupError = nil
         } catch {

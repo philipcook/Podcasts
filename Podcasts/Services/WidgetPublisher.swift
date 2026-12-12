@@ -136,6 +136,7 @@ import WidgetKit
     }
 
     private func write(cachedOnly: Bool = false) async {
+        WatchBridge.shared.publish()
         guard let store, let directory = WidgetSnapshot.artworkDirectory, let url = WidgetSnapshot.fileURL else {
             if !reportedUnavailable {
                 reportedUnavailable = true

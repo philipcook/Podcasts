@@ -1,6 +1,6 @@
 # Podcasts
 
-Native iPhone podcast player for iOS 26+.
+Native iPhone podcast player for iOS 26+ with a watchOS 26+ playback remote.
 Bundle identifier: `org.philipcook.Podcasts`.
 
 ## Open and run
@@ -25,6 +25,26 @@ identifier or persisted library.
 
 App wording follows the iOS app language where regional English differs (for example, **Analyse**
 in British English and **Analyze** in US English). Podcast content stays in its original language.
+
+## Apple Watch
+
+The shared Podcasts scheme embeds PodiumWatch and PodiumWatchWidget. Use the same
+development team for all targets. The two Watch targets share the existing
+`group.org.philipcook.Podcasts` App Group on the Watch. WatchConnectivity carries
+commands and playback information between the devices. The iPhone owns all audio
+and library state. The Watch has no download or streaming mode.
+
+Open Podium on a paired Watch to control Now Playing. Turn the Crown for iPhone
+volume, tap a skip button for the configured interval, hold it for a chapter jump,
+or tap the chapter title to choose a selected chapter. Swipe left to play an item
+from Up Next. Add the circular complication for quick access or the rectangular
+Smart Stack widget for the episode and a play/pause action that opens the remote.
+
+For device validation, try a locked iPhone with headphones, a pause and resume
+from the widget, Double Tap, and Crown scrolling in both lists. Check that a hold
+sends just one chapter command, that an episode change invalidates stale commands,
+and that reconnecting after moving out of range never replays missed taps.
+Check the player on a smaller Watch and with larger text as well as on Ultra.
 
 ## Features
 
