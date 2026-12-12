@@ -3,6 +3,8 @@ import UIKit
 
 struct MiniPlayer: View {
     @Environment(AppStore.self) private var store
+    @AppStorage(PodcastArtworkBackgroundSetting.key(for: .miniPlayer))
+    private var backgroundStyle = PodcastBackgroundStyle.none
     let episode: Episode
     private var podcastTitle: String {
         store.podcast(for: episode)?.title ?? ""
@@ -33,7 +35,9 @@ struct MiniPlayer: View {
                             }
                         }
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(backgroundStyle == .none
+                                         ? Color(uiColor: .secondaryLabel)
+                                         : .white.opacity(0.72))
                     }
                     Spacer(minLength: 0)
                 }
@@ -50,7 +54,8 @@ struct MiniPlayer: View {
             }.buttonStyle(.borderless).foregroundStyle(.tint).accessibilityLabel("Forward \(store.forwardInterval.rawValue) seconds")
         }
         .padding(.horizontal)
-        .foregroundStyle(.primary)
+        .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
+        .tint(backgroundStyle == .none ? .accent : .white)
         .background {
             PodcastArtworkBackground(
                 url: store.podcast(for: episode)?.artworkURL,
@@ -66,6 +71,8 @@ struct MiniPlayer: View {
 struct PlayerView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(PodcastArtworkBackgroundSetting.key(for: .nowPlaying))
+    private var backgroundStyle = PodcastBackgroundStyle.none
     @State private var destination: PlayerDestination?
     @State private var scrubPosition: Double?
     enum PlayerDestination: String, Identifiable {
@@ -92,6 +99,8 @@ struct PlayerView: View {
                     .font(.subheadline).buttonStyle(.plain)
                     .padding([.horizontal, .bottom])
                 }
+                .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
+                .tint(backgroundStyle == .none ? .accent : .white)
                 .task(id: episode.localFilename) { store.loadPublisherChapters(for: episode) }
                 .navigationTitle("Now Playing")
                 .navigationBarTitleDisplayMode(.inline)
@@ -134,12 +143,19 @@ struct PlayerView: View {
             VStack(spacing: 24) {
                 EpisodeArtwork(episode: episode, surface: .nowPlaying, size: 280)
                 VStack(spacing: 6) {
-                    Text(store.podcast(for: episode)?.title ?? "").foregroundStyle(.secondary)
+                    Text(store.podcast(for: episode)?.title ?? "")
+                        .foregroundStyle(backgroundStyle == .none
+                                         ? Color(uiColor: .secondaryLabel)
+                                         : .white.opacity(0.72))
                         .multilineTextAlignment(.center)
                     Button { destination = .episode } label: { Text(episode.title).font(.title2.bold()).multilineTextAlignment(.center) }
                         .buttonStyle(.plain)
                     if let title = playback.currentChapterTitle(for: episode) {
-                        Text(title).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Text(title)
+                            .foregroundStyle(backgroundStyle == .none
+                                             ? Color(uiColor: .secondaryLabel)
+                                             : .white.opacity(0.72))
+                            .multilineTextAlignment(.center)
                     }
                 }
                 if playback.loading { ProgressView("Loading audio…") }
@@ -152,7 +168,10 @@ struct PlayerView: View {
                         Text(TimeText.clock(scrubPosition ?? playback.position))
                         Spacer()
                         Text("-" + TimeText.clock(max(0, playback.duration - (scrubPosition ?? playback.position))))
-                    }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }.font(.caption.monospacedDigit())
+                        .foregroundStyle(backgroundStyle == .none
+                                         ? Color(uiColor: .secondaryLabel)
+                                         : .white.opacity(0.72))
                 }
             }
             Spacer(minLength: 24)
@@ -187,6 +206,8 @@ struct PlayerView: View {
 
 struct ShowNotesView: View {
     @Environment(AppStore.self) private var store
+    @AppStorage(PodcastArtworkBackgroundSetting.key(for: .episode))
+    private var backgroundStyle = PodcastBackgroundStyle.none
     let episode: Episode
 
     var body: some View {
@@ -197,6 +218,8 @@ struct ShowNotesView: View {
         .background {
             PodcastArtworkBackground(url: store.podcast(for: episode)?.artworkURL, surface: .episode)
         }
+        .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
+        .tint(backgroundStyle == .none ? .accent : .white)
         .navigationTitle("Show Notes")
         .navigationBarTitleDisplayMode(.inline)
     }

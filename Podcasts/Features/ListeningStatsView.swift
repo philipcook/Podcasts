@@ -62,6 +62,6 @@ struct ListeningStatsView: View {
     }
 
     private func duration(_ seconds: Double) -> String {
-        Duration.seconds(seconds.rounded()).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated))
+        TimeText.listeningStatsDuration(seconds)
     }
 }

@@ -290,6 +290,16 @@
           }
         }
       }
+    },
+    "%@ (App Default)" : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (App Default)"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

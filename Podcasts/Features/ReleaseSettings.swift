@@ -36,15 +36,20 @@ struct PlayerPreferences: View {
 struct PodcastPlaybackPreferences: View {
     let podcast: Podcast
     @Environment(AppStore.self) private var store
+    @AppStorage("playback.speed") private var defaultSpeed = 1.0
     @AppStorage private var speed: Double
     init(podcast: Podcast) {
         self.podcast = podcast
         _speed = AppStorage(wrappedValue: 0, "speed.\(podcast.id)")
     }
+    private var defaultSpeedLabel: String {
+        let value = PlaybackController.speeds.contains(defaultSpeed) ? defaultSpeed : 1
+        return "\(value.formatted())×"
+    }
     var body: some View {
         Section("Playback Preferences") {
             Picker("Playback Speed", selection: $speed) {
-                Text("Use App Default").tag(0.0)
+                Text("\(defaultSpeedLabel) (App Default)").tag(0.0)
                 ForEach(PlaybackController.speeds, id: \.self) { Text("\($0.formatted())×").tag($0) }
             }.onChange(of: speed) { store.playback.refreshSpeed() }
             SilencePicker(podcastID: podcast.id)
@@ -56,15 +61,19 @@ struct PodcastPlaybackPreferences: View {
 }
 
 private struct ChapterOverridePicker: View {
+    @Environment(AppStore.self) private var store
     let kind: ChapterKind
     @AppStorage private var value: Bool?
     init(podcast: Podcast, kind: ChapterKind) {
         self.kind = kind
         _value = AppStorage("chapter.\(podcast.id).\(kind.rawValue)")
     }
+    private var defaultValueLabel: String {
+        String(localized: store.includedChapterKinds.contains(kind) ? "Include" : "Skip")
+    }
     var body: some View {
         Picker(kind.label ?? kind.rawValue, selection: $value) {
-            Text("Use App Default").tag(Bool?.none)
+            Text("\(defaultValueLabel) (App Default)").tag(Bool?.none)
             Text("Include").tag(Optional(true))
             Text("Skip").tag(Optional(false))
         }
@@ -154,7 +163,7 @@ struct SilencePicker: View {
             set: { store.setTrimSilence(SilenceLevel(rawValue: $0), for: podcastID) }
         )) {
             if podcastID != nil {
-                Text("Use App Default (\(global.title))").tag("")
+                Text("\(global.title) (App Default)").tag("")
             }
             ForEach(SilenceLevel.allCases, id: \.self) { level in
                 Text(level.title).tag(level.rawValue)

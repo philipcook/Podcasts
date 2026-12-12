@@ -62,6 +62,7 @@ struct RootView: View {
                 BackgroundWork.schedule()
             }
         }
+        .accentColor(store.accentColor)
         .tint(store.accentColor)
     }
 

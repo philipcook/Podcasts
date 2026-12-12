@@ -136,9 +136,9 @@ struct PodcastArtworkBackground: View {
                             .overlay {
                                 LinearGradient(
                                     stops: [
-                                        .init(color: .black.opacity(0.22), location: 0),
-                                        .init(color: .black.opacity(0.30), location: 0.45),
-                                        .init(color: .black.opacity(0.68), location: 1)
+                                        .init(color: .black.opacity(0.14), location: 0),
+                                        .init(color: .black.opacity(0.18), location: 0.45),
+                                        .init(color: .black.opacity(0.48), location: 1)
                                     ],
                                     startPoint: .top,
                                     endPoint: .bottom
@@ -151,9 +151,9 @@ struct PodcastArtworkBackground: View {
                         .overlay {
                             LinearGradient(
                                 stops: [
-                                    .init(color: .black.opacity(0.24), location: 0),
-                                    .init(color: .black.opacity(0.04), location: 0.48),
-                                    .init(color: .black.opacity(0.46), location: 1)
+                                    .init(color: .black.opacity(0.12), location: 0),
+                                    .init(color: .black.opacity(0.02), location: 0.48),
+                                    .init(color: .black.opacity(0.34), location: 1)
                                 ],
                                 startPoint: .top,
                                 endPoint: .bottom
@@ -165,7 +165,7 @@ struct PodcastArtworkBackground: View {
                                 RadialGradient(
                                     stops: [
                                         .init(color: .clear, location: 0.35),
-                                        .init(color: .black.opacity(0.38), location: 1)
+                                        .init(color: .black.opacity(0.24), location: 1)
                                     ],
                                     center: .center,
                                     startRadius: min(size.width, size.height) * 0.16,
@@ -203,9 +203,12 @@ struct PodcastArtworkBackground: View {
         } else {
             image = await ArtworkCache.shared.image(for: source, pixelSize: 256)
         }
-        guard !Task.isCancelled, let image, let color = ArtworkAccent.backgroundColor(from: image) else { return }
+        guard !Task.isCancelled, let image else { return }
+        if let color = ArtworkAccent.gradientBackgroundColor(from: image) {
+            gradientColor = Color(uiColor: color)
+        }
+        guard let color = ArtworkAccent.backgroundColor(from: image) else { return }
         accentColor = Color(uiColor: color)
-        gradientColor = Color(uiColor: ArtworkAccent.gradientBackgroundColor(from: image) ?? color)
         washColor = Color(uiColor: ArtworkAccent.relatedBackgroundColor(from: color))
     }
 
@@ -226,7 +229,7 @@ enum ArtworkAccent {
     }
 
     static func gradientBackgroundColor(from image: UIImage) -> UIColor? {
-        color(from: image, saturation: 0.42, brightness: 0.22)
+        color(from: image, saturation: 0.42, brightness: 0.38, neutralFallback: true)
     }
 
     static func relatedBackgroundColor(from color: UIColor) -> UIColor {
@@ -248,7 +251,8 @@ enum ArtworkAccent {
     private static func color(
         from image: UIImage,
         saturation outputSaturation: CGFloat,
-        brightness outputBrightness: CGFloat
+        brightness outputBrightness: CGFloat,
+        neutralFallback: Bool = false
     ) -> UIColor? {
         guard let source = image.cgImage else { return nil }
         let width = 32
@@ -272,9 +276,11 @@ enum ArtworkAccent {
         var weights = [CGFloat](repeating: 0, count: 24)
         var hueX = [CGFloat](repeating: 0, count: 24)
         var hueY = [CGFloat](repeating: 0, count: 24)
+        var hasVisiblePixels = false
         for offset in stride(from: 0, to: pixels.count, by: 4) {
             let alpha = CGFloat(pixels[offset + 3]) / 255
             guard alpha > 0.5 else { continue }
+            hasVisiblePixels = true
             let color = UIColor(
                 red: CGFloat(pixels[offset]) / 255 / alpha,
                 green: CGFloat(pixels[offset + 1]) / 255 / alpha,
@@ -292,7 +298,10 @@ enum ArtworkAccent {
             hueY[bucket] += sin(hue * 2 * .pi) * saturation
         }
         guard let bucket = weights.indices.max(by: { weights[$0] < weights[$1] }),
-              weights[bucket] > 0 else { return nil }
+              weights[bucket] > 0 else {
+            return neutralFallback && hasVisiblePixels
+                ? UIColor(white: outputBrightness, alpha: 1) : nil
+        }
         let hue = atan2(hueY[bucket], hueX[bucket]) / (2 * .pi)
         let normalizedHue = hue < 0 ? hue + 1 : hue
         return UIColor(

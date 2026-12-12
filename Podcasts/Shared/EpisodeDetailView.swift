@@ -4,6 +4,8 @@ import WebKit
 
 struct EpisodeDetail: View {
     @Environment(AppStore.self) private var store
+    @AppStorage(PodcastArtworkBackgroundSetting.key(for: .episode))
+    private var backgroundStyle = PodcastBackgroundStyle.none
     let episode: Episode
     var body: some View {
         ScrollView {
@@ -51,6 +53,8 @@ struct EpisodeDetail: View {
         .background {
             PodcastArtworkBackground(url: store.podcast(for: episode)?.artworkURL, surface: .episode)
         }
+        .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
+        .tint(backgroundStyle == .none ? .accent : .white)
         .navigationTitle("Episode")
         .navigationBarTitleDisplayMode(.inline)
     }

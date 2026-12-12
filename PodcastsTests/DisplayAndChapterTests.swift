@@ -9,6 +9,38 @@ import XCTest
 @testable import Podcasts
 
 final class DisplayAndChapterTests: XCTestCase {
+    func testMonochromeArtworkUsesNeutralGradient() throws {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32))
+        for background in [UIColor.black, .white] {
+            let image = renderer.image { context in
+                background.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+                (background == .black ? UIColor.white : .black).setFill()
+                context.fill(CGRect(x: 8, y: 8, width: 16, height: 16))
+            }
+            let color = try XCTUnwrap(ArtworkAccent.gradientBackgroundColor(from: image))
+            var white: CGFloat = 0
+            XCTAssertTrue(color.getWhite(&white, alpha: nil))
+            XCTAssertEqual(white, 0.38, accuracy: 0.001)
+            XCTAssertNil(ArtworkAccent.backgroundColor(from: image))
+        }
+    }
+
+    func testColouredArtworkRetainsGradientHue() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
+            UIColor(hue: 0.3, saturation: 0.8, brightness: 0.7, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        let color = try XCTUnwrap(ArtworkAccent.gradientBackgroundColor(from: image))
+        var hue: CGFloat = 0
+        var saturation: CGFloat = 0
+        var brightness: CGFloat = 0
+        XCTAssertTrue(color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil))
+        XCTAssertEqual(hue, 0.3, accuracy: 0.01)
+        XCTAssertEqual(saturation, 0.42, accuracy: 0.001)
+        XCTAssertEqual(brightness, 0.38, accuracy: 0.001)
+    }
+
     @MainActor func testArtworkRefreshInvalidatesCachedSizes() async throws {
         let url = try XCTUnwrap(URL(string: "https://example.com/\(UUID().uuidString).png"))
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 128))
@@ -54,6 +86,12 @@ final class DisplayAndChapterTests: XCTestCase {
         XCTAssertEqual(TimeText.roundedDuration(.infinity), "Duration unknown")
         XCTAssertEqual(FileSizeText.format(143_400_000), "143 MB")
         XCTAssertEqual(FileSizeText.format(4_600_000), "5 MB")
+    }
+
+    func testListeningStatsDurationUsesLocalizedWholeMinutes() {
+        let locale = Locale(identifier: "en_US")
+        XCTAssertEqual(TimeText.listeningStatsDuration(3899, locale: locale), "1 hr, 4 min")
+        XCTAssertEqual(TimeText.listeningStatsDuration(3599, locale: locale), "59 min")
     }
 
     func testEpisodeListDurationAndPlaybackFraction() throws {

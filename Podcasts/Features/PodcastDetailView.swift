@@ -3,6 +3,8 @@ import SwiftUI
 struct PodcastDetail: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(PodcastArtworkBackgroundSetting.key(for: .podcast))
+    private var backgroundStyle = PodcastBackgroundStyle.none
     let podcast: Podcast
     @State private var settings = false
     @State private var expandedDescription = false
@@ -120,6 +122,8 @@ struct PodcastDetail: View {
         .background {
             PodcastArtworkBackground(url: podcast.artworkURL, surface: .podcast)
         }
+        .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
+        .tint(backgroundStyle == .none ? .accent : .white)
         .navigationTitle(podcast.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
@@ -196,11 +200,22 @@ struct PodcastDetail: View {
 struct PodcastSettings: View {
     @Environment(AppStore.self) private var store
     @Bindable var podcast: Podcast
+    @AppStorage("retention.limit") private var defaultEpisodeLimit = 0
+    @AppStorage("retention.days") private var defaultInactiveDays = 0
     var onUnsubscribe: () -> Void
     @State private var firstText = ""
     @State private var lastText = ""
     @State private var skipError: String?
     @State private var confirmingUnsubscribe = false
+    private var defaultAnalysisLabel: String {
+        String(localized: store.automaticallyAnalyzeDownloads ? "On" : "Off")
+    }
+    private var defaultInactiveDaysLabel: String {
+        (Inactivity(rawValue: defaultInactiveDays) ?? .never).label
+    }
+    private var defaultEpisodeLimitLabel: String {
+        defaultEpisodeLimit > 0 ? "\(defaultEpisodeLimit) most recent" : String(localized: "No Limit")
+    }
     var body: some View {
         Form {
             Section {
@@ -209,7 +224,7 @@ struct PodcastSettings: View {
                     get: { podcast.automaticDownloadAnalysisOverride },
                     set: { store.setAutomaticDownloadAnalysisOverride($0, for: podcast) }
                 )) {
-                    Text("Use App Default").tag(Bool?.none)
+                    Text("\(defaultAnalysisLabel) (App Default)").tag(Bool?.none)
                     Text("On").tag(Optional(true))
                     Text("Off").tag(Optional(false))
                 }
@@ -231,11 +246,11 @@ struct PodcastSettings: View {
             }
             Section {
                 Picker("Inactive Episodes", selection: $podcast.inactiveDays) {
-                    Text("Use App Default").tag(-1)
+                    Text("\(defaultInactiveDaysLabel) (App Default)").tag(-1)
                     ForEach(Inactivity.allCases) { Text($0.label).tag($0.rawValue) }
                 }.onChange(of: podcast.inactiveDays) { store.settingsChanged() }
                 Picker("Episode Limit", selection: $podcast.episodeLimit) {
-                    Text("Use App Default").tag(-1)
+                    Text("\(defaultEpisodeLimitLabel) (App Default)").tag(-1)
                     Text("No Limit").tag(0)
                     Text("1 most recent").tag(1)
                     Text("2 most recent").tag(2)

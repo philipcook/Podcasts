@@ -41,6 +41,17 @@ enum TimeText {
         let remainder = minutes % 60
         return hours > 0 ? (remainder > 0 ? "\(hours)h \(remainder)m" : "\(hours)h") : "\(minutes)m"
     }
+
+    static func listeningStatsDuration(_ seconds: Double, locale: Locale = .autoupdatingCurrent) -> String {
+        let validSeconds = max(0, seconds.isFinite ? seconds : 0)
+        let wholeMinutes = floor(validSeconds / 60)
+        let style = Duration.UnitsFormatStyle(
+            allowedUnits: [.hours, .minutes],
+            width: .abbreviated,
+            locale: locale
+        )
+        return Duration.seconds(wholeMinutes * 60).formatted(style)
+    }
 }
 
 enum FileSizeText {

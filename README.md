@@ -56,6 +56,8 @@ episode rows use the same podcast, episode and date/duration layout without repe
 Library badges share cached unplayed counts, including archived episodes, and update when
 episodes are added, removed or marked played/unplayed. Podcast episode lists load only when opened.
 Artwork is downsampled off the main thread to its displayed size, cached in memory, and retained in a bounded disk cache for scrolling and later launches. Refreshing artwork replaces cached copies.
+Controls and accent-coloured labels follow the current or most recently played podcast's
+artwork colour, including Settings picker values when playback switches podcasts.
 
 **Settings › Background** independently selects None, Artwork, Gradient or Color Wash for
 Now Playing, episode, podcast and mini-player backgrounds. Gradient and Color Wash use the
