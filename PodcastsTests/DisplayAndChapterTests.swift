@@ -23,6 +23,14 @@ final class DisplayAndChapterTests: XCTestCase {
             XCTAssertTrue(color.getWhite(&white, alpha: nil))
             XCTAssertEqual(white, 0.38, accuracy: 0.001)
             XCTAssertNil(ArtworkAccent.backgroundColor(from: image))
+
+            let progress = try XCTUnwrap(ArtworkAccent.progressColor(from: image))
+            let appearances: [(UIUserInterfaceStyle, CGFloat)] = [(.light, 0.9), (.dark, 0.24)]
+            for (style, expectedWhite) in appearances {
+                let resolved = progress.resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+                XCTAssertTrue(resolved.getWhite(&white, alpha: nil))
+                XCTAssertEqual(white, expectedWhite, accuracy: 0.001)
+            }
         }
     }
 

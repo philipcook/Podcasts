@@ -399,13 +399,12 @@ private struct EpisodeListRowBackground: View {
             .overlay {
                 if let currentEpisode, let fraction = store.playback.progress(for: currentEpisode)?.fraction, fraction > 0 {
                     GeometryReader { geometry in
-                        RoundedRectangle(cornerRadius: 6)
+                        Rectangle()
                             .fill(store.backgroundAccentColor)
                             .frame(width: geometry.size.width * fraction)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                    .padding(4)
+                    .clipShape(RoundedRectangle(cornerRadius: 20))
                     .accessibilityHidden(true)
                 }
             }

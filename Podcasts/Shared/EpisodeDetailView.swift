@@ -12,7 +12,7 @@ struct EpisodeDetail: View {
         VStack(alignment: .leading, spacing: 12) {
             Divider()
             Text("Show Notes").font(.headline)
-            ShowNotes(html: episode.notes)
+            ShowNotes(html: episode.notes, usesArtworkBackground: backgroundStyle != .none)
         }
     }
 
@@ -20,10 +20,18 @@ struct EpisodeDetail: View {
         HStack {
             Button("Play", systemImage: "play.fill") { store.play(episode) }
                 .buttonStyle(.borderedProminent)
+                .foregroundStyle(backgroundStyle == .none ? Color.primary : Color.black)
             Menu {
                 EpisodeActions(episode: episode, inbox: episode.placement == .inbox)
             } label: {
-                Image(systemName: "ellipsis.circle").font(.title)
+                Image(systemName: "ellipsis.circle")
+                    .font(.title)
+                    .frame(width: 44, height: 44)
+                    .background {
+                        if backgroundStyle != .none {
+                            Circle().fill(.black.opacity(0.55))
+                        }
+                    }
             }
             .accessibilityLabel("Episode actions")
         }
@@ -39,9 +47,18 @@ struct EpisodeDetail: View {
                     Spacer()
                     NavigationLink("Manage") {
                         ChaptersView(episode: episode)
-                    }.font(.subheadline)
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background {
+                        if backgroundStyle != .none {
+                            Capsule().fill(.black.opacity(0.55))
+                        }
+                    }
                 }
-                ChapterPlaybackRows(episode: episode, chapters: chapters)
+                ChapterPlaybackRows(episode: episode, chapters: chapters,
+                                    usesArtworkBackground: backgroundStyle != .none)
                 if episode.analysisMediaID == nil ||
                     episode.savedTranscriptMediaID != episode.analysisMediaID ||
                     episode.savedTranscript.isEmpty {
@@ -83,6 +100,7 @@ struct EpisodeDetail: View {
 
 struct ShowNotes: UIViewRepresentable {
     let html: String
+    var usesArtworkBackground = false
     @State private var height: CGFloat = 1
 
     func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
@@ -104,13 +122,17 @@ struct ShowNotes: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: ContentWebView, context: Context) {
-        guard context.coordinator.lastHTML != html else { return }
+        guard context.coordinator.lastHTML != html ||
+                context.coordinator.lastUsesArtworkBackground != usesArtworkBackground else { return }
         context.coordinator.lastHTML = html
+        context.coordinator.lastUsesArtworkBackground = usesArtworkBackground
         context.coordinator.contentVersion += 1
+        let textColor = usesArtworkBackground ? "#fff" : "CanvasText"
+        let linkColor = usesArtworkBackground ? "#a8d7ff" : "#075ec8"
         view.loadHTMLString("""
         <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-        <style>:root{color-scheme:light dark}body{display:flow-root;font:-apple-system-body;margin:0;overflow-wrap:anywhere}a{color:#3983df}</style>
+        <style>:root{color-scheme:light dark}body{display:flow-root;font:-apple-system-body;margin:0;overflow-wrap:anywhere;color:\(textColor)}body,body *{color:inherit!important}a{color:\(linkColor)!important;text-decoration:underline}</style>
         </head><body>\(html)</body></html>
         """, baseURL: nil)
     }
@@ -134,6 +156,7 @@ struct ShowNotes: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         var lastHTML: String?
+        var lastUsesArtworkBackground = false
         var contentVersion = 0
         private var height: Binding<CGFloat>
         private var contentSizeObservation: NSKeyValueObservation?

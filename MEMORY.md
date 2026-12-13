@@ -1,6 +1,7 @@
 # Repository memory
 
-This file records durable repository-specific architecture and workflow facts for future coding sessions. Update it when the shared implementation conventions change.
+Read `~/Repos/MEMORY.md` for shared performance, Xcode, verification and handover
+guidance. Read local `AGENTS.md` before editing, especially for the test policy.
 
 ## App and build
 
@@ -10,8 +11,9 @@ This file records durable repository-specific architecture and workflow facts fo
 
 ## Responsiveness
 
-- Review each change for delays to taps, scrolling, navigation, launch and playback. Keep expensive parsing, audio work and historical aggregation off the main actor. Avoid library-wide scans, repeated sorting and rebuilding derived data in SwiftUI bodies or playback callbacks. Invalidate caches when their inputs change and cancel obsolete work.
-- For performance-sensitive changes, compare representative workloads and check correctness. Distinguish isolated timings from device measurements. Pay particular attention to large libraries, long feeds and busy playback while scrolling.
+- Check large libraries, long feeds and scrolling during active playback.
+  Pay particular attention to library scans in episode rows and repeated work
+  in playback callbacks.
 
 ## Architecture
 
@@ -59,9 +61,4 @@ This file records durable repository-specific architecture and workflow facts fo
 
 - `PodcastsTests/PodcastTests.swift` covers feed parsing, library lifecycle/persistence, downloads, and analysis/chapter policies. `PodcastsTests/OPMLTests.swift` covers OPML. `PodcastsUITests/NavigationTests.swift` covers navigation, menu actions, and player/settings access.
 - The Debug-only `UI_TESTING` launch argument seeds an in-memory library and bypasses Apple Intelligence hardware gating to enable deterministic UI tests. It does not validate real transcription or model output.
-- Use the simulator test command in `README.md`. Apple Intelligence accuracy, background execution, and actual audio playback require a separate signed physical-device check; do not claim these are proven by simulator tests.
-
-## Editing guidance
-
-- Read `AGENTS.md` before making changes. Preserve unrelated work in a dirty checkout and do not delete, overwrite, or commit generated `DerivedData/` or `dist/` output.
-- Avoid running tests automatically for code changes; ask the user whether they want tests run and recommend whether validation is worthwhile.
+- Use the simulator test command in `README.md`. Apple Intelligence accuracy, background execution, and actual audio playback require a separate signed physical-device check.

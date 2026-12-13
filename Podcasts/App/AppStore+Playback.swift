@@ -133,8 +133,8 @@ extension AppStore {
               let url = URL(string: rawURL) else {
             accentArtworkTask?.cancel()
             accentArtworkKey = nil
-            accentColor = Color(uiColor: .systemBlue)
-            backgroundAccentColor = Color(uiColor: .systemBackground)
+            accentColor = Color(uiColor: ArtworkAccent.fallbackColor)
+            backgroundAccentColor = Color(uiColor: ArtworkAccent.neutralProgressColor)
             return
         }
 
@@ -143,20 +143,22 @@ extension AppStore {
 
         accentArtworkTask?.cancel()
         accentArtworkKey = key
-        accentColor = Color(uiColor: .systemBlue)
-        backgroundAccentColor = Color(uiColor: .systemBackground)
+        accentColor = Color(uiColor: ArtworkAccent.fallbackColor)
+        backgroundAccentColor = Color(uiColor: ArtworkAccent.neutralProgressColor)
         accentArtworkTask = Task { [weak self] in
             do {
                 guard let image = await ArtworkCache.shared.image(for: url, pixelSize: 256) else {
                     throw AppFailure.message("Artwork could not be loaded for the accent color.")
                 }
                 try Task.checkCancellation()
-                guard let color = ArtworkAccent.color(from: image),
-                      let backgroundColor = ArtworkAccent.progressColor(from: image),
-                      let self,
+                guard let self,
                       self.accentArtworkKey == key else { return }
-                self.accentColor = Color(uiColor: color)
-                self.backgroundAccentColor = Color(uiColor: backgroundColor)
+                if let color = ArtworkAccent.color(from: image) {
+                    self.accentColor = Color(uiColor: color)
+                }
+                if let backgroundColor = ArtworkAccent.progressColor(from: image) {
+                    self.backgroundAccentColor = Color(uiColor: backgroundColor)
+                }
             } catch is CancellationError {
             } catch {
                 self?.logger.error("Artwork accent color: \((error as NSError).code, privacy: .public)")

@@ -76,7 +76,7 @@ struct ShortcutSetupView: View {
     }
 }
 
-private struct ChapterQueueLink: View {
+struct ChapterQueueLink: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {

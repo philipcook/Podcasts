@@ -82,9 +82,9 @@ struct PodcastArtworkBackground: View {
     @Environment(AppStore.self) private var store
     @AppStorage private var style: PodcastBackgroundStyle
     @AppStorage private var episodeArtworkStyle: EpisodeArtworkStyle
-    @State private var accentColor = Color(uiColor: .systemBlue)
-    @State private var gradientColor = Color(uiColor: .systemBlue)
-    @State private var washColor = Color(uiColor: .systemBlue)
+    @State private var accentColor = Color(uiColor: ArtworkAccent.fallbackColor)
+    @State private var gradientColor = Color(uiColor: ArtworkAccent.fallbackColor)
+    @State private var washColor = Color(uiColor: ArtworkAccent.fallbackColor)
 
     init(url: String?, surface: PodcastBackgroundSurface, episode: Episode? = nil) {
         self.url = url
@@ -193,9 +193,9 @@ struct PodcastArtworkBackground: View {
     }
 
     private func loadAccentColor() async {
-        accentColor = Color(uiColor: .systemBlue)
-        gradientColor = Color(uiColor: .systemBlue)
-        washColor = Color(uiColor: .systemBlue)
+        accentColor = Color(uiColor: ArtworkAccent.fallbackColor)
+        gradientColor = Color(uiColor: ArtworkAccent.fallbackColor)
+        washColor = Color(uiColor: ArtworkAccent.fallbackColor)
         guard let url = effectiveArtworkURL, let source = URL(string: url) else { return }
         let image: UIImage?
         if let refreshed = store.refreshedArtwork[url] {
@@ -220,6 +220,12 @@ struct PodcastArtworkBackground: View {
 }
 
 enum ArtworkAccent {
+    static let fallbackColor = UIColor(red: 110 / 255, green: 119 / 255, blue: 237 / 255, alpha: 1)
+
+    static let neutralProgressColor = UIColor { traits in
+        UIColor(white: traits.userInterfaceStyle == .dark ? 0.24 : 0.9, alpha: 1)
+    }
+
     static func color(from image: UIImage) -> UIColor? {
         color(from: image, saturation: 0.78, brightness: 0.82)
     }
@@ -229,10 +235,13 @@ enum ArtworkAccent {
     }
 
     static func progressColor(from image: UIImage) -> UIColor? {
-        guard let color = backgroundColor(from: image) else { return nil }
+        guard let color = color(from: image, saturation: 0.2, brightness: 0.18, neutralFallback: true) else {
+            return nil
+        }
         var hue: CGFloat = 0
         var saturation: CGFloat = 0
         guard color.getHue(&hue, saturation: &saturation, brightness: nil, alpha: nil) else { return nil }
+        guard saturation > 0 else { return neutralProgressColor }
         let progressHue = hue
         let progressSaturation = saturation
         return UIColor { traits in

@@ -389,7 +389,7 @@ struct EpisodeActions: View {
             }
         }
         Divider()
-        Button("Share Podcast", systemImage: "square.and.arrow.up") {
+        Button("Share Episode", systemImage: "square.and.arrow.up") {
             store.sharePodcast(episode)
         }
         .disabled(store.sharingEpisodeID != nil)

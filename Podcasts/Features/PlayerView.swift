@@ -108,6 +108,7 @@ struct PlayerView: View {
                         Button { destination = .showNotes } label: { Label("Show Notes", systemImage: "note.text") }
                     }
                     .font(.subheadline).buttonStyle(.plain)
+                    .foregroundStyle(store.accentColor)
                     .padding([.horizontal, .bottom])
                 }
                 .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
@@ -116,6 +117,11 @@ struct PlayerView: View {
                 .navigationTitle("Now Playing")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
+                    ToolbarItem(placement: .principal) {
+                        Text("Now Playing")
+                            .font(.headline)
+                            .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
+                    }
                     ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "chevron.down") { dismiss() } }
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {

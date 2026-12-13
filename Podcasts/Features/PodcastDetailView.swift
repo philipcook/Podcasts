@@ -78,6 +78,13 @@ struct PodcastDetail: View {
 
     private var podcastActionsMenu: some View {
         Menu("Podcast actions", systemImage: "ellipsis.circle") {
+            Button("Share Podcast", systemImage: "square.and.arrow.up") {
+                store.sharePodcast(podcast)
+            }
+            .disabled(store.sharingPodcastID != nil)
+            Button("Copy Feed", systemImage: "doc.on.doc") {
+                store.copyPodcastFeed(podcast)
+            }
             Button("Mark All as Played", systemImage: "checkmark.circle") {
                 confirmingMarkAllPlayed = true
             }

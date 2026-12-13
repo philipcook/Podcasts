@@ -11,7 +11,7 @@ import UserNotifications
     static let settingKey = "chapters.shortcutAutomation"
     static let notificationTitle = "Transcript Available"
     nonisolated static let category = "chapterAutomation"
-    private static let logger = AppLog.chapters
+    private nonisolated static let logger = AppLog.chapters
     static func isEnabled(in defaults: UserDefaults) -> Bool { defaults.bool(forKey: settingKey) }
 
     static func requestAuthorization() async {

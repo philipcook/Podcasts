@@ -345,6 +345,25 @@ extension FeedService {
         return nil
     }
 
+    static func applePodcastURL(catalogID: Int?, feedURL: String,
+                                podcastTitle: String) async throws -> URL {
+        let unavailable = AppFailure.message(String(localized: "This podcast could not be found on Apple Podcasts."))
+        var resolvedID = catalogID
+        if resolvedID == nil {
+            let feed = try canonicalURL(feedURL)
+            let podcasts = try await search(podcastTitle)
+            resolvedID = podcasts.first(where: {
+                guard let candidate = $0.feedUrl else { return false }
+                return (try? canonicalURL(candidate)) == feed
+            })?.id
+        }
+        guard let id = resolvedID, id > 0,
+              let url = URL(string: "https://podcasts.apple.com/podcast/id\(id)") else {
+            throw unavailable
+        }
+        return url
+    }
+
     static func appleEpisodeURL(catalogID: Int?, feedURL: String, podcastTitle: String,
                                 episodeTitle: String, guid: String, audioURL: String) async throws -> URL {
         let unavailable = AppFailure.message(String(localized: "This episode could not be found on Apple Podcasts."))

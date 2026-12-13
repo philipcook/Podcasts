@@ -13,7 +13,7 @@ import XCTest
         app.launchArguments = ["UI_TESTING"]
         app.launchEnvironment["UI_TEST_OFFLINE"] = "1"
         app.launch()
-        app.buttons["Open player"].tap()
+        XCTAssertTrue(app.buttons["Open player"].waitForExistence(timeout: 10))
         app.buttons["Play"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 5))
         app.buttons["Pause"].firstMatch.tap()
@@ -23,7 +23,6 @@ import XCTest
     func testTabsEpisodeDetailsLibraryAndMiniPlayer() {
         let app = launch()
         XCTAssertTrue(app.staticTexts["Now Playing"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["Show Notes"].exists)
         XCTAssertFalse(app.buttons["Up Next"].exists)
         for name in ["Queue", "Inbox", "Someday", "Library", "Settings"] {
             XCTAssertTrue(app.tabBars.buttons[name].exists)
@@ -41,11 +40,14 @@ import XCTest
         XCTAssertTrue(app.switches["Auto-Download"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Swipe Actions"].exists)
         XCTAssertFalse(app.switches["Skip Ads"].exists)
-        XCTAssertTrue(app.staticTexts["Episode Limit"].exists)
+        let limit = app.buttons["Episode Limit"]
+        for _ in 0..<3 where !limit.isHittable { app.swipeUp() }
+        XCTAssertTrue(limit.isHittable)
         app.buttons["Done"].tap()
         app.tabBars.buttons["Queue"].tap()
         app.cells.containing(.staticText, identifier: "Episode 1").firstMatch.staticTexts["Episode 1"].tap()
         XCTAssertTrue(app.buttons["Chapters"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Show Notes"].exists)
         XCTAssertTrue(app.buttons["Previous chapter"].exists)
         XCTAssertTrue(app.buttons["Next chapter"].exists)
     }
@@ -97,13 +99,14 @@ import XCTest
         inboxSort.tap()
         app.buttons["Oldest First"].tap()
         XCTAssertEqual(inboxSort.value as? String, "Oldest First")
-        XCTAssertTrue(app.buttons["Refresh"].exists)
         app.tabBars.buttons["Someday"].tap()
         let somedaySort = app.buttons["sort-someday"]
         XCTAssertEqual(somedaySort.value as? String, "Newest First")
         somedaySort.tap()
         app.buttons["Oldest First"].tap()
         XCTAssertEqual(somedaySort.value as? String, "Oldest First")
+        app.tabBars.buttons["Inbox"].tap()
+        XCTAssertEqual(inboxSort.value as? String, "Oldest First")
         app.tabBars.buttons["Queue"].tap()
         XCTAssertEqual(queueSort.value as? String, "Manual")
     }
@@ -174,7 +177,7 @@ import XCTest
             XCTAssertLessThan(episode.frame.midY, metadata.frame.midY)
         }
 
-        assertRow(1, duration: "18m left")
+        assertRow(1, duration: "18m remaining")
         assertRow(2, duration: "30m")
         app.tabBars.buttons["Inbox"].tap()
         assertRow(3, duration: "30m • 4 MB")
@@ -204,7 +207,7 @@ import XCTest
         }
     }
 
-    func testPodcastEpisodeRowsUseQueueLayout() {
+    func testPodcastEpisodeRowsOmitRedundantPodcastName() {
         let app = launch()
         app.tabBars.buttons["Library"].tap()
         let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast-card-")).firstMatch
@@ -221,9 +224,8 @@ import XCTest
         let title = row.staticTexts["Episode 3"]
         let date = Date(timeIntervalSince1970: 2 * 86400).formatted(date: .abbreviated, time: .omitted)
         let metadata = row.staticTexts["\(date) • 30m"]
-        XCTAssertTrue(podcast.exists)
+        XCTAssertFalse(podcast.exists)
         XCTAssertTrue(metadata.exists)
-        XCTAssertLessThan(podcast.frame.midY, title.frame.midY)
         XCTAssertLessThan(title.frame.midY, metadata.frame.midY)
     }
 
@@ -317,11 +319,14 @@ import XCTest
         XCTAssertLessThan(first.frame.midY, last.frame.midY)
 
         last.staticTexts["Episode 3"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
-            forDuration: 0.7,
+            forDuration: 0.3,
             thenDragTo: first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
         )
 
-        let reordered = NSPredicate { _, _ in last.frame.midY < first.frame.midY }
+        let reordered = NSPredicate { _, _ in
+            guard first.exists, last.exists else { return false }
+            return last.frame.midY < first.frame.midY
+        }
         expectation(for: reordered, evaluatedWith: app)
         waitForExpectations(timeout: 5)
     }
@@ -330,7 +335,7 @@ import XCTest
         let app = launch()
         XCTAssertFalse(app.tabBars.buttons["Search"].exists)
         app.tabBars.buttons["Library"].tap()
-        app.navigationBars["Library"].buttons["Search"].tap()
+        app.navigationBars["Library"].buttons["Add Podcast"].tap()
         XCTAssertTrue(app.navigationBars["Search"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.textFields["Search podcasts"].exists)
         app.navigationBars["Search"].buttons["Done"].tap()
@@ -370,17 +375,25 @@ import XCTest
         let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast-card-")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         card.tap()
-        let search = app.textFields["podcast-episode-search"]
-        if !search.isHittable { app.swipeUp() }
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
-        search.typeText("Episode 4\n")
-        let episode = app.staticTexts["Episode 4"].firstMatch
+        app.buttons["Filter episodes"].tap()
+        app.buttons["Played"].tap()
+        let episode = app.cells.containing(.staticText, identifier: "Episode 4").firstMatch
+        if !episode.isHittable { app.swipeUp() }
         XCTAssertTrue(episode.waitForExistence(timeout: 5))
         episode.press(forDuration: 1.2)
         app.buttons["Move to Someday"].firstMatch.tap()
         app.tabBars.buttons["Someday"].tap()
         XCTAssertTrue(app.staticTexts["Episode 4"].waitForExistence(timeout: 5))
+    }
+
+    private func dismissConfirmation(in app: XCUIApplication) {
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.exists {
+            cancel.tap()
+        } else {
+            // Compact popovers dismiss with a tap outside the presented actions.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.85)).tap()
+        }
     }
 
     func testLibraryContextMenuMarksAllPlayedAndConfirmsUnsubscribe() {
@@ -396,8 +409,9 @@ import XCTest
         card.press(forDuration: 1.2)
         app.buttons["Unsubscribe"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["This removes the podcast and its episodes from your library, including downloaded audio."].waitForExistence(timeout: 5))
-        app.buttons["Cancel"].tap()
-        XCTAssertTrue(card.exists)
+        dismissConfirmation(in: app)
+        XCTAssertTrue(app.buttons["Unsubscribe"].firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(card.isHittable)
     }
 
     func testPodcastDetailMarksAllPlayedRegardlessOfFilter() {
@@ -415,11 +429,16 @@ import XCTest
         let markAll = app.buttons["Mark All as Played"]
         XCTAssertTrue(markAll.isEnabled)
         markAll.tap()
-        app.buttons["Cancel"].tap()
+        let confirmation = app.staticTexts["Mark all episodes as played?"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        dismissConfirmation(in: app)
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
         actions.tap()
         XCTAssertTrue(markAll.isEnabled)
         markAll.tap()
-        app.sheets.buttons["Mark All as Played"].tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        app.buttons["Mark All as Played"].tap()
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
         actions.tap()
         XCTAssertFalse(markAll.isEnabled)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
@@ -445,10 +464,15 @@ import XCTest
         let actions = app.navigationBars.buttons["Podcast actions"]
         actions.tap()
         app.buttons["Archive All"].tap()
-        app.buttons["Cancel"].tap()
+        let confirmation = app.staticTexts["Archive all episodes?"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        dismissConfirmation(in: app)
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
         actions.tap()
         app.buttons["Archive All"].tap()
-        app.sheets.buttons["Archive All"].tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        app.buttons["Archive All"].tap()
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
 
         actions.tap()
         XCTAssertFalse(app.buttons["Archive All"].isEnabled)
@@ -469,11 +493,10 @@ import XCTest
         let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast-card-")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         card.tap()
-        let search = app.textFields["podcast-episode-search"]
-        if !search.isHittable { app.swipeUp() }
-        search.tap()
-        search.typeText("Episode 4")
-        let episode = app.staticTexts["Episode 4"].firstMatch
+        app.buttons["Filter episodes"].tap()
+        app.buttons["Played"].tap()
+        let episode = app.cells.containing(.staticText, identifier: "Episode 4").firstMatch
+        if !episode.isHittable { app.swipeUp() }
         XCTAssertTrue(episode.waitForExistence(timeout: 5))
         episode.press(forDuration: 1.2)
         for action in ["Play", "Play Next", "Play Last", "Archive",

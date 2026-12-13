@@ -18,6 +18,7 @@ enum EpisodeList: String {
     var episodes: [Episode] = []
     var shortcutChapterJobs: [ShortcutChapterJob] = []
     var sharingEpisodeID: UUID?
+    var sharingPodcastID: UUID?
     var errorMessage: String?
     var refreshing = false
     private(set) var networkAvailable: Bool?
@@ -87,8 +88,8 @@ enum EpisodeList: String {
         }
     }
     var selectedTab = 0 { didSet { if selectedTab != oldValue { AppLog.ui.notice("Selected tab \(self.selectedTab)") } } }
-    var accentColor = Color(uiColor: .systemBlue)
-    var backgroundAccentColor = Color(uiColor: .systemBackground)
+    var accentColor = Color(uiColor: ArtworkAccent.fallbackColor)
+    var backgroundAccentColor = Color(uiColor: ArtworkAccent.neutralProgressColor)
     var refreshedArtwork: [String: UIImage] = [:]
     @ObservationIgnored lazy var downloads = DownloadManager(store: self)
     @ObservationIgnored lazy var listeningStats = ListeningStats(defaults: defaults)

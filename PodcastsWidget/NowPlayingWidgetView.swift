@@ -56,8 +56,6 @@ private struct PlayerView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(player.episode.podcastTitle)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(accent)
-                        .widgetAccentable()
                     Group {
                         if player.isCurrent {
                             Text(player.episode.published, format: .dateTime.day().month(.abbreviated))
@@ -151,6 +149,8 @@ private struct Controls: View {
                     .font(.title3)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .foregroundStyle(accent)
+            .widgetAccentable()
             .accessibilityLabel(Text("Skip Back"))
             .disabled(!player.isCurrent)
             Button(intent: WidgetPlayPauseIntent()) {
@@ -166,6 +166,8 @@ private struct Controls: View {
                     .font(.title3)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .foregroundStyle(accent)
+            .widgetAccentable()
             .accessibilityLabel(Text("Skip Forward"))
             .disabled(!player.isCurrent)
         }
