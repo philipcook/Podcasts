@@ -262,6 +262,7 @@ enum EpisodeAction: String, CaseIterable, Identifiable {
     }
 
     func title(for episode: Episode) -> LocalizedStringKey {
+        if self == .archive && episode.placement == .history { return "Unarchive" }
         return title
     }
 
@@ -320,7 +321,9 @@ enum EpisodeAction: String, CaseIterable, Identifiable {
             case .play: store.play(episode)
             case .playNext: store.enqueue(episode, first: true)
             case .playLast: store.enqueue(episode, first: false)
-            case .archive: store.archive(episode)
+            case .archive:
+                if episode.placement == .history { store.moveToInbox(episode) }
+                else { store.archive(episode) }
             case .moveToInbox: store.moveToInbox(episode)
             case .moveToSomeday: store.moveToSomeday(episode)
             case .markUnplayed: store.markUnplayed(episode)
@@ -335,6 +338,7 @@ struct EpisodeActions: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
     var inbox: Bool = false
+    var excludedActions: Set<EpisodeAction> = []
     var onGoToPodcast: ((Podcast) -> Void)?
 
     private var contextActions: [EpisodeAction?] {
@@ -400,7 +404,8 @@ struct EpisodeActions: View {
     }
 
     @ViewBuilder private func button(for action: EpisodeAction) -> some View {
-        if action.isVisible(for: episode, inbox: inbox,
+        if !excludedActions.contains(action),
+           action.isVisible(for: episode, inbox: inbox,
                             canGoToPodcast: onGoToPodcast != nil && store.podcast(for: episode) != nil) {
             Button {
                 action.perform(episode, store: store, inbox: inbox, onGoToPodcast: onGoToPodcast)

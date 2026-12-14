@@ -2,6 +2,18 @@ import SwiftUI
 import UIKit
 import WebKit
 
+private struct PlayButtonForeground: ShapeStyle {
+    let tint: Color
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        let fill = tint.resolve(in: environment)
+        let luminance = 0.2126 * fill.linearRed + 0.7152 * fill.linearGreen + 0.0722 * fill.linearBlue
+        let blackContrast = (luminance + 0.05) / 0.05
+        let whiteContrast = 1.05 / (luminance + 0.05)
+        return blackContrast >= whiteContrast ? .black : .white
+    }
+}
+
 struct EpisodeDetail: View {
     @Environment(AppStore.self) private var store
     @AppStorage(PodcastArtworkBackgroundSetting.key(for: .episode))
@@ -16,22 +28,52 @@ struct EpisodeDetail: View {
         }
     }
 
+    private func actionIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.title)
+            .frame(width: 44, height: 44)
+            .background {
+                if backgroundStyle != .none {
+                    Circle().fill(.black.opacity(0.55))
+                }
+            }
+    }
+
     private var actionControls: some View {
-        HStack {
+        let playTint = backgroundStyle == .none ? store.accentColor : Color.white
+        return HStack {
             Button("Play", systemImage: "play.fill") { store.play(episode) }
                 .buttonStyle(.borderedProminent)
-                .foregroundStyle(backgroundStyle == .none ? Color.primary : Color.black)
-            Menu {
-                EpisodeActions(episode: episode, inbox: episode.placement == .inbox)
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.title)
-                    .frame(width: 44, height: 44)
-                    .background {
-                        if backgroundStyle != .none {
-                            Circle().fill(.black.opacity(0.55))
-                        }
+                .tint(playTint)
+                .foregroundStyle(PlayButtonForeground(tint: playTint))
+                .fontWeight(.semibold)
+            if episode.localFilename == nil {
+                if episode.downloadState == "Downloading" {
+                    ProgressView(value: episode.downloadProgress)
+                        .progressViewStyle(.circular)
+                        .frame(width: 44, height: 44)
+                        .accessibilityLabel("Downloading")
+                } else {
+                    Button {
+                        store.download(episode)
+                    } label: {
+                        actionIcon(EpisodeAction.download.systemImage)
                     }
+                    .accessibilityLabel("Download")
+                }
+            }
+            Button {
+                EpisodeAction.archive.perform(episode, store: store, inbox: episode.placement == .inbox,
+                                              onGoToPodcast: nil)
+            } label: {
+                actionIcon(episode.placement == .history ? "tray.and.arrow.up" : EpisodeAction.archive.systemImage)
+            }
+            .accessibilityLabel(EpisodeAction.archive.title(for: episode))
+            Menu {
+                EpisodeActions(episode: episode, inbox: episode.placement == .inbox,
+                               excludedActions: [.download, .archive])
+            } label: {
+                actionIcon("ellipsis.circle")
             }
             .accessibilityLabel("Episode actions")
         }
