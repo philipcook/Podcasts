@@ -259,6 +259,12 @@ struct PodcastSettings: View {
                     Text("\(defaultAnalysisLabel) (App Default)").tag(Bool?.none)
                     Text("On").tag(Optional(true))
                     Text("Off").tag(Optional(false))
+                } currentValueLabel: {
+                    if let override = podcast.automaticDownloadAnalysisOverride {
+                        Text(override ? "On" : "Off")
+                    } else {
+                        Text(defaultAnalysisLabel)
+                    }
                 }
             } footer: {
                 Text("Auto-Download downloads new Inbox episodes. Moving an episode to Queue or Someday downloads it regardless of this setting. Analyze Downloads controls whether downloads are transcribed and queued for chapters.")
@@ -280,6 +286,8 @@ struct PodcastSettings: View {
                 Picker("Inactive Episodes", selection: $podcast.inactiveDays) {
                     Text("\(defaultInactiveDaysLabel) (App Default)").tag(-1)
                     ForEach(Inactivity.allCases) { Text($0.label).tag($0.rawValue) }
+                } currentValueLabel: {
+                    Text(Inactivity(rawValue: podcast.inactiveDays)?.label ?? defaultInactiveDaysLabel)
                 }.onChange(of: podcast.inactiveDays) { store.settingsChanged() }
                 Picker("Episode Limit", selection: $podcast.episodeLimit) {
                     Text("\(defaultEpisodeLimitLabel) (App Default)").tag(-1)
@@ -287,6 +295,10 @@ struct PodcastSettings: View {
                     Text("1 most recent").tag(1)
                     Text("2 most recent").tag(2)
                     ForEach([5, 10, 20], id: \.self) { Text("\($0) most recent").tag($0) }
+                } currentValueLabel: {
+                    let limit = podcast.episodeLimit == -1 ? defaultEpisodeLimit : podcast.episodeLimit
+                    if limit > 0 { Text("\(limit) most recent") }
+                    else { Text("No Limit") }
                 }.onChange(of: podcast.episodeLimit) { store.settingsChanged() }
             } footer: {
                 Text("Applies to Inbox and Up Next. Now Playing is excluded, even while paused. Inactivity is measured since last playback, or arrival if never played. Archiving removes downloads but keeps episode history.")
