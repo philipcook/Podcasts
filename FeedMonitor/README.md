@@ -1,0 +1,60 @@
+# Podium feed monitoring
+
+This optional Worker serves a private pilot. Use one random pairing code per installation. A second phone with the same code replaces the first registration. No Apple credentials belong in the iPhone app or source control.
+
+## Deployment
+
+1. In Apple Developer, enable Push Notifications for `org.philipcook.Podcasts`, refresh the iPhone provisioning profile and create an APNs signing key for this team. Keep the .p8 file in a secure location outside the repository. Check the signed app's APNs entitlement. The sample Worker uses sandbox for development. Use a separate Worker and database with `APNS_ENV = "production"` for distribution builds.
+2. From this directory, install Node 24 or later and run the following using the intended Cloudflare account.
+
+```sh
+npm ci --ignore-scripts
+npx wrangler@4 login
+npx wrangler@4 d1 create podium-feeds
+```
+
+3. Copy the returned database ID into wrangler.toml and check TEAM_ID. Apply the schema and deploy. Enter the Apple key ID at the first secret prompt and supply the entire .p8 file to the second.
+
+```sh
+npx wrangler@4 d1 execute podium-feeds --remote --file=schema.sql
+npx wrangler@4 deploy
+npx wrangler@4 secret put KEY_ID
+npx wrangler@4 secret put APNS_KEY < /secure/path/to/AuthKey.p8
+```
+
+4. Issue one invitation on macOS. This copies a bearer secret to the clipboard and stores only its SHA-256 digest in D1. Save the digest for revocation. Keep the code private and clear the clipboard after pairing.
+
+```sh
+code=$(openssl rand -hex 32)
+digest=$(printf '%s' "$code" | shasum -a 256 | cut -d ' ' -f1)
+npx wrangler@4 d1 execute podium-feeds --remote --command "INSERT INTO devices(id) VALUES('$digest')" && printf '%s' "$code" | pbcopy
+unset code
+```
+
+5. On the signed iPhone build open Settings → Feed Monitoring. Enter the deployed hostname without scheme or path and paste the code. Start Monitoring registers for silent pushes. New Episode Alerts separately requests permission to display episode titles, including on the lock screen if allowed. Coverage distinguishes submitted shows from successful RSS checks. Refresh Coverage requests a new status snapshot. Update Registration also retries unmatched searches.
+
+## Behaviour and limits
+
+- The phone sends a push token, eligible public RSS URLs and fallback Apple Podcasts IDs over HTTPS. Public Acast and Omny directory URLs can include UUIDs. For a bare Acast access UUID, the phone first verifies that the public directory redirects to the exact subscribed link. It registers only the public directory URL. The Worker checks the first 32 complete items of newest-first public Acast feeds. Older edits outside this window rely on ordinary app refresh. For ambiguous URLs without IDs it searches Apple by title, compares canonical feed URLs locally and caches exact ID matches separately from library data. Searches run sequentially about four seconds apart. The pairing code lives in Keychain. D1 stores the token and subscription associations, public URLs, validators and hashed episode identifiers. Treat the subscription list as sensitive. Public feeds register automatically. Use the show switch to opt out. Patreon, credentials and common private markers are excluded before registration. Only standard feed-format queries are allowed for direct monitoring. URL checks cannot recognise every custom private path. Disable monitoring before adding a private feed with an unrecognised link format. Public HTTP and HTTPS UTF-8 RSS with audio enclosures are supported. HTTP is vulnerable to observation and modification. HTTPS downgrades are rejected. Apple ID resolution uses the UK directory. Local refresh remains available.
+- Every minute the Worker claims up to four due feeds and sends up to eight pending pushes. Each feed is attempted at most hourly. The first successful poll establishes a baseline. New GUIDs or fallback enclosure URLs queue a generic silent push. Publisher identifier changes can cause extra refresh requests. The phone checks its own feeds with the normal hourly limit, preserves archive and download rules and can alert for the newest non-filtered addition per show on any refresh. Silent delivery and immediate refresh are not guaranteed.
+- Plan for fewer than 240 distinct feeds across the pilot. Larger lists can lag. Registration accepts up to 500 sources per phone within 256 KiB. Large feeds may exceed free CPU limits. Inspect Worker errors and CPU use before relying on it. A larger rollout needs partitioned scheduling, batched directory lookups, registration provisioning and load validation.
+- Launch renews registration for 30 days. Stop Monitoring requests deletion of the device token and subscriptions. Offline removal retries on launch or manually. Forgetting locally leaves remote data until expiry. The cron job prunes unreferenced feeds and expired registrations. The invitation digest remains reusable until revoked. To revoke it and cascade deletion, run the following with the saved digest.
+
+```sh
+npx wrangler@4 d1 execute podium-feeds --remote --command "DELETE FROM devices WHERE id='$digest'"
+```
+
+## Updating a pilot
+
+Apply the idempotent schema before deploying this version to add the feed_checks table. Existing registrations and invitation digests are preserved. Old clients still receive HTTP 204. Updated clients submit a direct array (possibly empty) and receive ordered per-source status in the response. Monitoring counts successful checks. A failed feed retries on its normal hourly schedule.
+
+## Verification
+
+Run `npm test` for the isolated SQLite and mocked network suite. For live validation use a signed physical phone, enable Background App Refresh, subscribe through search and allow the first poll to complete. Check aggregate state without printing tokens or feed URLs.
+
+```sh
+npx wrangler@4 d1 execute podium-feeds --remote --command "SELECT count(*) AS feeds,count(seen) AS baselines FROM feeds"
+npx wrangler@4 tail
+```
+
+After a publisher adds an episode, check the phone's Feeds log for push receipt, hourly gating, a single Inbox entry, alert preference and automatic download behaviour. Verify unsubscribe and stop remove the associations. Check normal refresh with the Worker unavailable. Never log request headers or APNs device paths.

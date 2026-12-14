@@ -40,7 +40,7 @@ guidance. Read local `AGENTS.md` before editing, especially for the test policy.
 - The app derives a runtime accent colour from the currently or most recently played podcast artwork. The exact extraction may be service/infrastructure work, but `AppStore.accentColor` is the shared UI tint source.
 - The player keeps its controls horizontal and centred, exposes previous-chapter and existing timeline actions, and does not add a global Skip Ads toggle. Skip Ads belongs in per-podcast settings.
 - Chapter classification uses fixed marker instructions in `AnalysisService`. The earlier editable starter prompt and separate editorial-title generation pass have been removed.
-- Cloudflare chapter classification remains deferred. Retain on-device analysis and the existing ChatGPT via Shortcuts workflow.
+- Cloudflare Workers and D1 are used for optional RSS monitoring and APNs notifications. The deployed development Worker uses the APNs sandbox. Cloudflare chapter classification remains deferred. Retain on-device analysis and the existing ChatGPT via Shortcuts workflow. See `FeedMonitor/README.md` for deployment and configuration.
 - Feed sync attempts are coalesced and remembered across launches, run at most once per hour, and must not make app launch or navigation sluggish. Manual refresh shares the same hourly/rate-limit and coalescing rules.
 - OPML re-import is additive: it adds missing feeds and never overwrites an existing subscription's settings or duplicates a feed.
 
@@ -65,6 +65,7 @@ guidance. Read local `AGENTS.md` before editing, especially for the test policy.
 
 ## Tests and verification
 
+- Useful feed monitoring regression cases include The Story and Times Radio News Briefing for large public Acast feeds, Economist Podcasts for a publicly verifiable Acast access URL, and a Patreon subscription for private-feed exclusion. Use synthetic equivalents in automated tests.
 - `PodcastsTests/PodcastTests.swift` covers feed parsing, library lifecycle/persistence, downloads, and analysis/chapter policies. `PodcastsTests/OPMLTests.swift` covers OPML. `PodcastsUITests/NavigationTests.swift` covers navigation, menu actions, and player/settings access.
 - The Debug-only `UI_TESTING` launch argument seeds an in-memory library and bypasses Apple Intelligence hardware gating to enable deterministic UI tests. It does not validate real transcription or model output.
 - Use the simulator test command in `README.md`. Apple Intelligence accuracy, background execution, and actual audio playback require a separate signed physical-device check.

@@ -24,6 +24,7 @@ enum EpisodeList: String {
     private(set) var networkAvailable: Bool?
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
     @ObservationIgnored var refreshDeferred = false
+    let feedMonitor = FeedMonitor()
     var failedFeedCount = 0
     var refreshMessage: String?
     var playbackMessage: String?
@@ -87,6 +88,27 @@ enum EpisodeList: String {
             AppLog.ui.notice("Subscription sheet \(self.subscriptionSheet == nil ? "closed" : "opened", privacy: .public)")
         }
     }
+    enum InboxRoute: Hashable {
+        case episode(UUID)
+        case podcast(UUID)
+    }
+    var inboxPath: [InboxRoute] = []
+
+    func openEpisodeAlert(_ identifier: String) {
+        guard let id = EpisodeAlert.episodeID(from: identifier) else { return }
+        showPlayer = false
+        subscriptionSheet = nil
+        selectedTab = 1
+        guard episode(withID: id) != nil else {
+            inboxPath = []
+            refreshMessage = String(localized: "This episode is no longer in your library.")
+            AppLog.ui.notice("Opened Inbox for a removed episode notification")
+            return
+        }
+        inboxPath = [.episode(id)]
+        AppLog.ui.notice("Opened episode details in Inbox from notification")
+    }
+
     var selectedTab = 0 { didSet { if selectedTab != oldValue { AppLog.ui.notice("Selected tab \(self.selectedTab)") } } }
     var accentColor = Color(uiColor: ArtworkAccent.fallbackColor)
     var backgroundAccentColor = Color(uiColor: ArtworkAccent.neutralProgressColor)

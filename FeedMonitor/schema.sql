@@ -1,0 +1,18 @@
+CREATE TABLE IF NOT EXISTS devices (
+  id TEXT PRIMARY KEY, token TEXT, expires INTEGER DEFAULT 0,
+  pending INTEGER DEFAULT 0, retry INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS subscriptions (
+  device TEXT REFERENCES devices(id) ON DELETE CASCADE, show INTEGER,
+  PRIMARY KEY(device, show)
+);
+CREATE INDEX IF NOT EXISTS subscribers ON subscriptions(show);
+CREATE TABLE IF NOT EXISTS feeds (
+  show INTEGER PRIMARY KEY, url TEXT, resolved INTEGER DEFAULT 0,
+  due INTEGER DEFAULT 0, seen TEXT, etag TEXT, modified TEXT
+);
+CREATE INDEX IF NOT EXISTS schedule ON feeds(due);
+CREATE TABLE IF NOT EXISTS feed_checks (
+  show INTEGER PRIMARY KEY REFERENCES feeds(show) ON DELETE CASCADE,
+  state TEXT NOT NULL, attempted INTEGER NOT NULL
+);

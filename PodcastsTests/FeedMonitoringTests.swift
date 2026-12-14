@@ -1,0 +1,60 @@
+import UIKit
+import UserNotifications
+import XCTest
+@testable import Podcasts
+
+final class FeedMonitoringTests: XCTestCase {
+    func testAcastDirectoryVerificationOnlyAcceptsBareShowIDs() {
+        let id = "00000000-1111-2222-3333-444444444444"
+        let access = "https://access.acast.com/rss/" + id
+        XCTAssertEqual(FeedService.acastDirectoryURL(for: access)?.absoluteString,
+                       "https://feeds.acast.com/public/shows/" + id)
+        XCTAssertFalse(FeedService.privateMonitoringFeed(access))
+        XCTAssertFalse(FeedService.publicMonitoringCandidate(access))
+        for input in [access + "?token=secret", access + "/extra", "https://access.acast.com/rss/secret"] {
+            XCTAssertNil(FeedService.acastDirectoryURL(for: input))
+            XCTAssertTrue(FeedService.privateMonitoringFeed(input))
+        }
+        XCTAssertTrue(FeedService.privateMonitoringFeed(access, title: "Example via Patreon"))
+    }
+
+    func testDirectMonitoringCandidates() {
+        XCTAssertTrue(FeedService.publicMonitoringCandidate("https://podcasts.example.org/show/rss.xml"))
+        XCTAssertTrue(FeedService.publicMonitoringCandidate("https://feeds.acast.com/public/shows/00000000-1111-2222-3333-444444444444"))
+        XCTAssertTrue(FeedService.publicMonitoringCandidate("https://example.org/a-long-but-public-podcast-title-with-hyphens/rss"))
+        XCTAssertTrue(FeedService.publicMonitoringCandidate("https://example.org/show?format=rss"))
+        XCTAssertTrue(FeedService.privateMonitoringFeed("https://example.org/show", title: "Example via Patreon"))
+        for feed in ["https://www.patreon.com/rss/example", "https://feeds.acast.com/private/shows/123",
+                     "https://example.org/00000000-1111-2222-3333-444444444444","https://user:pass@example.org/rss", "https://127.0.0.1/rss", "http://router.local/rss",
+                     "https://example.org/private/feed", "https://example.org/rss?key=value",
+                     "https://example.org/%70rivate", "file:///tmp/feed"] {
+            XCTAssertFalse(FeedService.publicMonitoringCandidate(feed))
+        }
+    }
+
+    @MainActor func testAlertUsesIndependentJPEGFromCachedShowCover() async throws {
+        let url = try XCTUnwrap(URL(string: "https://artwork.example.org/\(UUID()).png"))
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        ArtworkCache.shared.replace(try XCTUnwrap(image.pngData()), for: url)
+        let first = await EpisodeAlertArtwork.prepare(url)
+        let file = try XCTUnwrap(first)
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertEqual(file.pathExtension, "jpg")
+        XCTAssertNotNil(UIImage(contentsOfFile: file.path))
+        XCTAssertNoThrow(try UNNotificationAttachment(identifier: "cover", url: file))
+        let second = await EpisodeAlertArtwork.prepare(url)
+        let copy = try XCTUnwrap(second)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        XCTAssertNotEqual(file, copy)
+    }
+
+    @MainActor func testAlertWithoutSupportedArtworkFallsBackToText() async {
+        let missing = await EpisodeAlertArtwork.prepare(nil)
+        let unsupported = await EpisodeAlertArtwork.prepare(URL(fileURLWithPath: "/unavailable.png"))
+        XCTAssertNil(missing)
+        XCTAssertNil(unsupported)
+    }
+}

@@ -46,7 +46,10 @@ import UserNotifications
             if !testing { library.monitorNetwork() }
             _store = State(initialValue: library)
             AppDelegate.store = library
-            if !testing { WatchBridge.shared.start(library) }
+            if !testing {
+                WatchBridge.shared.start(library)
+                AppDelegate.monitorOnLaunch = true
+            }
             HomeScreenSceneDelegate.updateShortcut(playing: false)
             startupError = nil
         } catch {
@@ -75,12 +78,49 @@ import UserNotifications
 
 @MainActor final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     static var store: AppStore?
+    static var monitorOnLaunch = false
     static var downloadCompletion: (() -> Void)?
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         BackgroundWork.register()
         UNUserNotificationCenter.current().delegate = self
+        if Self.monitorOnLaunch, let store = Self.store {
+            store.feedMonitor.start(store.podcasts)
+        }
         return true
     }
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        Self.store?.feedMonitor.registered(token)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        Self.store?.feedMonitor.registrationFailed()
+    }
+
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        guard userInfo["podium"] as? String == "feeds", let store = Self.store, store.feedMonitor.enabled else {
+            completionHandler(.noData)
+            return
+        }
+        AppLog.feeds.notice("Feed monitoring push received")
+        let before = store.episodes.count
+        // A shared refresh may outlive the push budget. Never cancel a foreground refresh.
+        var finished = false
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(23))
+            guard !finished else { return }
+            finished = true
+            completionHandler(.failed)
+        }
+        Task { @MainActor in
+            await store.refreshFeeds()
+            BackgroundWork.schedule()
+            guard !finished else { return }
+            finished = true
+            completionHandler(store.episodes.count > before ? .newData : .noData)
+        }
+    }
+
     func applicationWillTerminate(_ application: UIApplication) {
         Self.store?.finishInteractionWork()
         Self.store?.widgets.publishStopped()
@@ -92,6 +132,13 @@ import UserNotifications
         configuration.delegateClass = HomeScreenSceneDelegate.self
         return configuration
     }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                             didReceive response: UNNotificationResponse) async {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        let identifier = response.notification.request.identifier
+        await MainActor.run { Self.store?.openEpisodeAlert(identifier) }
+    }
+
     // Transcript Available notifications exist to trigger a Shortcuts automation, so keep them out of view.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
         async -> UNNotificationPresentationOptions {
@@ -120,6 +167,10 @@ import UserNotifications
     }
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        if let response = connectionOptions.notificationResponse,
+           response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            AppDelegate.store?.openEpisodeAlert(response.notification.request.identifier)
+        }
         if let shortcut = connectionOptions.shortcutItem {
             _ = Self.handle(shortcut)
         }

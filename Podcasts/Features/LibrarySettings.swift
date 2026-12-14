@@ -67,6 +67,9 @@ struct SettingsView: View {
                     NavigationLink { RetentionSettings() } label: {
                         SettingsLabel("Episode Retention", "archivebox.fill", .brown)
                     }
+                    NavigationLink { FeedMonitoringSettings() } label: {
+                        SettingsLabel("Feed Monitoring", "bell.badge", .red)
+                    }
                     NavigationLink { SubscriptionSettings() } label: {
                         SettingsLabel("Subscriptions", "books.vertical.fill", .orange)
                     }
@@ -407,5 +410,88 @@ private extension EpisodeArtworkSurface {
         case .someday: "Someday"
         case .library: "Library"
         }
+    }
+}
+
+private struct FeedMonitoringSettings: View {
+    @Environment(AppStore.self) private var store
+    @State private var host = ""
+    @State private var code = ""
+    @State private var confirmForget = false
+
+    var body: some View {
+        let monitor = store.feedMonitor
+        Form {
+            Section {
+                if monitor.enabled {
+                    Toggle("New Episode Alerts", isOn: Binding(get: { monitor.alerts }, set: { enabled in
+                        if enabled { Task { await monitor.requestAlerts() } }
+                        else { monitor.setAlerts(false) }
+                    }))
+                    Button("Update Registration") { monitor.retry(store.podcasts) }
+                    Button("Stop Monitoring", role: .destructive) { monitor.stop() }
+                } else if monitor.stopping {
+                    Button("Retry Removal") { monitor.stop() }
+                    Button("Forget This Server", role: .destructive) { confirmForget = true }
+                        .confirmationDialog("The server may retain your subscriptions and token for up to 30 days.",
+                                            isPresented: $confirmForget, titleVisibility: .visible) {
+                            Button("Forget This Server", role: .destructive) { monitor.forget() }
+                        }
+                } else {
+                    TextField("Worker hostname", text: $host)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                    SecureField("Pairing code", text: $code)
+                    Button("Start Monitoring") {
+                        monitor.pair(host: host.trimmingCharacters(in: .whitespacesAndNewlines),
+                                     code: code.trimmingCharacters(in: .whitespacesAndNewlines), podcasts: store.podcasts)
+                        code = ""
+                    }
+                }
+                if !monitor.pushStatus.isEmpty { Text(monitor.pushStatus).foregroundStyle(.secondary) }
+                if !monitor.status.isEmpty { Text(monitor.status).foregroundStyle(.secondary) }
+            } footer: {
+                Text("Podium sends eligible public feed URLs and your push token to your Worker automatically. It uses Apple Podcasts IDs for other public matches. Patreon feeds stay on this iPhone. You can turn off monitoring for individual shows.")
+            }
+            if monitor.enabled {
+                Section("Coverage") {
+                    let total = store.podcasts.count
+                    let registered = store.podcasts.filter { monitor.registeredShow($0) }.count
+                    let active = store.podcasts.filter { monitor.active($0) }.count
+                    if monitor.coverageLoaded {
+                        Text("\(active) of \(total) shows monitored")
+                            .font(.headline)
+                        Text("\(registered) registered · \(total - registered) unregistered")
+                    } else {
+                        Text("Coverage hasn’t been confirmed yet.")
+                            .foregroundStyle(.secondary)
+                    }
+                    if monitor.remaining > 0 {
+                        ProgressView("Checking public feeds · \(monitor.remaining) remaining")
+                    }
+                    Button("Refresh Coverage") { monitor.updateCoverage() }
+                }
+                Section("Shows") {
+                    ForEach(store.podcasts.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }) { show in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(show.title)
+                                Text(monitor.reason(show)).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if !monitor.isPrivate(show) {
+                                Toggle("Monitor this show", isOn: Binding(
+                                    get: { !monitor.localOnly(show) },
+                                    set: { monitor.setLocalOnly(show, !$0) }
+                                ))
+                                .labelsHidden()
+                                .accessibilityLabel("Monitor \(show.title)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear { monitor.updateCoverage() }
+        .navigationTitle("Feed Monitoring")
     }
 }

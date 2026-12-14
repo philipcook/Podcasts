@@ -169,14 +169,16 @@ extension AppStore {
             let podcastID = podcast.id
             var batchStart = ContinuousClock.now
             var receivedForDownload: [UUID] = []
+            var newest: Episode?
             var filteredCount = 0
             for (offset, item) in feed.episodes.enumerated() {
                 if let episode = merge(item, into: podcast, index: &index) {
                     if EpisodeRules.matchesAutoArchiveFilter(episode.title, filters: podcast.autoArchiveFilters) {
                         episode.placement = .history
                         filteredCount += 1
-                    } else if podcast.autoDownload {
-                        receivedForDownload.append(episode.id)
+                    } else {
+                        if episode.published > (newest?.published ?? .distantPast) { newest = episode }
+                        if podcast.autoDownload { receivedForDownload.append(episode.id) }
                     }
                 }
                 if (offset + 1).isMultiple(of: 50) || ContinuousClock.now - batchStart >= .milliseconds(8) {
@@ -195,6 +197,7 @@ extension AppStore {
             }
             try save()
             startAutomaticDownloads(receivedForDownload)
+            if let newest { feedMonitor.notify(newest, podcast: podcast) }
             if filteredCount > 0 {
                 AppLog.feeds.notice("Auto-archived \(filteredCount) new episodes by title filter: \(podcast.id.uuidString, privacy: .public)")
                 listeningStats.recordAutoArchived(filteredCount)
@@ -253,6 +256,7 @@ extension AppStore {
                 group.addTask { await Self.load(next, using: fetch) }
             }
         }
+        await feedMonitor.finishAlerts()
         await maintainLibraryAndWait()
         AppLog.feeds.notice("Refresh finished\(Task.isCancelled ? " (cancelled)" : "", privacy: .public)")
     }

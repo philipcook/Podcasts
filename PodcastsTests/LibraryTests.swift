@@ -45,6 +45,35 @@ private actor RefreshLoader {
         })
     }
 
+    func testEpisodeAlertReplacesInboxNavigationWithoutChangingPlacement() throws {
+        let library = try store()
+        try library.subscribe(feed())
+        let episode = try XCTUnwrap(library.inbox.first)
+        library.selectedTab = 4
+        library.showPlayer = true
+        library.inboxPath = [.podcast(episode.podcastID)]
+        let identifier = EpisodeAlert.identifier(for: episode.id)
+        XCTAssertEqual(identifier, "episode." + episode.id.uuidString)
+        library.openEpisodeAlert(identifier)
+        library.openEpisodeAlert(identifier)
+        XCTAssertEqual(library.selectedTab, 1)
+        XCTAssertFalse(library.showPlayer)
+        XCTAssertEqual(library.inboxPath, [.episode(episode.id)])
+        XCTAssertEqual(episode.placement, .inbox)
+    }
+
+    func testEpisodeAlertIgnoresUnrelatedNotificationsAndHandlesMissingEpisode() throws {
+        let library = try store()
+        library.selectedTab = 3
+        library.openEpisodeAlert("chapterAutomation-" + UUID().uuidString)
+        library.openEpisodeAlert("episode.invalid")
+        XCTAssertEqual(library.selectedTab, 3)
+        library.openEpisodeAlert(EpisodeAlert.identifier(for: UUID()))
+        XCTAssertEqual(library.selectedTab, 1)
+        XCTAssertTrue(library.inboxPath.isEmpty)
+        XCTAssertNotNil(library.refreshMessage)
+    }
+
     func testEpisodeArtworkMetadataMigrationClearsFeedValidatorsOnlyOnce() throws {
         let defaults = testDefaults()
         let container = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self),

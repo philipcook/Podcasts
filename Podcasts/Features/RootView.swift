@@ -191,16 +191,15 @@ private struct QueueRemainingTime: View {
 
 struct InboxView: View {
     @Environment(AppStore.self) private var store
-    @State private var selectedPodcast: Podcast?
-    @State private var selectedEpisode: Episode?
     @AppStorage(InboxDateGroupingSetting.key) private var groupInboxByDate = true
 
     var body: some View {
+        @Bindable var store = store
         let inboxEpisodes = store.inbox
         let groupedEpisodes = groupInboxByDate
             ? Dictionary(grouping: inboxEpisodes) { InboxDateGroup.group(for: $0.published) }
             : [:]
-        NavigationStack {
+        NavigationStack(path: $store.inboxPath) {
             List {
                 if groupInboxByDate {
                     ForEach(InboxDateGroup.allCases) { group in
@@ -237,8 +236,14 @@ struct InboxView: View {
                 }
             }
             .navigationTitle("Inbox")
-            .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
-            .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
+            .navigationDestination(for: AppStore.InboxRoute.self) { route in
+                switch route {
+                case .episode(let id):
+                    if let episode = store.episode(withID: id) { EpisodeDetail(episode: episode) }
+                case .podcast(let id):
+                    if let podcast = store.podcasts.first(where: { $0.id == id }) { PodcastDetail(podcast: podcast) }
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     SortToolbarButton(list: .inbox, oldestFirst: store.inboxOldestFirst)
@@ -249,14 +254,14 @@ struct InboxView: View {
     }
 
     private func inboxRow(_ episode: Episode) -> some View {
-        Button { selectedEpisode = episode } label: {
+        Button { store.inboxPath.append(.episode(episode.id)) } label: {
             EpisodeRow(episode: episode, artworkSurface: .inbox, style: .inbox,
                        publishDateStyle: groupInboxByDate ? .inbox : .standard)
         }
         .buttonStyle(.plain)
-        .contextMenu { EpisodeActions(episode: episode, inbox: true, onGoToPodcast: { selectedPodcast = $0 }) }
+        .contextMenu { EpisodeActions(episode: episode, inbox: true, onGoToPodcast: { store.inboxPath.append(.podcast($0.id)) }) }
         .modifier(EpisodeSwipeActions(episode: episode, section: .inbox, inbox: true,
-                                      onGoToPodcast: { selectedPodcast = $0 }))
+                                      onGoToPodcast: { store.inboxPath.append(.podcast($0.id)) }))
         .episodeListRow()
     }
 }

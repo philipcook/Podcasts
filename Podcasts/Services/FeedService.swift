@@ -452,3 +452,70 @@ extension FeedService {
         return (try canonicalURL(feed).absoluteString, id)
     }
 }
+
+extension FeedService {
+    // Only send the show title to Apple. Never infer identity from title or publisher alone.
+    static func monitoringID(title: String, feedURL: String) async throws -> Int? {
+        let feed = try canonicalURL(feedURL)
+        return try await search(title).first { show in
+            guard show.id > 0, let candidate = show.feedUrl else { return false }
+            return (try? canonicalURL(candidate)) == feed
+        }?.id
+    }
+
+    // A show UUID alone is not proof of public availability. Check the public directory
+    // without cookies or redirects before sharing its canonical URL with the monitor.
+    static func acastDirectoryURL(for input: String) -> URL? {
+        let prefix = "https://access.acast.com/rss/"
+        guard input.hasPrefix(prefix), let id = UUID(uuidString: String(input.dropFirst(prefix.count))) else { return nil }
+        return URL(string: "https://feeds.acast.com/public/shows/" + id.uuidString.lowercased())
+    }
+
+    static func verifiedAcastFeed(_ input: String) async throws -> String? {
+        guard let directory = acastDirectoryURL(for: input) else { return nil }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        var request = URLRequest(url: directory, timeoutInterval: 10)
+        request.httpMethod = "HEAD"
+        let (_, response) = try await session.data(for: request, delegate: MonitorTransport())
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if http.statusCode == 429 || http.statusCode >= 500 { throw URLError(.resourceUnavailable) }
+        guard [301, 302, 303, 307, 308].contains(http.statusCode),
+              http.value(forHTTPHeaderField: "Location") == input else { return nil }
+        return directory.absoluteString
+    }
+
+    static func privateMonitoringFeed(_ input: String, title: String = "") -> Bool {
+        guard let parts = URLComponents(string: input), let host = parts.host,
+              parts.user == nil, parts.password == nil else { return true }
+        let location = (host + parts.path).lowercased()
+        if location.contains("patreon") || title.lowercased().contains("patreon") { return true }
+        if acastDirectoryURL(for: input) != nil { return false }
+        if location.firstMatch(of: #/(?:^|[./_-])(?:private|premium|members?|subscribers?|secret|password|token|auth|paid|exclusive|access|secure|personal)(?:[./_-]|$)/#) != nil { return true }
+        if title.lowercased().firstMatch(of: #/\b(private feed|subscriber.only|members.only|premium feed)\b|@|:///#) != nil { return true }
+        return parts.queryItems?.contains { item in
+            !["format=rss", "format=xml", "output=rss", "feed=rss", "feed=rss2", "feed=podcast"]
+                .contains(item.name + "=" + (item.value ?? ""))
+        } == true
+    }
+
+    static func publicMonitoringCandidate(_ input: String) -> Bool {
+        guard input.utf8.count <= 2048, !privateMonitoringFeed(input),
+              let url = URL(string: input), let host = url.host?.lowercased(),
+              input.wholeMatch(of: #/https?://[a-zA-Z0-9.-]+(?:/[a-zA-Z0-9._~/-]*)?(?:\?(?:format=rss|format=xml|output=rss|feed=rss2?|feed=podcast))?/#) != nil,
+              host.wholeMatch(of: /(?:[a-z0-9-]+\.)+[a-z]{2,63}/) != nil,
+              host.firstMatch(of: /(?:^|\.)(?:local|internal|localhost|home|lan|test|invalid|example|arpa|onion|workers\.dev)$/) == nil
+        else { return false }
+        // Public directories use UUIDs as show identifiers. Opaque paths elsewhere may be credentials.
+        let path = url.path.lowercased()
+        if host == "access.acast.com" { return false }
+        if host == "feeds.acast.com" { return path.hasPrefix("/public/shows/") }
+        if host == "www.omnycontent.com" || host == "omnycontent.com" {
+            return path.hasPrefix("/d/playlist/") && path.hasSuffix("/podcast.rss")
+        }
+        return (host + path).firstMatch(of: /[a-z0-9_]{32,}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/) == nil
+    }
+}

@@ -1,0 +1,12 @@
+name = "podium-feed-monitor"
+main = "worker.js"
+compatibility_date = "2026-06-01"
+[triggers]
+crons = ["* * * * *"]
+[vars]
+TEAM_ID = "Z5Z9ARHDZE"
+APNS_ENV = "sandbox"
+[[d1_databases]]
+binding = "DB"
+database_name = "podium-feeds"
+database_id = "971ee2b6-476b-4620-86e5-327f7f0b573f"

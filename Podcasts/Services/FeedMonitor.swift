@@ -1,0 +1,451 @@
+import Foundation
+import CryptoKit
+import Observation
+import OSLog
+import Security
+import UIKit
+import UserNotifications
+
+final class MonitorTransport: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+enum EpisodeAlert {
+    private static let prefix = "episode."
+
+    static func identifier(for id: UUID) -> String { prefix + id.uuidString }
+
+    static func episodeID(from identifier: String) -> UUID? {
+        guard identifier.hasPrefix(prefix) else { return nil }
+        return UUID(uuidString: String(identifier.dropFirst(prefix.count)))
+    }
+}
+
+@MainActor @Observable final class FeedMonitor {
+    private struct Pairing: Codable {
+        let endpoint: URL
+        let code: String
+    }
+    private struct Registration: Encodable {
+        let token: String?
+        let shows: [Int]
+        let direct: [String]
+    }
+
+    private var pairing: Pairing?
+    private var token: String?
+    private var pushTimeout: Task<Void, Never>?
+    private(set) var pushStatus = ""
+    private(set) var coverageLoaded = false
+    private struct Coverage: Decodable { let states: [String] }
+    private var podcasts: [Podcast] = []
+    private var matches = UserDefaults.standard.dictionary(forKey: "monitor.matches") as? [String: Int] ?? [:]
+    private var excluded = Set(UserDefaults.standard.stringArray(forKey: "monitor.localOnly") ?? [])
+    private var verifiedAcast = UserDefaults.standard.dictionary(forKey: "monitor.acast") as? [String: String] ?? [:]
+    private var unmatched = Set<String>()
+    private var failures = Set<String>()
+    private var states: [String: String] = [:]
+    private var matching: Task<Void, Never>?
+    private(set) var remaining = 0
+
+    private func key(_ podcast: Podcast) -> String {
+        podcast.id.uuidString + SHA256.hash(data: Data(podcast.feedURL.utf8)).description
+    }
+
+    private func catalog(_ podcast: Podcast) -> Int? {
+        if let id = podcast.catalogID, id > 0 { return id }
+        return matches[key(podcast)]
+    }
+
+    func localOnly(_ podcast: Podcast) -> Bool { excluded.contains(podcast.id.uuidString) }
+
+    func isPrivate(_ podcast: Podcast) -> Bool {
+        FeedService.privateMonitoringFeed(podcast.feedURL, title: podcast.title)
+    }
+
+    func setLocalOnly(_ podcast: Podcast, _ value: Bool) {
+        guard enabled else { return }
+        if value { excluded.insert(podcast.id.uuidString) } else { excluded.remove(podcast.id.uuidString) }
+        UserDefaults.standard.set(Array(excluded), forKey: "monitor.localOnly")
+        AppLog.feeds.notice("Show monitoring preference changed")
+        changed(podcasts)
+    }
+
+    private func source(_ podcast: Podcast) -> String? {
+        guard !localOnly(podcast), !isPrivate(podcast) else { return nil }
+        if let directory = FeedService.acastDirectoryURL(for: podcast.feedURL) {
+            return verifiedAcast[key(podcast)] == directory.absoluteString ? directory.absoluteString : nil
+        }
+        if FeedService.publicMonitoringCandidate(podcast.feedURL) { return podcast.feedURL }
+        return catalog(podcast).map(String.init)
+    }
+
+    func registeredShow(_ podcast: Podcast) -> Bool {
+        guard let value = source(podcast) else { return false }
+        return states[value] != nil
+    }
+
+    func active(_ podcast: Podcast) -> Bool {
+        guard let value = source(podcast) else { return false }
+        return states[value] == "active"
+    }
+
+    func reason(_ podcast: Podcast) -> String {
+        if let value = source(podcast) {
+            switch states[value] {
+            case "active": return String(localized: "Monitoring")
+            case "checking", "waiting": return String(localized: "Waiting for first feed check")
+            case "lookup": return String(localized: "Apple lookup failed · retrying hourly")
+            case "unlisted": return String(localized: "No public feed in the UK Apple directory")
+            case "oversize": return String(localized: "Feed exceeds the monitoring size limit")
+            case "download": return String(localized: "Feed download failed · retrying hourly")
+            case "parse": return String(localized: "Could not read RSS episodes")
+            case "failed": return String(localized: "Feed check incomplete · retrying hourly")
+            default: return String(localized: "Awaiting registration")
+            }
+        }
+        if localOnly(podcast) { return String(localized: "Local only · monitoring off") }
+        if isPrivate(podcast) { return String(localized: "Local only · possible private feed") }
+        if FeedService.acastDirectoryURL(for: podcast.feedURL) != nil {
+            if failures.contains(key(podcast)) { return String(localized: "Acast lookup failed") }
+            if unmatched.contains(key(podcast)) { return String(localized: "Local only · public Acast link unconfirmed") }
+            return String(localized: "Checking public Acast link…")
+        }
+        if failures.contains(key(podcast)) { return String(localized: "Apple search failed") }
+        if unmatched.contains(key(podcast)) { return String(localized: "No exact Apple Podcasts match") }
+        return String(localized: "Checking Apple Podcasts…")
+    }
+    private var syncing = false
+    private var dirty = false
+    private(set) var status = ""
+    private(set) var stopping = false
+    private(set) var alerts = false
+    var enabled: Bool { pairing != nil && !stopping }
+    private var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "org.philipcook.Podcasts.monitor",
+         kSecAttrAccount as String: "pairing"]
+    }
+
+    func start(_ podcasts: [Podcast]) {
+        var lookup = query
+        lookup[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let code = SecItemCopyMatching(lookup as CFDictionary, &result)
+        if code == errSecItemNotFound { return }
+        guard code == errSecSuccess, let data = result as? Data,
+              let saved = try? JSONDecoder().decode(Pairing.self, from: data) else {
+            status = String(localized: "Unlock your iPhone and retry pairing.")
+            return
+        }
+        pairing = saved
+        alerts = UserDefaults.standard.bool(forKey: "monitor.alerts")
+        stopping = UserDefaults.standard.bool(forKey: "monitor.stopping")
+        retry(podcasts)
+    }
+
+    func pair(host: String, code: String, podcasts: [Podcast]) {
+        guard pairing == nil, host.wholeMatch(of: /[a-zA-Z0-9.-]+/) != nil,
+              let endpoint = URL(string: "https://"+host+"/device"),
+              code.wholeMatch(of: /[0-9a-f]{64}/) != nil else {
+            status = String(localized: "Enter the Worker hostname and 64-character pairing code.")
+            return
+        }
+        let value = Pairing(endpoint: endpoint, code: code)
+        var item = query
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        item[kSecValueData as String] = try? JSONEncoder().encode(value)
+        guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else {
+            status = String(localized: "Could not save pairing in Keychain.")
+            return
+        }
+        pairing = value
+        AppLog.feeds.notice("Feed monitoring requested")
+        retry(podcasts)
+    }
+
+    func retry(_ podcasts: [Podcast]) {
+        guard pairing != nil else { return }
+        if stopping { sync(); return }
+        unmatched.removeAll()
+        failures.removeAll()
+        match(podcasts)
+        requestPush()
+        sync()
+    }
+
+    private func requestPush() {
+        pushTimeout?.cancel()
+        pushStatus = String(localized: "Registering for push notifications…")
+        pushTimeout = Task {
+            do { try await Task.sleep(for: .seconds(20)) } catch { return }
+            guard enabled else { return }
+            pushStatus = String(localized: "Apple hasn’t confirmed push registration. Tap Update Registration to retry.")
+            AppLog.feeds.notice("Feed push registration still awaiting Apple")
+        }
+        UIApplication.shared.registerForRemoteNotifications()
+    }
+
+    private func match(_ library: [Podcast]) {
+        matching?.cancel()
+        podcasts = library
+        let keys = Set(library.map(key))
+        verifiedAcast = verifiedAcast.filter { keys.contains($0.key) }
+        UserDefaults.standard.set(verifiedAcast, forKey: "monitor.acast")
+        matches = matches.filter { keys.contains($0.key) }
+        UserDefaults.standard.removeObject(forKey: "monitor.direct")
+        UserDefaults.standard.set(matches, forKey: "monitor.matches")
+        let jobs = library.compactMap { podcast -> (String, String, String)? in
+            let id = key(podcast)
+            guard !isPrivate(podcast), !localOnly(podcast), source(podcast) == nil, !unmatched.contains(id),
+                  !failures.contains(id) else { return nil }
+            return (id, podcast.title, podcast.feedURL)
+        }
+        remaining = jobs.count
+        guard !jobs.isEmpty else { return }
+        AppLog.feeds.notice("Matching public podcast feeds")
+        matching = Task {
+            for (index, job) in jobs.enumerated() {
+                // Pace searches and coalesce bursts of new subscriptions during OPML import.
+                do { try await Task.sleep(for: .seconds(index == 0 ? 1 : 4)) } catch { return }
+                guard enabled, !Task.isCancelled else { return }
+                do {
+                    if FeedService.acastDirectoryURL(for: job.2) != nil {
+                        let link = try await FeedService.verifiedAcastFeed(job.2)
+                        guard !Task.isCancelled, enabled else { return }
+                        if let link {
+                            verifiedAcast[job.0] = link
+                            UserDefaults.standard.set(verifiedAcast, forKey: "monitor.acast")
+                            AppLog.feeds.notice("Verified public Acast feed")
+                        } else { unmatched.insert(job.0) }
+                    } else {
+                        let id = try await FeedService.monitoringID(title: job.1, feedURL: job.2)
+                        guard !Task.isCancelled, enabled else { return }
+                        if let id {
+                            matches[job.0] = id
+                            UserDefaults.standard.set(matches, forKey: "monitor.matches")
+                        } else { unmatched.insert(job.0) }
+                    }
+                } catch {
+                    guard !Task.isCancelled, enabled else { return }
+                    failures.insert(job.0)
+                }
+                remaining -= 1
+                if remaining.isMultiple(of: 5) { sync() }
+            }
+            AppLog.feeds.notice("Finished matching subscriptions")
+        }
+    }
+
+    func changed(_ podcasts: [Podcast]) {
+        guard enabled else { return }
+        match(podcasts)
+        sync()
+    }
+
+    func updateCoverage() {
+        guard enabled, !syncing else { return }
+        if token == nil, pushTimeout == nil { requestPush() }
+        sync()
+    }
+
+    func registered(_ data: Data) {
+        guard enabled else { return }
+        pushTimeout?.cancel()
+        pushTimeout = nil
+        pushStatus = ""
+        AppLog.feeds.notice("Feed push token received")
+        token = data.map { String(format: "%02x", $0) }.joined()
+        sync()
+    }
+
+    func registrationFailed() {
+        guard enabled else { return }
+        pushTimeout?.cancel()
+        pushTimeout = nil
+        pushStatus = String(localized: "Push registration failed. Check signing and connectivity, then retry.")
+        AppLog.feeds.notice("Feed push registration failed")
+    }
+
+    func stop() {
+        matching?.cancel()
+        pushTimeout?.cancel()
+        pushTimeout = nil
+        pushStatus = ""
+        stopping = true
+        UserDefaults.standard.set(true, forKey: "monitor.stopping")
+        setAlerts(false)
+        AppLog.feeds.notice("Feed monitoring removal requested")
+        sync()
+    }
+
+    private func sync() {
+        dirty = true
+        guard !syncing else { return }
+        syncing = true
+        Task {
+            defer { syncing = false }
+            while dirty, let pairing {
+                dirty = false
+                let removing = stopping
+                var request = URLRequest(url: pairing.endpoint, timeoutInterval: 15)
+                request.setValue("Bearer "+pairing.code, forHTTPHeaderField: "Authorization")
+                request.httpMethod = removing ? "DELETE" : "PUT"
+                let shows = Array(Set(podcasts.compactMap(source).compactMap { Int($0) })).sorted()
+                let direct = Array(Set(podcasts.compactMap(source).filter { $0.contains("://") })).sorted()
+                let submitted = shows.map(String.init) + direct
+                if !removing {
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.httpBody = try? JSONEncoder().encode(Registration(token: token, shows: shows, direct: direct))
+                }
+                status = String(localized: "Updating feed monitoring…")
+                do {
+                    let session = URLSession(configuration: .ephemeral)
+                    defer { session.finishTasksAndInvalidate() }
+                    let (data, response) = try await session.data(for: request, delegate: MonitorTransport())
+                    guard self.pairing?.code == pairing.code else { continue }
+                    let code = (response as? HTTPURLResponse)?.statusCode
+                    if code == 401 {
+                        forget()
+                        status = String(localized: "Pairing code rejected. Check the hostname and code.")
+                        return
+                    }
+                    if !removing, code == 409 {
+                        coverageLoaded = false
+                        states.removeAll()
+                        status = String(localized: "A fresh push token is needed to register this device.")
+                        continue
+                    }
+                    if removing, code == 204 { forget(); return }
+                    guard !removing, code == 200 else { throw URLError(.badServerResponse) }
+                    let coverage = try JSONDecoder().decode(Coverage.self, from: data)
+                    guard coverage.states.count == submitted.count else { throw URLError(.badServerResponse) }
+                    coverageLoaded = true
+                    states = Dictionary(uniqueKeysWithValues: zip(submitted, coverage.states))
+                    status = ""
+                    AppLog.feeds.notice("Feed monitoring registration updated")
+                } catch {
+                    guard self.pairing?.code == pairing.code else { continue }
+                    status = removing ? String(localized: "Removal pending. Retry when online.")
+                                      : String(localized: "Registration update failed. Check the server and retry.")
+                    AppLog.feeds.notice("Feed monitoring update failed")
+                }
+            }
+        }
+    }
+
+    func forget() {
+        let result = SecItemDelete(query as CFDictionary)
+        guard result == errSecSuccess || result == errSecItemNotFound else {
+            status = String(localized: "Could not remove pairing from Keychain.")
+            return
+        }
+        matching?.cancel()
+        UserDefaults.standard.removeObject(forKey: "monitor.direct")
+        states.removeAll()
+        podcasts.removeAll()
+        coverageLoaded = false
+        pushTimeout?.cancel()
+        pushTimeout = nil
+        pushStatus = ""
+        pairing = nil
+        token = nil
+        stopping = false
+        setAlerts(false)
+        UserDefaults.standard.removeObject(forKey: "monitor.stopping")
+        status = ""
+        AppLog.feeds.notice("Feed monitoring disconnected")
+    }
+
+    func setAlerts(_ value: Bool) {
+        alerts = value
+        UserDefaults.standard.set(value, forKey: "monitor.alerts")
+        AppLog.feeds.notice("Episode alert preference changed")
+    }
+
+    func requestAlerts() async {
+        let allowed = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
+        guard enabled else { return }
+        setAlerts(allowed == true)
+        if !alerts { status = String(localized: "Allow notifications in iPhone Settings to see episode alerts.") }
+    }
+
+    private var pendingAlerts: [Task<Void, Never>] = []
+
+    func notify(_ episode: Episode, podcast: Podcast) {
+        guard enabled, alerts, source(podcast) != nil else { return }
+        let content = UNMutableNotificationContent()
+        content.title = podcast.title
+        content.body = episode.title
+        content.threadIdentifier = podcast.id.uuidString
+        let identifier = EpisodeAlert.identifier(for: episode.id)
+        let artwork = podcast.artworkURL.flatMap { URL(string: $0) }
+        // Let other feeds merge while the cover loads. Finish scheduling before the background refresh ends.
+        pendingAlerts.append(Task {
+            let file = await EpisodeAlertArtwork.prepare(artwork)
+            defer {
+                if let file { try? FileManager.default.removeItem(at: file) }
+            }
+            guard enabled, alerts, podcasts.contains(where: { $0 === podcast }), source(podcast) != nil else { return }
+            let center = UNUserNotificationCenter.current()
+            if let file, let attachment = try? UNNotificationAttachment(identifier: "cover", url: file) {
+                content.attachments = [attachment]
+                do {
+                    try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+                    return
+                } catch {
+                    AppLog.feeds.notice("Episode alert artwork rejected; retrying without artwork")
+                    content.attachments = []
+                }
+            }
+            do {
+                try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+            } catch {
+                AppLog.feeds.notice("Episode notification failed")
+            }
+        })
+    }
+
+    func finishAlerts() async {
+        let tasks = pendingAlerts
+        pendingAlerts.removeAll()
+        for task in tasks { await task.value }
+    }
+}
+
+enum EpisodeAlertArtwork {
+    @MainActor static func prepare(_ url: URL?) async -> URL? {
+        guard let url, FeedService.isSupportedURL(url) else { return nil }
+        // A slow shared artwork load can still populate the cache after the alert deadline.
+        let (stream, result) = AsyncStream<UIImage>.makeStream()
+        let load = Task {
+            if let image = await ArtworkCache.shared.image(for: url, pixelSize: 512) {
+                result.yield(image)
+            }
+            result.finish()
+        }
+        let deadline = Task {
+            try? await Task.sleep(for: .seconds(2))
+            result.finish()
+        }
+        defer { deadline.cancel(); load.cancel() }
+        for await image in stream {
+            return await Task.detached(priority: .utility) { write(image) }.value
+        }
+        return nil
+    }
+
+    nonisolated static func write(_ image: UIImage) -> URL? {
+        guard let data = image.jpegData(compressionQuality: 0.85) else { return nil }
+        // iOS takes ownership of notification attachments. Never pass it a cache file.
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("cover-\(UUID()).jpg")
+        do {
+            try data.write(to: file, options: .atomic)
+            return file
+        } catch { return nil }
+    }
+}

@@ -36,6 +36,6 @@
     </dict>
   </dict>
   <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
-  <key>UIBackgroundModes</key><array><string>audio</string><string>fetch</string><string>processing</string></array>
+  <key>UIBackgroundModes</key><array><string>audio</string><string>fetch</string><string>remote-notification</string><string>processing</string></array>
   <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>org.philipcook.Podcasts.refresh</string><string>org.philipcook.Podcasts.analysis</string></array>
 </dict></plist>

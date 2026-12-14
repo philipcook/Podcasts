@@ -25,12 +25,14 @@ extension AppStore {
             context.rollback()
             throw error
         }
+        feedMonitor.changed(podcasts)
         AppLog.library.notice("Subscribed \(podcast.id.uuidString, privacy: .public)")
     }
     func unsubscribe(_ podcast: Podcast) throws {
         guard podcasts.contains(where: { $0.id == podcast.id }) else { return }
         AppLog.library.notice("Unsubscribed \(podcast.id.uuidString, privacy: .public)")
         try delete(episodes.filter { $0.podcastID == podcast.id }, podcast: podcast)
+        feedMonitor.changed(podcasts)
     }
 
     /// Removes episodes whose podcast no longer exists, such as rows merged by a refresh that
