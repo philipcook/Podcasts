@@ -9,7 +9,7 @@ struct LibraryView: View {
         NavigationStack {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 24) {
-                    ForEach(store.podcasts.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }) { podcast in
+                    ForEach(store.podcasts.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }) { podcast in
                         LibraryPodcastCard(podcast: podcast) {
                             podcastToUnsubscribe = podcast
                             confirmingUnsubscribe = true
@@ -35,7 +35,7 @@ struct LibraryView: View {
                     PodcastDetail(podcast: podcast)
                 }
             }
-            .confirmationDialog("Unsubscribe from \(podcastToUnsubscribe?.title ?? "Podcast")?",
+            .confirmationDialog("Unsubscribe from \(podcastToUnsubscribe?.displayTitle ?? "Podcast")?",
                                 isPresented: $confirmingUnsubscribe, presenting: podcastToUnsubscribe) { podcast in
                 Button("Unsubscribe", role: .destructive) {
                     do {
@@ -61,7 +61,7 @@ private struct LibraryPodcastCard: View {
         NavigationLink(value: podcast.id) {
             VStack(alignment: .leading, spacing: 6) {
                 GeometryReader { geometry in
-                    PodcastArtwork(url: podcast.artworkURL, size: geometry.size.width)
+                    PodcastArtwork(url: podcast.displayArtworkURL, size: geometry.size.width)
                         .overlay(alignment: .topTrailing) {
                             if unplayedCount > 0 {
                                 Text(unplayedCount.formatted())
@@ -82,21 +82,21 @@ private struct LibraryPodcastCard: View {
                     Text("A\nA")
                         .font(.headline)
                         .opacity(0)
-                    Text(podcast.title)
+                    Text(podcast.displayTitle)
                         .font(.headline)
                         .lineLimit(2)
                         .foregroundStyle(.primary)
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                Text(podcast.publisher).font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                Text(podcast.displayPublisher).font(.caption).lineLimit(1).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("podcast-card-\(podcast.id.uuidString)")
         .accessibilityLabel(unplayedCount > 0
-                            ? "Open \(podcast.title), by \(podcast.publisher), \(unplayedCount) unplayed episodes"
-                            : "Open \(podcast.title), by \(podcast.publisher)")
+                            ? "Open \(podcast.displayTitle), by \(podcast.displayPublisher), \(unplayedCount) unplayed episodes"
+                            : "Open \(podcast.displayTitle), by \(podcast.displayPublisher)")
         .contextMenu {
             Button("Share Podcast", systemImage: "square.and.arrow.up") {
                 store.sharePodcast(podcast)

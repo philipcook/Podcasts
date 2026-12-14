@@ -82,7 +82,7 @@ import WatchConnectivity
     }
 
     private func thumbnail(_ episode: Episode, store: AppStore) -> Data? {
-        guard let raw = store.podcast(for: episode)?.artworkURL, let url = URL(string: raw),
+        guard let raw = store.podcast(for: episode)?.displayArtworkURL, let url = URL(string: raw),
               let image = ArtworkCache.shared.cachedImage(for: url, pixelSize: 256)
                 ?? ArtworkCache.shared.cachedImage(for: url, pixelSize: 240) else { return nil }
         if let cached = thumbnails.object(forKey: image) { return cached as Data }
@@ -101,7 +101,7 @@ import WatchConnectivity
         let progress = playback.progress(for: episode)
         player.episode = episode.id
         player.title = String(episode.title.prefix(256))
-        player.podcast = String((store.podcast(for: episode)?.title ?? "").prefix(128))
+        player.podcast = String((store.podcast(for: episode)?.displayTitle ?? "").prefix(128))
         player.playing = playback.playing || playback.isStarting
         player.speed = playback.advancing ? playback.effectiveSpeed : 0
         player.position = progress?.elapsed ?? episode.progress

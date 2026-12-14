@@ -205,7 +205,7 @@ extension AppStore {
             defaults.set(feed.validators, forKey: "feed.validators." + podcast.id.uuidString)
         } catch {
             AppLog.feeds.error("Feed failed: \(podcast.id.uuidString, privacy: .public): \((error as NSError).code, privacy: .public)")
-            if !Task.isCancelled { report(AppFailure.message("\(podcast.title): \(error.localizedDescription)")) }
+            if !Task.isCancelled { report(AppFailure.message("\(podcast.displayTitle): \(error.localizedDescription)")) }
         }
     }
     private func performRefresh(now: Date, loadFeed: (@Sendable (String) async throws -> PodcastFeed)?) async {

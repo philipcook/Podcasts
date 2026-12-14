@@ -1,6 +1,26 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Couldn’t Customize Podcast" : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t Customise Podcast"
+          }
+        }
+      }
+    },
+    "Customize Podcast" : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Customise Podcast"
+          }
+        }
+      }
+    },
     "Color Wash" : {
       "localizations" : {
         "en-GB" : {

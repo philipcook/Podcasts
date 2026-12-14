@@ -7,7 +7,7 @@ struct MiniPlayer: View {
     private var backgroundStyle = PodcastBackgroundStyle.none
     let episode: Episode
     private var podcastTitle: String {
-        store.podcast(for: episode)?.title ?? ""
+        store.podcast(for: episode)?.displayTitle ?? ""
     }
     private var remainingText: String? {
         guard let progress = store.playback.progress(for: episode),
@@ -58,7 +58,7 @@ struct MiniPlayer: View {
         .tint(backgroundStyle == .none ? Color.accentColor : Color.white)
         .background {
             PodcastArtworkBackground(
-                url: store.podcast(for: episode)?.artworkURL,
+                url: store.podcast(for: episode)?.displayArtworkURL,
                 surface: .miniPlayer,
                 episode: episode
             )
@@ -138,7 +138,7 @@ struct PlayerView: View {
                     }
                 }
                 .background {
-                    PodcastArtworkBackground(url: store.podcast(for: episode)?.artworkURL,
+                    PodcastArtworkBackground(url: store.podcast(for: episode)?.displayArtworkURL,
                                              surface: .nowPlaying, episode: episode)
                 }
             } else {
@@ -154,7 +154,7 @@ struct PlayerView: View {
             VStack(spacing: 24) {
                 EpisodeArtwork(episode: episode, surface: .nowPlaying, size: 280)
                 VStack(spacing: 6) {
-                    Text(store.podcast(for: episode)?.title ?? "")
+                    Text(store.podcast(for: episode)?.displayTitle ?? "")
                         .foregroundStyle(backgroundStyle == .none
                                          ? Color(uiColor: .secondaryLabel)
                                          : .white.opacity(0.72))

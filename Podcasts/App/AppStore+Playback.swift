@@ -129,7 +129,7 @@ extension AppStore {
             .filter { $0.lastActivity != nil }
             .max { ($0.lastActivity ?? .distantPast) < ($1.lastActivity ?? .distantPast) }
         guard let episode,
-              let rawURL = podcast(for: episode)?.artworkURL,
+              let rawURL = podcast(for: episode)?.displayArtworkURL,
               let url = URL(string: rawURL) else {
             accentArtworkTask?.cancel()
             accentArtworkKey = nil

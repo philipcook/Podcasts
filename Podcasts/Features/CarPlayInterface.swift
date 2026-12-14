@@ -294,7 +294,7 @@ import UIKit
             guard let image = await ArtworkCache.shared.image(for: url, pixelSize: pixelSize),
                   let self, self.controller != nil, let item,
                   let episode = self.store.episode(withID: row.id),
-                  self.store.podcast(for: episode)?.artworkURL == raw,
+                  self.store.podcast(for: episode)?.displayArtworkURL == raw,
                   self.store.refreshedArtwork[raw] == nil else { return }
             item.setImage(image)
         }

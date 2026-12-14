@@ -39,7 +39,7 @@ struct PodcastDetail: View {
     }
 
     private var podcastArtworkView: some View {
-        PodcastArtwork(url: podcast.artworkURL, size: 240)
+        PodcastArtwork(url: podcast.displayArtworkURL, size: 240)
             .overlay {
                 if refreshingArtwork {
                     ProgressView()
@@ -101,8 +101,8 @@ struct PodcastDetail: View {
             Section {
                 VStack(spacing: 12) {
                     podcastArtworkView
-                    Text(podcast.title).font(.title2.bold()).multilineTextAlignment(.center)
-                    Text(podcast.publisher).font(.subheadline).foregroundStyle(.secondary)
+                    Text(podcast.displayTitle).font(.title2.bold()).multilineTextAlignment(.center)
+                    Text(podcast.displayPublisher).font(.subheadline).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                     if let summary = podcast.summary, !summary.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
@@ -156,11 +156,11 @@ struct PodcastDetail: View {
         .scrollContentBackground(.hidden)
         .listRowBackground(Rectangle().fill(.regularMaterial))
         .background {
-            PodcastArtworkBackground(url: podcast.artworkURL, surface: .podcast)
+            PodcastArtworkBackground(url: podcast.displayArtworkURL, surface: .podcast)
         }
         .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
         .tint(backgroundStyle == .none ? Color.accentColor : Color.white)
-        .navigationTitle(podcast.title)
+        .navigationTitle(podcast.displayTitle)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
         .toolbar {
@@ -233,6 +233,7 @@ struct PodcastSettings: View {
     @State private var firstText = ""
     @State private var lastText = ""
     @State private var skipError: String?
+    @State private var customizing = false
     @State private var confirmingUnsubscribe = false
     private var defaultAnalysisLabel: String {
         String(localized: store.automaticallyAnalyzeDownloads ? "On" : "Off")
@@ -245,6 +246,10 @@ struct PodcastSettings: View {
     }
     var body: some View {
         Form {
+            Section {
+                Button("Customize Podcast", systemImage: "pencil") { customizing = true }
+                    .sheet(isPresented: $customizing) { PodcastOverridesView(podcast: podcast) }
+            }
             Section {
                 Toggle("Auto-Download", isOn: $podcast.autoDownload).onChange(of: podcast.autoDownload) { store.settingsChanged() }
                 Picker("Analyze Downloads", selection: Binding(
@@ -306,7 +311,7 @@ struct PodcastSettings: View {
         }
         .navigationTitle("Podcast Settings")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Unsubscribe from \(podcast.title)?", isPresented: $confirmingUnsubscribe,
+        .confirmationDialog("Unsubscribe from \(podcast.displayTitle)?", isPresented: $confirmingUnsubscribe,
                             titleVisibility: .visible) {
             Button("Unsubscribe", role: .destructive) {
                 do {

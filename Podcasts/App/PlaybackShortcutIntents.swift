@@ -149,8 +149,8 @@ extension AppStore {
             FeedService.isSupportedURL($0) ? $0 : nil
         }
         return ShortcutEpisodeEntity(
-            episodeID: episode.id, episodeTitle: episode.title, podcastTitle: podcast?.title ?? "",
-            publisher: podcast?.publisher ?? "", episodeURL: audioURL, publishedDate: episode.published,
+            episodeID: episode.id, episodeTitle: episode.title, podcastTitle: podcast?.displayTitle ?? "",
+            publisher: podcast?.displayPublisher ?? "", episodeURL: audioURL, publishedDate: episode.published,
             durationSeconds: progress?.duration ?? episode.duration,
             playbackPositionSeconds: progress?.elapsed ?? episode.progress, showNotes: episode.notes
         )

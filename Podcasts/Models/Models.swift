@@ -15,6 +15,16 @@ enum Placement: String, Codable {
     var publisher: String
     var summary: String? = nil
     var artworkURL: String?
+    var titleOverride: String?
+    var publisherOverride: String?
+    var artworkOverrideID: UUID?
+
+    var displayTitle: String { titleOverride ?? title }
+    var displayPublisher: String { publisherOverride ?? publisher }
+    var displayArtworkURL: String? {
+        artworkOverrideID.map { "podium-artwork://\($0.uuidString)" } ?? artworkURL
+    }
+
     var language: String
     var autoDownload: Bool
     var automaticDownloadAnalysisOverride: Bool?

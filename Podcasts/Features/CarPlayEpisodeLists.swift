@@ -31,10 +31,10 @@ struct CarPlayEpisodeLists: Equatable {
                     groupInboxByDate: Bool = true, groupSomedayByPodcast: Bool = false) {
         func row(for episode: Episode, playing: Bool = false, includeDownloadStatus: Bool = false) -> Row {
             let podcast = store.podcast(for: episode)
-            let artworkURL = podcast?.artworkURL
+            let artworkURL = podcast?.displayArtworkURL
             let refreshed = artworkURL.flatMap { store.refreshedArtwork[$0] }
             return Row(id: episode.id, title: episode.title,
-                       show: podcast?.title ?? Branding.name,
+                       show: podcast?.displayTitle ?? Branding.name,
                        playing: playing, downloadStatus: includeDownloadStatus ? Self.downloadStatus(for: episode) : nil,
                        artworkURL: artworkURL, refreshedArtworkID: refreshed.map(ObjectIdentifier.init))
         }

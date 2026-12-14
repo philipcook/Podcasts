@@ -221,7 +221,7 @@ extension AppStore {
         let term = searchTerm?.trimmingCharacters(in: .whitespacesAndNewlines).localizedLowercase ?? ""
         let matches = candidates.filter { episode in
             guard !term.isEmpty else { return true }
-            let podcastTitle = podcast(for: episode)?.title ?? ""
+            let podcastTitle = podcast(for: episode)?.displayTitle ?? ""
             return episode.title.localizedLowercase.contains(term) || podcastTitle.localizedLowercase.contains(term)
         }
         return matches.prefix(min(max(limit, 1), 50)).map { shortcutEpisodeEntity(for: $0) }

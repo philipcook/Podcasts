@@ -820,6 +820,69 @@ private actor RefreshLoader {
         XCTAssertEqual(reloaded.unplayedEpisodeCount(for: podcast), 0)
         XCTAssertEqual(reloaded.unplayedEpisodeCount(for: otherPodcast), 1)
     }
+    func testPodcastOverridesSurviveRefreshAndResetToLatestFeed() async throws {
+        let library = try store()
+        var source = feed(episodeCount: 1)
+        source.episodes[0].artworkURL = "https://example.com/episode.jpg"
+        try library.subscribe(source)
+        let podcast = try XCTUnwrap(library.podcasts.first)
+        let photo = UIGraphicsImageRenderer(size: CGSize(width: 80, height: 40)).pngData { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 80, height: 40))
+        }
+        let jpeg = try await PodcastCover.prepare(photo)
+        try await library.setPodcastOverrides(for: podcast, title: " My Show ", publisher: "My Publisher",
+                                              artwork: .replace(jpeg))
+        let id = try XCTUnwrap(podcast.artworkOverrideID)
+        defer { PodcastCover.remove(id) }
+        source.title = "New Show"
+        source.publisher = "New Publisher"
+        source.artworkURL = "https://example.com/new.jpg"
+        let loader = RefreshLoader(feed: source)
+        await library.refreshFeeds { try await loader.load($0) }
+
+        let reloaded = try AppStore(context: ModelContext(library.container), defaults: library.defaults)
+        let show = try XCTUnwrap(reloaded.podcasts.first)
+        XCTAssertEqual(show.displayTitle, "My Show")
+        XCTAssertEqual(show.displayPublisher, "My Publisher")
+        XCTAssertEqual(reloaded.episodes.first?.episodeArtworkURL, source.episodes[0].artworkURL)
+        let url = try XCTUnwrap(show.displayArtworkURL.flatMap(URL.init(string:)))
+        let image = await ArtworkCache.shared.image(for: url, pixelSize: 64)
+        let cover = try XCTUnwrap(image)
+        XCTAssertEqual(cover.size.width, cover.size.height)
+
+        try await reloaded.setPodcastOverrides(for: show, title: "  ", publisher: "My Publisher", artwork: .unchanged)
+        XCTAssertEqual(show.displayTitle, source.title)
+        XCTAssertEqual(show.displayPublisher, "My Publisher")
+        XCTAssertEqual(show.artworkOverrideID, id)
+        try await reloaded.setPodcastOverrides(for: show, title: "", publisher: "", artwork: .useFeed)
+        XCTAssertEqual(show.displayPublisher, source.publisher)
+        XCTAssertEqual(show.displayArtworkURL, source.artworkURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: PodcastCover.file(for: id).path))
+    }
+
+    func testVersionSixPodcastMigratesWithFeedDefaults() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let config = ModelConfiguration(url: directory.appendingPathComponent("Library.store"))
+        do {
+            let old = try ModelContainer(for: Schema(versionedSchema: LibrarySchemaV6.self), configurations: config)
+            let podcast = LibrarySchemaV6.Podcast(feedURL: "https://example.com/rss", title: "Show", publisher: "Publisher")
+            podcast.artworkURL = "https://example.com/cover.jpg"
+            podcast.autoDownload = true
+            old.mainContext.insert(podcast)
+            try old.mainContext.save()
+        }
+        let new = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self),
+                                     migrationPlan: LibraryMigration.self, configurations: config)
+        let podcast = try XCTUnwrap(new.mainContext.fetch(FetchDescriptor<Podcast>()).first)
+        XCTAssertTrue(podcast.autoDownload)
+        XCTAssertEqual(podcast.displayTitle, "Show")
+        XCTAssertEqual(podcast.displayPublisher, "Publisher")
+        XCTAssertEqual(podcast.displayArtworkURL, "https://example.com/cover.jpg")
+    }
+
     func testPodcastDescriptionPersistsAndUpdatesOnRefresh() async throws {
         let store = try store()
         var original = feed()

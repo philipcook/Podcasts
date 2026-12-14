@@ -120,21 +120,60 @@ enum LibrarySchemaV5: VersionedSchema {
     }
 }
 
-enum LibrarySchema: VersionedSchema {
+enum LibrarySchemaV6: VersionedSchema {
     static let versionIdentifier = Schema.Version(6, 0, 0)
+    static var models: [any PersistentModel.Type] { [Podcast.self, Episode.self, ShortcutChapterJob.self] }
+
+    @Model final class Podcast {
+        @Attribute(.unique) var id: UUID
+        @Attribute(.unique) var feedURL: String
+        var catalogID: Int?
+        var title: String
+        var publisher: String
+        var summary: String? = nil
+        var artworkURL: String?
+        var language: String
+        var autoDownload: Bool
+        var automaticDownloadAnalysisOverride: Bool?
+        var skipAdsOverride: Bool?
+        var skipFirst: Double
+        var skipLast: Double
+        var inactiveDays: Int
+        var episodeLimit: Int
+        var lastRefreshed: Date?
+        var autoArchiveFilters: [AutoArchiveFilter] = []
+
+        init(feedURL: String, title: String, publisher: String) {
+            id = UUID()
+            self.feedURL = feedURL
+            self.title = title
+            self.publisher = publisher
+            language = "en"
+            autoDownload = false
+            skipFirst = 0
+            skipLast = 0
+            inactiveDays = -1
+            episodeLimit = -1
+        }
+    }
+}
+
+enum LibrarySchema: VersionedSchema {
+    static let versionIdentifier = Schema.Version(7, 0, 0)
     static var models: [any PersistentModel.Type] { [Podcast.self, Episode.self, ShortcutChapterJob.self] }
 }
 
 enum LibraryMigration: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
         [LibrarySchemaV1.self, LibrarySchemaV2.self, LibrarySchemaV3.self, LibrarySchemaV4.self,
-         LibrarySchemaV5.self, LibrarySchema.self]
+         LibrarySchemaV5.self, LibrarySchemaV6.self, LibrarySchema.self]
     }
     static var stages: [MigrationStage] {
         [.lightweight(fromVersion: LibrarySchemaV1.self, toVersion: LibrarySchemaV2.self),
          .lightweight(fromVersion: LibrarySchemaV2.self, toVersion: LibrarySchemaV3.self),
          .lightweight(fromVersion: LibrarySchemaV3.self, toVersion: LibrarySchemaV4.self),
          .lightweight(fromVersion: LibrarySchemaV4.self, toVersion: LibrarySchemaV5.self),
-         .lightweight(fromVersion: LibrarySchemaV5.self, toVersion: LibrarySchema.self)]
+         .lightweight(fromVersion: LibrarySchemaV5.self, toVersion: LibrarySchemaV6.self),
+         .lightweight(fromVersion: LibrarySchemaV6.self, toVersion: LibrarySchema.self)]
     }
 }

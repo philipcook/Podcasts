@@ -61,8 +61,8 @@ struct EpisodeArtwork: View {
 
     private var artworkURL: String? {
         switch style {
-        case .podcast: return store.podcast(for: episode)?.artworkURL
-        case .episode: return episode.episodeArtworkURL ?? store.podcast(for: episode)?.artworkURL
+        case .podcast: return store.podcast(for: episode)?.displayArtworkURL
+        case .episode: return episode.episodeArtworkURL ?? store.podcast(for: episode)?.displayArtworkURL
         case .none: return nil
         }
     }

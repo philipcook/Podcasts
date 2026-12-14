@@ -116,10 +116,10 @@ struct EpisodeDetail: View {
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
                     Spacer()
-                    PodcastArtwork(url: store.podcast(for: episode)?.artworkURL, size: 240)
+                    PodcastArtwork(url: store.podcast(for: episode)?.displayArtworkURL, size: 240)
                     Spacer()
                 }
-                Text(store.podcast(for: episode)?.title ?? "").font(.headline).foregroundStyle(.tint)
+                Text(store.podcast(for: episode)?.displayTitle ?? "").font(.headline).foregroundStyle(.tint)
                 Text(episode.title).font(.title2.bold())
                 HStack {
                     Text(episode.published == .distantPast ? "Publish date unknown" : episode.published.formatted(date: .abbreviated, time: .omitted))
@@ -131,7 +131,7 @@ struct EpisodeDetail: View {
             }.padding()
         }
         .background {
-            PodcastArtworkBackground(url: store.podcast(for: episode)?.artworkURL, surface: .episode)
+            PodcastArtworkBackground(url: store.podcast(for: episode)?.displayArtworkURL, surface: .episode)
         }
         .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
         .tint(backgroundStyle == .none ? Color.accentColor : Color.white)

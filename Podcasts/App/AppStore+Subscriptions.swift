@@ -31,7 +31,9 @@ extension AppStore {
     func unsubscribe(_ podcast: Podcast) throws {
         guard podcasts.contains(where: { $0.id == podcast.id }) else { return }
         AppLog.library.notice("Unsubscribed \(podcast.id.uuidString, privacy: .public)")
+        let coverID = podcast.artworkOverrideID
         try delete(episodes.filter { $0.podcastID == podcast.id }, podcast: podcast)
+        PodcastCover.remove(coverID)
         feedMonitor.changed(podcasts)
     }
 
@@ -175,5 +177,55 @@ extension AppStore {
             AppLog.ui.notice("Rejected invalid podcast link")
             report(error)
         }
+    }
+}
+
+enum PodcastArtworkChange {
+    case unchanged, useFeed, replace(Data)
+}
+
+extension AppStore {
+    func setPodcastOverrides(for podcast: Podcast, title: String, publisher: String,
+                             artwork: PodcastArtworkChange) async throws {
+        func cleaned(_ value: String) -> String? {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+
+        let replacement: UUID?
+        if case .replace(let jpeg) = artwork {
+            replacement = try await PodcastCover.write(jpeg)
+        } else {
+            replacement = nil
+        }
+        guard podcasts.contains(where: { $0 === podcast }) else {
+            PodcastCover.remove(replacement)
+            throw AppFailure.message(String(localized: "This podcast is no longer in your library."))
+        }
+
+        let previous = (podcast.titleOverride, podcast.publisherOverride, podcast.artworkOverrideID)
+        podcast.titleOverride = cleaned(title)
+        podcast.publisherOverride = cleaned(publisher)
+        switch artwork {
+        case .unchanged: break
+        case .useFeed, .replace: podcast.artworkOverrideID = replacement
+        }
+        do {
+            try save()
+        } catch {
+            (podcast.titleOverride, podcast.publisherOverride, podcast.artworkOverrideID) = previous
+            PodcastCover.remove(replacement)
+            throw error
+        }
+        let coverChanged = previous.2 != podcast.artworkOverrideID
+        if coverChanged {
+            PodcastCover.remove(previous.2)
+            refreshAccentColor()
+        }
+        if current?.podcastID == podcast.id {
+            playback.refreshNowPlaying(reloadArtwork: coverChanged)
+        }
+        widgets.setNeedsPublish()
+        logger.notice("Updated podcast display overrides for \(podcast.id.uuidString, privacy: .public)")
     }
 }

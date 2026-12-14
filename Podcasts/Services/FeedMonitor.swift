@@ -379,11 +379,11 @@ enum EpisodeAlert {
     func notify(_ episode: Episode, podcast: Podcast) {
         guard enabled, alerts, source(podcast) != nil else { return }
         let content = UNMutableNotificationContent()
-        content.title = podcast.title
+        content.title = podcast.displayTitle
         content.body = episode.title
         content.threadIdentifier = podcast.id.uuidString
         let identifier = EpisodeAlert.identifier(for: episode.id)
-        let artwork = podcast.artworkURL.flatMap { URL(string: $0) }
+        let artwork = podcast.displayArtworkURL.flatMap { URL(string: $0) }
         // Let other feeds merge while the cover loads. Finish scheduling before the background refresh ends.
         pendingAlerts.append(Task {
             let file = await EpisodeAlertArtwork.prepare(artwork)
@@ -419,7 +419,7 @@ enum EpisodeAlert {
 
 enum EpisodeAlertArtwork {
     @MainActor static func prepare(_ url: URL?) async -> URL? {
-        guard let url, FeedService.isSupportedURL(url) else { return nil }
+        guard let url else { return nil }
         // A slow shared artwork load can still populate the cache after the alert deadline.
         let (stream, result) = AsyncStream<UIImage>.makeStream()
         let load = Task {

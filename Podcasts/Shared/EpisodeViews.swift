@@ -39,10 +39,10 @@ struct EpisodeRow: View {
                     if style == .compact {
                         Text(episode.title).font(rowFont(headlineFontSize, weight: .semibold)).lineLimit(2, reservesSpace: true).truncationMode(.tail)
                         Text(TimeText.remaining(episode)).font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
-                        Text(podcast?.title ?? "Podcast").font(rowFont(captionFontSize)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(podcast?.displayTitle ?? "Podcast").font(rowFont(captionFontSize)).foregroundStyle(.secondary).lineLimit(1)
                     } else {
                         if showsPodcastName {
-                            Text(podcast?.title ?? "Podcast").font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
+                            Text(podcast?.displayTitle ?? "Podcast").font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Text(episode.title).font(rowFont(headlineFontSize, weight: .bold)).lineLimit(2).truncationMode(.tail)
                         Text(metadata)
@@ -185,7 +185,7 @@ struct PodcastEpisodeGroup: Identifiable {
             .map { entry in
                 PodcastEpisodeGroup(
                     id: entry.key,
-                    title: podcastsByID[entry.key]?.title ?? String(localized: "Unknown Podcast"),
+                    title: podcastsByID[entry.key]?.displayTitle ?? String(localized: "Unknown Podcast"),
                     episodes: entry.value
                 )
             }

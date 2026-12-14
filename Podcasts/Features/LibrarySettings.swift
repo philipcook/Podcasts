@@ -471,10 +471,10 @@ private struct FeedMonitoringSettings: View {
                     Button("Refresh Coverage") { monitor.updateCoverage() }
                 }
                 Section("Shows") {
-                    ForEach(store.podcasts.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }) { show in
+                    ForEach(store.podcasts.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }) { show in
                         HStack {
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(show.title)
+                                Text(show.displayTitle)
                                 Text(monitor.reason(show)).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -484,7 +484,7 @@ private struct FeedMonitoringSettings: View {
                                     set: { monitor.setLocalOnly(show, !$0) }
                                 ))
                                 .labelsHidden()
-                                .accessibilityLabel("Monitor \(show.title)")
+                                .accessibilityLabel("Monitor \(show.displayTitle)")
                             }
                         }
                     }

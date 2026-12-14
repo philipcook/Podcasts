@@ -130,7 +130,7 @@ import WidgetKit
         let episodes = [store.current].compactMap(\.self) + store.queue.prefix(WidgetSnapshot.upNextLimit + 1)
         for episode in episodes {
             let podcast = store.podcast(for: episode)
-            state.append("\(episode.id)|\(episode.title)|\(episode.duration ?? 0)|\(podcast?.title ?? "")|\(podcast?.artworkURL ?? "")")
+            state.append("\(episode.id)|\(episode.title)|\(episode.duration ?? 0)|\(podcast?.displayTitle ?? "")|\(podcast?.displayArtworkURL ?? "")")
         }
         return state
     }
@@ -187,11 +187,11 @@ import WidgetKit
             let progress = store.playback.progress(for: episode)
             let duration = progress.map(\.duration).flatMap { $0 > 0 ? $0 : nil } ?? episode.duration
             let podcast = store.podcast(for: episode)
-            if let podcast, let raw = podcast.artworkURL, let url = URL(string: raw) {
+            if let podcast, let raw = podcast.displayArtworkURL, let url = URL(string: raw) {
                 artwork[episode.id] = WidgetArtworkRequest(url: url, name: "\(podcast.id.uuidString)-\(Self.stableHash(raw)).jpg")
             }
             return WidgetSnapshot.Item(id: episode.id, title: current ? store.playback.displayTitle(for: episode) : episode.title,
-                                       podcastTitle: podcast?.title ?? "",
+                                       podcastTitle: podcast?.displayTitle ?? "",
                                        published: episode.published, artworkFile: nil,
                                        position: progress?.elapsed ?? episode.progress, duration: duration)
         }

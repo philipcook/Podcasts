@@ -45,13 +45,17 @@ import UIKit
             let image = await load.value
             return versions[url, default: 0] == version ? image : nil
         }
-        guard FeedService.isSupportedURL(url) else { return nil }
+        let localFile = PodcastCover.localFile(for: url)
+        guard localFile != nil || FeedService.isSupportedURL(url) else { return nil }
         let session = session
         let request = Self.request(url)
-        let cached = responses.cachedResponse(for: request)
+        let cached = localFile == nil ? responses.cachedResponse(for: request) : nil
         let load = Task<UIImage?, Never>.detached(priority: .utility) {
             let data: Data
-            if let cached {
+            if let localFile {
+                guard let bytes = try? Data(contentsOf: localFile) else { return nil }
+                data = bytes
+            } else if let cached {
                 data = cached.data
             } else {
                 do {

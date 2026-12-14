@@ -289,7 +289,7 @@ import UIKit
         guard playing, !loading, !seekInProgress, let store, let episode = store.current,
               episode.id == loadedID else { return }
         store.listeningStats.begin(at: player.currentTime().seconds, rate: effectiveSpeed,
-                                   id: episode.podcastID, title: store.podcast(for: episode)?.title ?? episode.title)
+                                   id: episode.podcastID, title: store.podcast(for: episode)?.displayTitle ?? episode.title)
     }
 
     private func finishListening() {
@@ -699,15 +699,19 @@ import UIKit
         lastSaved = position
         store?.persist()
     }
-    func refreshNowPlaying() {
-        guard store?.current != nil else { return }
+    func refreshNowPlaying(reloadArtwork: Bool = false) {
+        guard let current = store?.current else { return }
+        if reloadArtwork {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] = nil
+            Task { await updateArtwork(current) }
+        }
         updateNowPlaying()
     }
     private func updateNowPlaying() {
         guard let current = store?.current else { return }
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
         info[MPMediaItemPropertyTitle] = displayTitle(for: current)
-        info[MPMediaItemPropertyArtist] = store?.podcast(for: current)?.title ?? Branding.name
+        info[MPMediaItemPropertyArtist] = store?.podcast(for: current)?.displayTitle ?? Branding.name
         info[MPMediaItemPropertyPlaybackDuration] = duration
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
         info[MPNowPlayingInfoPropertyPlaybackRate] = advancing ? effectiveSpeed : 0
@@ -717,9 +721,9 @@ import UIKit
         store?.widgets.setNeedsPublish()
     }
     private func updateArtwork(_ episode: Episode) async {
-        guard let raw = store?.podcast(for: episode)?.artworkURL, let url = URL(string: raw) else { return }
+        guard let raw = store?.podcast(for: episode)?.displayArtworkURL, let url = URL(string: raw) else { return }
         guard let image = await ArtworkCache.shared.image(for: url, pixelSize: 512),
-              loadedID == episode.id else { return }
+              loadedID == episode.id, store?.podcast(for: episode)?.displayArtworkURL == raw else { return }
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
         // MediaPlayer renders artwork on its own queue, so the handler must not be main-actor isolated.
         info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
