@@ -40,6 +40,7 @@ guidance. Read local `AGENTS.md` before editing, especially for the test policy.
 - The app derives a runtime accent colour from the currently or most recently played podcast artwork. The exact extraction may be service/infrastructure work, but `AppStore.accentColor` is the shared UI tint source.
 - The player keeps its controls horizontal and centred, exposes previous-chapter and existing timeline actions, and does not add a global Skip Ads toggle. Skip Ads belongs in per-podcast settings.
 - Chapter classification uses fixed marker instructions in `AnalysisService`. The earlier editable starter prompt and separate editorial-title generation pass have been removed.
+- Cloudflare chapter classification remains deferred. Retain on-device analysis and the existing ChatGPT via Shortcuts workflow.
 - Feed sync attempts are coalesced and remembered across launches, run at most once per hour, and must not make app launch or navigation sluggish. Manual refresh shares the same hourly/rate-limit and coalescing rules.
 - OPML re-import is additive: it adds missing feeds and never overwrites an existing subscription's settings or duplicates a feed.
 
@@ -50,6 +51,11 @@ guidance. Read local `AGENTS.md` before editing, especially for the test policy.
 - `EpisodeBookends` limits Intro and Outro to one eligible speech segment each. It checks for a spoken show opening or sign-off near the corresponding episode boundary. `AppStore` also uses it to repair implausible Intro/Outro markers in older results. Build 5 retains the `chapter-markers-v3\n` checkpoint prefix for compatible work.
 - `ChapterGroup` creates the player's numbered **Segment** rows across chunk boundaries. Editorial and unclassified speech can share a row. Adjacent fragments of the same marker can share a toggle. `PlaybackController` checks the download identity and `EpisodeRules` evaluates the underlying intervals, so the gap between grouped fragments remains playable.
 - Invalid marker boundaries and model refusals each allow up to two levels of splitting. Unresolved spans are checkpointed as playable with an `unclassifiedReason`. The episode reports **Partially classified** or **No sections classified**. **Retry Unclassified Sections** revisits those spans. If every span is unresolved, existing useful chapters for the same download are retained. Context overflow splits the input separately, while a rate limit pauses work at the checkpoint.
+
+### Cloudflare evaluation, 14 December 2026
+
+- GPT-OSS 20B was evaluated against two fully timestamped on-device transcripts containing ten manually identified adverts and promotions. The supplied chapter lists detected eight breaks with seven exact boundaries. Cloudflare's dedicated two-pass detection identified all ten but achieved only three exact boundaries. Direct chapter generation could incorrectly skip almost three minutes of editorial material despite returning valid timestamps. Endpoint validation alone cannot establish classification accuracy. Retain `prompts/Prompt-3.txt` and the comparison scripts (`scripts/cloudflare_chapters.py` and `scripts/compare_chapters.py`) as references for future evaluations.
+- A potential commercial architecture would retain on-device transcription and use a private Cloudflare Worker for chapter classification. The December 2026 experiment indicated approximately 600 Neurons per hour of audio for two-pass break detection, excluding title generation and retries. Recheck pricing before implementation. Potential future benchmarks include GPT-OSS 120B, Llama 3.3 70B and Qwen3 30B. Prioritise accurate advert boundaries and preservation of editorial speech when comparing models.
 
 ### Shetland pony episode investigation, 6 December 2026
 
