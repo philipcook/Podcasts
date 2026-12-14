@@ -177,8 +177,8 @@ import XCTest
             XCTAssertLessThan(episode.frame.midY, metadata.frame.midY)
         }
 
-        assertRow(1, duration: "18m remaining")
-        assertRow(2, duration: "30m")
+        assertRow(1, duration: "18m remaining • 4 MB")
+        assertRow(2, duration: "30m • 4 MB")
         app.tabBars.buttons["Inbox"].tap()
         assertRow(3, duration: "30m • 4 MB")
     }
@@ -223,7 +223,7 @@ import XCTest
         let podcast = row.staticTexts["Example Podcast"]
         let title = row.staticTexts["Episode 3"]
         let date = Date(timeIntervalSince1970: 2 * 86400).formatted(date: .abbreviated, time: .omitted)
-        let metadata = row.staticTexts["\(date) • 30m"]
+        let metadata = row.staticTexts["\(date) • 30m • 4 MB"]
         XCTAssertFalse(podcast.exists)
         XCTAssertTrue(metadata.exists)
         XCTAssertLessThan(title.frame.midY, metadata.frame.midY)

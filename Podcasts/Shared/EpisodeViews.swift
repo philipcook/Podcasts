@@ -76,11 +76,15 @@ struct EpisodeRow: View {
     }
 
     private var metadata: String {
+        if episode.downloadState == "Downloading" {
+            let progress = episode.downloadProgress.isFinite ? min(max(episode.downloadProgress, 0), 1) : 0
+            return String(localized: "Downloading... \(Int((progress * 100).rounded()))%")
+        }
         let published = episode.published == .distantPast
             ? "Publish date unknown"
             : publishedDate
         let duration = TimeText.listDuration(episode)
-        if style == .inbox, let size = episode.fileSize, size > 0 {
+        if episode.localFilename == nil, let size = episode.fileSize, size > 0 {
             return "\(published) • \(duration) • \(FileSizeText.format(size))"
         }
         return "\(published) • \(duration)"
