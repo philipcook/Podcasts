@@ -60,6 +60,9 @@ struct PodcastPlaybackPreferences: View {
                 ForEach(PlaybackController.speeds, id: \.self) { Text("\($0.formatted())×").tag($0) }
             } label: {
                 Label("Playback Speed", systemImage: "speedometer")
+            } currentValueLabel: {
+                if speed == 0 { Text(defaultSpeedLabel) }
+                else { Text("\(speed.formatted())×") }
             }
             .labelStyle(.titleAndIcon)
             .onChange(of: speed) { store.playback.refreshSpeed() }
@@ -87,6 +90,9 @@ private struct ChapterOverridePicker: View {
             Text("\(defaultValueLabel) (App Default)").tag(Bool?.none)
             Text("Include").tag(Optional(true))
             Text("Skip").tag(Optional(false))
+        } currentValueLabel: {
+            if let value { Text(value ? "Include" : "Skip") }
+            else { Text(defaultValueLabel) }
         }
     }
 }
@@ -229,6 +235,8 @@ struct SilencePicker: View {
             }
         } label: {
             Label("Trim Silence", systemImage: "waveform.path")
+        } currentValueLabel: {
+            Text((SilenceLevel(rawValue: choice) ?? global).title)
         }
         .labelStyle(.titleAndIcon)
     }
