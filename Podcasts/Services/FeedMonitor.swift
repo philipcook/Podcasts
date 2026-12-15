@@ -72,6 +72,7 @@ enum EpisodeAlert {
         let shows: [Int]
         let direct: [String]
         let patreon: [String]
+        let pollMinutes: Int
     }
 
     private var patreonReady: Bool?
@@ -80,7 +81,21 @@ enum EpisodeAlert {
     private var pushTimeout: Task<Void, Never>?
     private(set) var pushStatus = ""
     private(set) var coverageLoaded = false
-    private struct Coverage: Decodable { let states: [String] }
+    private struct Coverage: Decodable {
+        let states: [String]
+        let pollMinutes: Int?
+    }
+
+    private(set) var pollMinutes = UserDefaults.standard.object(forKey: "monitor.pollMinutes") as? Int ?? 60
+
+    func setPollMinutes(_ minutes: Int) {
+        guard enabled, [15, 30, 60, 120].contains(minutes), minutes != pollMinutes else { return }
+        pollMinutes = minutes
+        UserDefaults.standard.set(minutes, forKey: "monitor.pollMinutes")
+        AppLog.feeds.notice("Worker polling interval changed to \(minutes) minutes")
+        sync()
+    }
+
     private var podcasts: [Podcast] = []
     private var matches = UserDefaults.standard.dictionary(forKey: "monitor.matches") as? [String: Int] ?? [:]
     private var excluded = Set(UserDefaults.standard.stringArray(forKey: "monitor.localOnly") ?? [])
@@ -143,13 +158,13 @@ enum EpisodeAlert {
             switch states[value] {
             case "active": return String(localized: "Monitoring")
             case "checking", "waiting": return String(localized: "Waiting for first feed check")
-            case "lookup": return String(localized: "Apple lookup failed · retrying hourly")
+            case "lookup": return String(localized: "Apple lookup failed")
             case "unlisted": return String(localized: "No public feed in the UK Apple directory")
             case "key": return String(localized: "Worker could not decrypt feed · update registration")
             case "oversize": return String(localized: "Feed exceeds the monitoring size limit")
-            case "download": return String(localized: "Feed download failed · retrying hourly")
+            case "download": return String(localized: "Feed download failed")
             case "parse": return String(localized: "Could not read RSS episodes")
-            case "failed": return String(localized: "Feed check incomplete · retrying hourly")
+            case "failed": return String(localized: "Feed check incomplete")
             default: return String(localized: "Awaiting registration")
             }
         }
@@ -390,11 +405,13 @@ enum EpisodeAlert {
                         }
                         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                         request.httpBody = try JSONEncoder().encode(Registration(token: token, shows: shows,
-                                                                                 direct: direct, patreon: patreon))
+                                                                                 direct: direct, patreon: patreon,
+                                                                                 pollMinutes: pollMinutes))
                     }
                     let submitted = shows.map(String.init) + direct + patreon
                     let (data, response) = try await session.data(for: request, delegate: MonitorTransport())
                     guard self.pairing?.code == pairing.code else { continue }
+                    guard !dirty, self.pairing?.endpoint == pairing.endpoint else { continue }
                     let code = (response as? HTTPURLResponse)?.statusCode
                     if code == 401 {
                         forget()
@@ -413,7 +430,8 @@ enum EpisodeAlert {
                     guard coverage.states.count == submitted.count else { throw URLError(.badServerResponse) }
                     coverageLoaded = true
                     states = Dictionary(uniqueKeysWithValues: zip(submitted, coverage.states))
-                    status = ""
+                    status = (coverage.pollMinutes ?? 60) == pollMinutes ? ""
+                        : String(localized: "The Worker hasn’t applied this interval. Update the Worker and retry registration.")
                     AppLog.feeds.notice("Feed monitoring registration updated")
                 } catch {
                     guard self.pairing?.code == pairing.code else { continue }
@@ -432,6 +450,8 @@ enum EpisodeAlert {
             return
         }
         matching?.cancel()
+        pollMinutes = 60
+        UserDefaults.standard.removeObject(forKey: "monitor.pollMinutes")
         UserDefaults.standard.removeObject(forKey: "monitor.direct")
         states.removeAll()
         podcasts.removeAll()

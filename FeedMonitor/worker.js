@@ -102,6 +102,11 @@ async function usage(env) {
   }
 }
 
+// Shared feeds are fetched once at the shortest subscriber interval.
+// Devices registered before interval support retain hourly checks.
+const intervalSeconds = `(SELECT 60 * coalesce(min(coalesce(p.minutes,60)),60)
+  FROM subscriptions s LEFT JOIN polling p ON p.device=s.device WHERE s.show=feeds.show)`;
+
 async function register(request, env) {
   const db = env.DB;
   const path = new URL(request.url).pathname;
@@ -123,7 +128,8 @@ async function register(request, env) {
   }
   if (!(Number(request.headers.get("content-length")) > 0 && Number(request.headers.get("content-length")) <= 262144))
     return response(413);
-  const { token, shows, direct, patreon = [] } = await request.json().catch(() => null) ?? {};
+  const { token, shows, direct, patreon = [], pollMinutes = 60 } = await request.json().catch(() => null) ?? {};
+  if (![15,30,60,120].includes(pollMinutes)) return response(400);
   // A paired client can sync while waiting for APNs, without extending its token lease.
   if (token === undefined && !device.current) return response(409);
   if ((token !== undefined && (typeof token !== "string" || !/^(?:[a-f0-9]{2}){16,256}$/.test(token))) ||
@@ -148,6 +154,9 @@ async function register(request, env) {
     ...(token === undefined ? [] : [
       db.prepare("UPDATE devices SET token=?, expires=? WHERE id=?").bind(token, now()+30*86400, id)
     ]),
+    db.prepare(`INSERT INTO polling(device,minutes) VALUES(?,?)
+      ON CONFLICT(device) DO UPDATE SET minutes=excluded.minutes WHERE minutes<>excluded.minutes`)
+      .bind(id,pollMinutes),
     db.prepare("DELETE FROM subscriptions WHERE device=?").bind(id),
     db.prepare("INSERT OR IGNORE INTO subscriptions SELECT devices.id,j.value FROM devices,json_each(?) j WHERE devices.id=? AND token IS NOT NULL AND expires>?").bind(list,id,now()),
     db.prepare("INSERT OR IGNORE INTO feeds(show) SELECT value FROM json_each(?)").bind(JSON.stringify(shows)),
@@ -155,7 +164,12 @@ async function register(request, env) {
     db.prepare(`INSERT INTO feeds(show,url)
       SELECT json_extract(value,'$.id'),json_extract(value,'$.url') FROM json_each(?) WHERE true
       ON CONFLICT(show) DO UPDATE SET url=excluded.url WHERE excluded.url LIKE 'patreon:v1:%'`)
-      .bind(JSON.stringify(rows))
+      .bind(JSON.stringify(rows)),
+    // Anchor changes to the last check so repeated syncs never postpone a poll.
+    db.prepare(`UPDATE feeds SET due=c.attempted + ${intervalSeconds}
+      FROM feed_checks c WHERE feeds.show=c.show AND c.state='active'
+      AND feeds.show IN (SELECT value FROM json_each(?))
+      AND feeds.due<>c.attempted + ${intervalSeconds}`).bind(list)
   ]);
   if (direct === undefined) return response(204); // Original iPhone client
   const states = await db.prepare(`SELECT j.key,
@@ -165,7 +179,7 @@ async function register(request, env) {
       ELSE 'failed' END AS state
     FROM json_each(?) j JOIN feeds f ON f.show=j.value
     LEFT JOIN feed_checks c ON c.show=f.show ORDER BY j.key`).bind(list).all();
-  return Response.json({states:states.results.map(r => r.state)}, {headers:{"Cache-Control":"no-store"}});
+  return Response.json({states:states.results.map(r => r.state), pollMinutes}, {headers:{"Cache-Control":"no-store"}});
 }
 
 async function clear(db, id, token = null) {
@@ -253,8 +267,8 @@ function checkState(db, show, state, time) {
 
 async function poll(env, feed, time) {
   const db = env.DB;
-  const claim = await db.prepare("UPDATE feeds SET due=? WHERE show=? AND due<=?")
-    .bind(time+3600,feed.show,time).run();
+  const claim = await db.prepare(`UPDATE feeds SET due=? + ${intervalSeconds} WHERE show=? AND due<=?`)
+    .bind(time,feed.show,time).run();
   if (!claim.meta.changes) return;
   await checkState(db,feed.show,"checking",time).run();
   try {
@@ -262,7 +276,10 @@ async function poll(env, feed, time) {
     await checkState(db,feed.show,"active",time).run();
   } catch (error) {
     const state = error instanceof FeedError ? error.message : "failed";
-    await checkState(db,feed.show,state,time).run();
+    await db.batch([
+      checkState(db,feed.show,state,time),
+      db.prepare("UPDATE feeds SET due=? WHERE show=? AND due<?").bind(time+3600,feed.show,time+3600)
+    ]);
     console.warn("Feed check failed",state);
   }
 }

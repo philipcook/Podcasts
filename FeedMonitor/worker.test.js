@@ -40,8 +40,8 @@ function fixture(t) {
     KEY_ID:"fixture", TEAM_ID:"fixture", APNS_ENV:"sandbox",
     APNS_KEY:generateKeyPairSync("ec",{namedCurve:"prime256v1"}).privateKey.export({format:"pem",type:"pkcs8"})
   };
-  const request = (method, shows, key=code, direct, refreshToken=true, patreon) => {
-    const body = shows && JSON.stringify({shows,direct,patreon,token:refreshToken ? "a".repeat(64) : undefined});
+  const request = (method, shows, key=code, direct, refreshToken=true, patreon, pollMinutes) => {
+    const body = shows && JSON.stringify({shows,direct,patreon,pollMinutes,token:refreshToken ? "a".repeat(64) : undefined});
     return worker.fetch(new Request("https://example.org/device",{method,body,
       headers:{authorization:"Bearer "+key,"content-length":String(body?.length ?? 0)}}),env);
   };
@@ -60,7 +60,7 @@ test("encrypted Patreon registration, hourly baseline, push and removal", async 
   for (const bad of [url.replace("https:", "http:"), url.replace(".com/", ".com.example.org/"),
                      url + "&show=1", url + "&auth=other", "https://patreon.com/rss/example"])
     assert.equal((await request("PUT",[],code,[],true,[bad])).status,400);
-  assert.deepEqual(await (await register()).json(),{states:["waiting"]});
+  assert.deepEqual(await (await register()).json(),{pollMinutes:60,states:["waiting"]});
   const ids = ["first"], pushes = [];
   let reads = 0, redirect = false;
   t.mock.method(globalThis,"fetch",async (target,opts) => {
@@ -80,7 +80,7 @@ test("encrypted Patreon registration, hourly baseline, push and removal", async 
   assert.equal(row.modified,null);
   assert.equal(pushes.length,0);
   env.PRIVATE_FEED_KEY = "cd".repeat(32);
-  assert.deepEqual(await (await request("PUT",[],code,[],false,[url])).json(),{states:["active"]});
+  assert.deepEqual(await (await request("PUT",[],code,[],false,[url])).json(),{pollMinutes:60,states:["active"]});
   await worker.scheduled({},env);
   assert.equal(reads,1);
   ids.unshift("second");
@@ -92,7 +92,7 @@ test("encrypted Patreon registration, hourly baseline, push and removal", async 
   sql.exec("UPDATE feeds SET due=0");
   await worker.scheduled({},env);
   assert.equal(pushes.length,1);
-  assert.deepEqual(await (await register()).json(),{states:["download"]});
+  assert.deepEqual(await (await register()).json(),{pollMinutes:60,states:["download"]});
   await request("PUT",[],code,[]);
   await worker.scheduled({},env);
   assert.equal(sql.prepare("SELECT count(*) AS n FROM feeds").get().n,0);
@@ -105,10 +105,10 @@ test("pair, baseline, coalesce new items, remove and prune", async t => {
   assert.equal((await request("PUT",[],code,["https://example.org/rss?secret=1"])).status,400);
   assert.equal((await request("PUT",[123],code,[],false)).status,409);
   const registration = await request("PUT",[123],code,["https://example.org/rss"]);
-  assert.deepEqual(await registration.json(),{states:["waiting","waiting"]});
+  assert.deepEqual(await registration.json(),{pollMinutes:60,states:["waiting","waiting"]});
   const lease = sql.prepare("SELECT token,expires FROM devices").get();
   const resumed = await request("PUT",[123,456],code,[],false);
-  assert.deepEqual(await resumed.json(),{states:["waiting","waiting"]});
+  assert.deepEqual(await resumed.json(),{pollMinutes:60,states:["waiting","waiting"]});
   assert.deepEqual(sql.prepare("SELECT token,expires FROM devices").get(),lease);
   assert.equal((await request("PUT",[123,123])).status,204);
   const ids = ["first"], pushes = [];
@@ -125,7 +125,7 @@ test("pair, baseline, coalesce new items, remove and prune", async t => {
   };
   await tick();
   assert.equal(pushes.length,0);
-  assert.deepEqual(await (await request("PUT",[123],code,[])).json(),{states:["active"]});
+  assert.deepEqual(await (await request("PUT",[123],code,[])).json(),{pollMinutes:60,states:["active"]});
   ids.unshift("new","second");
   await tick();
   assert.equal(pushes.length,1);
@@ -211,4 +211,25 @@ test("usage requires pairing and returns only account totals and the snapshot ti
   const {asOf, ...counts} = await result.json();
   assert.ok(Number.isFinite(Date.parse(asOf)));
   assert.deepEqual(counts, {requests:123, rowsRead:321, rowsWritten:0});
+});
+
+test("polling changes use the last attempt and respect shared subscriptions", async t => {
+  const {sql,code,env,request} = fixture(t);
+  const register = (minutes, token=false) => request("PUT",[],code,["https://example.org/rss"],token,[],minutes);
+  assert.equal((await register(1,true)).status,400);
+  assert.equal((await (await register(30,true)).json()).pollMinutes,30);
+  t.mock.method(globalThis,"fetch",async () => new Response(xml(["first"])));
+  await worker.scheduled({},env);
+  const delay = () => sql.prepare("SELECT due-attempted AS seconds FROM feeds JOIN feed_checks USING(show)").get().seconds;
+  assert.equal(delay(),1800);
+  await register(15);
+  assert.equal(delay(),900);
+  sql.exec("INSERT INTO devices(id) VALUES('legacy'); INSERT INTO subscriptions SELECT 'legacy',show FROM feeds");
+  await register(120);
+  assert.equal(delay(),3600);
+  sql.exec("DELETE FROM subscriptions WHERE device='legacy'");
+  await register(120);
+  assert.equal(delay(),7200);
+  await register(undefined);
+  assert.equal(delay(),3600);
 });

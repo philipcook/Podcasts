@@ -515,9 +515,23 @@ private struct FeedMonitoringSettings: View {
                 if !monitor.pushStatus.isEmpty { Text(monitor.pushStatus).foregroundStyle(.secondary) }
                 if !monitor.status.isEmpty { Text(monitor.status).foregroundStyle(.secondary) }
             } footer: {
-                Text("Your Worker checks feeds hourly. Podium sends your push token, public feed URLs or Apple Podcasts IDs, and personal Patreon RSS links. These links grant access to your paid content. The Worker encrypts them in storage. Turn off individual shows below.")
+                Text("Podium sends the Worker your push token, public feed URLs or Apple Podcasts IDs, and personal Patreon RSS links. These links grant access to your paid content. The Worker encrypts them in storage. Turn off individual shows below.")
             }
             if monitor.enabled {
+                Section {
+                    Picker("Polling Interval", selection: Binding(
+                        get: { monitor.pollMinutes }, set: { monitor.setPollMinutes($0) }
+                    )) {
+                        Text("15 minutes").tag(15)
+                        Text("30 minutes").tag(30)
+                        Text("1 hour").tag(60)
+                        Text("2 hours").tag(120)
+                    }
+                } header: {
+                    Text("Cloudflare Feed Checks")
+                } footer: {
+                    Text("More frequent checks use more D1 writes. The Worker checks up to four feeds per minute. Your iPhone still refreshes at most once an hour, so alerts may be delayed.")
+                }
                 Section("Coverage") {
                     let total = store.podcasts.count
                     let registered = store.podcasts.filter { monitor.registeredShow($0) }.count
