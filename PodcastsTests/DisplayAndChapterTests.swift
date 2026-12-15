@@ -113,6 +113,9 @@ final class DisplayAndChapterTests: XCTestCase {
         XCTAssertEqual(TimeText.roundedDuration(.infinity), "Duration unknown")
         XCTAssertEqual(FileSizeText.format(143_400_000), "143 MB")
         XCTAssertEqual(FileSizeText.format(4_600_000), "5 MB")
+        XCTAssertEqual(FileSizeText.format(nil), "? MB")
+        XCTAssertEqual(FileSizeText.format(0), "? MB")
+        XCTAssertEqual(FileSizeText.format(-1), "? MB")
     }
 
     func testListeningStatsDurationUsesLocalizedWholeMinutes() {

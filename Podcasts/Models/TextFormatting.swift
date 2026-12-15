@@ -54,7 +54,8 @@ enum TimeText {
 }
 
 enum FileSizeText {
-    static func format(_ bytes: Int64) -> String {
+    static func format(_ bytes: Int64?) -> String {
+        guard let bytes, bytes > 0 else { return "? MB" }
         if bytes >= 1_000_000 {
             return "\((Double(bytes) / 1_000_000).formatted(.number.precision(.fractionLength(0)))) MB"
         }

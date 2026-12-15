@@ -85,8 +85,8 @@ struct EpisodeRow: View {
             ? "Publish date unknown"
             : publishedDate
         let duration = TimeText.listDuration(episode)
-        if episode.localFilename == nil, let size = episode.fileSize, size > 0 {
-            return "\(published) • \(duration) • \(FileSizeText.format(size))"
+        if episode.localFilename == nil {
+            return "\(published) • \(duration) • \(FileSizeText.format(episode.fileSize))"
         }
         return "\(published) • \(duration)"
     }
