@@ -11,6 +11,7 @@
 		B00000000000000000000006 /* PodiumWatch.app */ = {isa = PBXBuildFile; fileRef = B00000000000000000000001; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B00000000000000000000106 /* PodiumWatchWidget.appex */ = {isa = PBXBuildFile; fileRef = B00000000000000000000101; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		C00000000000000000000001 /* PodcastsNotification.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C00000000000000000000005; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C0000000000000000000000F /* UserNotificationsUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C00000000000000000000010 /* UserNotificationsUI.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -58,6 +59,7 @@
 		B00000000000000000000001 /* PodiumWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PodiumWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B00000000000000000000101 /* PodiumWatchWidget.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = PodiumWatchWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		C00000000000000000000005 /* PodcastsNotification.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PodcastsNotification.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		C00000000000000000000010 /* UserNotificationsUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UserNotificationsUI.framework; path = System/Library/Frameworks/UserNotificationsUI.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -130,7 +132,14 @@
 		};
 		B00000000000000000000012 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		B00000000000000000000112 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		C00000000000000000000008 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		C00000000000000000000008 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C0000000000000000000000F /* UserNotificationsUI.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -144,6 +153,7 @@
 				B00000000000000000000102 /* PodiumWatchWidget */,
 				C00000000000000000000006 /* PodcastsNotification */,
 				B00000000000000000000002 /* PodiumWatch */,
+				C00000000000000000000011 /* Frameworks */,
 				A00000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -160,6 +170,14 @@
 				B00000000000000000000001 /* PodiumWatch.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		C00000000000000000000011 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				C00000000000000000000010 /* UserNotificationsUI.framework */,
+			);
+			name = Frameworks;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
