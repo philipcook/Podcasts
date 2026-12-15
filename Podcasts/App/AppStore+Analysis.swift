@@ -25,10 +25,12 @@ extension AppStore {
             episode.workingChapters = []
             episode.completedChunks = 0
         }
+        episode.automaticInboxDownload = false
         episode.pendingGeneration = true
         episode.analysisError = nil
         persist()
         if episode.localFilename == nil {
+            if deferInteractionDownload(episode) { return }
             do { try downloads.start(episode) }
             catch {
                 episode.pendingGeneration = false
@@ -43,6 +45,29 @@ extension AppStore {
             enqueueShortcutChapters(episode)
         }
     }
+
+    func preparePlaybackChapters(_ episode: Episode) {
+        // Restoring the player or streaming must not silently request an offline copy.
+        guard episode.localFilename != nil || podcast(for: episode)?.autoDownload == true else { return }
+        if !ensureChapterGeneration(episode), episode.pendingGeneration, episode.localFilename == nil {
+            startRequestedDownload(episode)
+        }
+    }
+
+    @discardableResult
+    func ensureChapterGeneration(_ episode: Episode) -> Bool {
+        if let mediaID = episode.localFilename,
+           episode.analysisMediaID == mediaID,
+           episode.analysisState != "Regenerate chapters for updated markers" {
+            return false
+        }
+        guard !episode.pendingGeneration,
+              episode.analysisState != "Generation failed",
+              episode.analysisState != "Download failed" else { return false }
+        generate(episode)
+        return true
+    }
+
     func resumeAnalysis() {
         analysis.resume()
         BackgroundWork.schedule()
@@ -56,9 +81,11 @@ extension AppStore {
         persist()
     }
     func removeAudio(_ episode: Episode) {
+        cancelDeferredDownload(episode)
         analysis.cancel(episode.id)
         downloads.cancel(episode.id, token: episode.downloadToken)
         episode.downloadToken = nil
+        episode.automaticInboxDownload = false
         episode.pendingGeneration = false
         episode.downloadState = "Not downloaded"
         episode.downloadProgress = 0

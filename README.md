@@ -146,8 +146,15 @@ HTTP URL through the subscribe route. Avoid publishing links containing private 
   count appears as Auto-Archived by Filters in Settings › Listening Stats.
 - Defaults: Auto-Download off; Skip First/Last zero; Inactive Episodes Never; Episode Limit No Limit; no Auto-Archive Filters.
 - Auto-Download downloads newly received Inbox episodes for that podcast. Turning it on does not
-  download episodes already in Inbox; moving an episode to Inbox also follows the setting.
-- Standard iOS alerts show the podcast and episode titles with plain-text show notes.
+  download episodes already in Inbox. Moving an episode to Inbox also follows the setting.
+  Turning it off cancels outstanding automatic Inbox downloads recorded by this version.
+  Manual requests, Queue and Someday moves and existing audio are preserved. Streaming and
+  player restoration do not request missing audio for chapter generation with Auto-Download off.
+  The filled download icon in Inbox indicates a local copy. Some feeds omit the file size.
+- Settings › Notifications selects shows for new episode alerts. Individual Podcast Settings
+  use the same switch. All shows start selected. Feed Monitoring and New Episode Alerts
+  must be enabled for delivery. Muting a show leaves feed refresh and chapter automation alone.
+  Standard iOS alerts show the podcast and episode titles with plain-text show notes.
   Expand an alert to Download or Archive, or tap it to open the episode details in Inbox.
 - OPML import is additive and idempotent: it adds missing feeds, skips duplicates, and leaves
   existing subscriptions unchanged.

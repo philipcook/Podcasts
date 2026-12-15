@@ -26,6 +26,7 @@ enum Placement: String, Codable {
     }
 
     var language: String
+    var notificationsEnabled: Bool = true
     var autoDownload: Bool
     var automaticDownloadAnalysisOverride: Bool?
     // Retained for existing SwiftData stores. Playback uses chapter selections instead.
@@ -75,6 +76,8 @@ enum Placement: String, Codable {
     var downloadState: String
     var downloadProgress: Double
     var downloadToken: String?
+    // Travels with waiting and interrupted requests across launches.
+    var automaticInboxDownload: Bool = false
     var analysisState: String
     var analysisError: String?
     var pendingGeneration: Bool

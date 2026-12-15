@@ -251,7 +251,11 @@ struct PodcastSettings: View {
                     .sheet(isPresented: $customizing) { PodcastOverridesView(podcast: podcast) }
             }
             Section {
-                Toggle("Auto-Download", isOn: $podcast.autoDownload).onChange(of: podcast.autoDownload) { store.settingsChanged() }
+                Toggle("Notifications", isOn: store.notificationBinding(for: podcast))
+                Toggle("Auto-Download", isOn: Binding(
+                    get: { podcast.autoDownload },
+                    set: { store.setAutoDownload($0, for: podcast) }
+                ))
                 Picker("Analyze Downloads", selection: Binding(
                     get: { podcast.automaticDownloadAnalysisOverride },
                     set: { store.setAutomaticDownloadAnalysisOverride($0, for: podcast) }

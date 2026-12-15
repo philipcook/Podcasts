@@ -438,6 +438,7 @@ extension AppStore {
         guard shortcutTranscript(for: episode) == nil else { return }
         AppLog.chapters.notice("Shortcut requested transcript: \(episode.id.uuidString, privacy: .public)")
         if episode.localFilename == nil {
+            episode.automaticInboxDownload = false
             episode.pendingGeneration = true
             episode.analysisError = nil
             if !shortcutChapterJobs.contains(where: { $0.episodeID == episode.id && $0.status == .direct }) {

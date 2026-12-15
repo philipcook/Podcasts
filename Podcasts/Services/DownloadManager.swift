@@ -55,6 +55,10 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
 
     @MainActor func start(_ episode: Episode) throws {
         guard episode.localFilename == nil, episode.downloadState != "Downloading" else { return }
+        guard store?.allowsRequestedDownload(episode) == true else {
+            store?.cancelDownload(episode)
+            return
+        }
         let url = try FeedService.canonicalURL(episode.enclosureURL)
         let wifiOnly = store?.defaults.bool(forKey: "downloads.wifiOnly") == true
         if wifiOnly && store?.usesMobileData == true {
@@ -96,7 +100,7 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
             (episode.analysisState, episode.analysisError) = previousAnalysis
             throw error
         }
-        AppLog.downloads.notice("Download started: \(episode.id.uuidString, privacy: .public)")
+        AppLog.downloads.notice("Download started: \(episode.id.uuidString, privacy: .public), placement=\(episode.placementRaw, privacy: .public), automatic Inbox request=\(episode.automaticInboxDownload, privacy: .public)")
         task.resume()
     }
 

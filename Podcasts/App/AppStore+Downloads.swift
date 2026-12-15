@@ -4,22 +4,65 @@ import OSLog
 
 extension AppStore {
     func download(_ episode: Episode) {
-        if deferInteractionDownload(episode) { return }
-        do { try downloads.start(episode) } catch { report(error) }
+        // An explicit request takes precedence over an earlier automatic request.
+        if episode.automaticInboxDownload {
+            episode.automaticInboxDownload = false
+            persist()
+        }
+        startRequestedDownload(episode)
     }
+
+    func startRequestedDownload(_ episode: Episode) {
+        if deferInteractionDownload(episode) { return }
+        do { try downloads.start(episode) }
+        catch {
+            episode.automaticInboxDownload = false
+            report(error)
+        }
+    }
+
+    func setAutoDownload(_ enabled: Bool, for podcast: Podcast) {
+        guard enabled != podcast.autoDownload else { return }
+        podcast.autoDownload = enabled
+        AppLog.downloads.notice("Auto-download enabled=\(enabled, privacy: .public) for \(podcast.id.uuidString, privacy: .public)")
+        if !enabled {
+            for episode in episodes where episode.podcastID == podcast.id && episode.automaticInboxDownload {
+                cancelDownloadWithoutSaving(episode)
+            }
+        }
+        settingsChanged()
+    }
+
+    func allowsRequestedDownload(_ episode: Episode) -> Bool {
+        !episode.automaticInboxDownload || podcast(for: episode)?.autoDownload == true
+    }
+
     func cancelDownload(_ episode: Episode) {
+        cancelDownloadWithoutSaving(episode)
+        persist()
+    }
+
+    private func cancelDownloadWithoutSaving(_ episode: Episode) {
+        cancelDeferredDownload(episode)
         AppLog.downloads.notice("Cancel download: \(episode.id.uuidString, privacy: .public)")
         _ = clearShortcutRequest(episode.id)
         let token = episode.downloadToken
         episode.downloadState = "Not downloaded"
+        episode.automaticInboxDownload = false
+        episode.downloadProgress = 0
         episode.pendingGeneration = false
         episode.downloadToken = nil
         downloads.cancel(episode.id, token: token)
-        persist()
     }
     func acceptDownload(id: UUID, token: String, filename: String, duration: Double, fileSize: Int64? = nil) throws -> Bool {
         guard let episode = episodes.first(where: { $0.id == id }),
               episode.downloadState == "Downloading", episode.downloadToken == token else { return false }
+        guard allowsRequestedDownload(episode) else {
+            cancelDownload(episode)
+            return false
+        }
+        let automatic = episode.automaticInboxDownload
+        episode.automaticInboxDownload = false
         let previousDuration = episode.duration
         let previousFileSize = episode.fileSize
         let previousProgress = episode.downloadProgress
@@ -33,6 +76,7 @@ extension AppStore {
         episode.pendingGeneration = previouslyPending || autoAnalyze
         do { try save() }
         catch {
+            episode.automaticInboxDownload = automatic
             episode.localFilename = nil
             episode.duration = previousDuration
             episode.fileSize = previousFileSize
@@ -65,6 +109,7 @@ extension AppStore {
         }
         _ = clearShortcutRequest(id)
         AppLog.downloads.error("Download failed: \(episode.id.uuidString, privacy: .public): \((error as NSError).code, privacy: .public)")
+        episode.automaticInboxDownload = false
         episode.downloadState = "Download failed"
         episode.pendingGeneration = false
         episode.analysisError = error.localizedDescription
@@ -78,7 +123,8 @@ extension AppStore {
                podcast(for: episode)?.autoDownload == true,
                episode.downloadState == "Not downloaded" {
                 AppLog.downloads.notice("Auto-download: \(episode.id.uuidString, privacy: .public)")
-                download(episode)
+                episode.automaticInboxDownload = true
+                startRequestedDownload(episode)
             }
         }
     }

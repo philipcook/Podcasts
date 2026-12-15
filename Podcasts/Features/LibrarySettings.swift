@@ -67,6 +67,9 @@ struct SettingsView: View {
                     NavigationLink { RetentionSettings() } label: {
                         SettingsLabel("Episode Retention", "archivebox.fill", .brown)
                     }
+                    NavigationLink { NotificationSettings() } label: {
+                        SettingsLabel("Notifications", "bell.fill", .red)
+                    }
                     NavigationLink { FeedMonitoringSettings() } label: {
                         SettingsLabel("Feed Monitoring", "bell.badge", .red)
                     }
@@ -410,6 +413,68 @@ private extension EpisodeArtworkSurface {
         case .someday: "Someday"
         case .library: "Library"
         }
+    }
+}
+
+private struct NotificationSettings: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let shows = store.podcasts.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
+        let selected = shows.count(where: { $0.notificationsEnabled })
+        let monitor = store.feedMonitor
+        Form {
+            if !monitor.enabled || !monitor.alerts {
+                Section {
+                    NavigationLink("Feed Monitoring") { FeedMonitoringSettings() }
+                } footer: {
+                    Text("Enable Feed Monitoring and New Episode Alerts to receive notifications for selected shows.")
+                }
+            }
+            if shows.isEmpty {
+                ContentUnavailableView("No Subscriptions", systemImage: "bell")
+            } else {
+                Section {
+                    if selected > 0 {
+                        Button("Turn Off for All Shows", systemImage: "bell.slash") {
+                            store.setNotifications(false, for: shows)
+                        }
+                    }
+                    if selected < shows.count {
+                        Button("Turn On for All Shows", systemImage: "bell") {
+                            store.setNotifications(true, for: shows)
+                        }
+                    }
+                } footer: {
+                    Text("\(selected) of \(shows.count) shows selected. Only monitored shows can send new episode alerts.")
+                }
+                Section {
+                    ForEach(shows) { show in
+                        Toggle(isOn: store.notificationBinding(for: show)) {
+                            HStack(spacing: 12) {
+                                PodcastArtwork(url: show.displayArtworkURL, size: 44)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(show.displayTitle).font(.headline)
+                                    if !show.displayPublisher.isEmpty {
+                                        Text(show.displayPublisher).font(.subheadline).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 6)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Notifications")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+extension AppStore {
+    func notificationBinding(for show: Podcast) -> Binding<Bool> {
+        Binding(get: { show.notificationsEnabled }, set: { self.setNotifications($0, for: [show]) })
     }
 }
 

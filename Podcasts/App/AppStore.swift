@@ -78,7 +78,7 @@ enum EpisodeList: String {
     func resumeWaitingDownloads() {
         guard !deferNetworkWork else { return }
         for episode in episodes where ["Waiting for connection", "Waiting for Wi-Fi"].contains(episode.downloadState) {
-            download(episode)
+            startRequestedDownload(episode)
         }
     }
 
@@ -403,16 +403,19 @@ enum EpisodeList: String {
         for (id, placement) in pending {
             // Skip episodes moved elsewhere before the deferred work ran.
             guard let episode = episode(withID: id), episode.placement == placement else { continue }
-            download(episode)
+            startRequestedDownload(episode)
         }
+    }
+
+    func cancelDeferredDownload(_ episode: Episode) {
+        interactionDownloads.removeAll { $0.id == episode.id }
     }
 
     /// Download starts save before resuming their task, so interactive actions start them with the deferred save.
     func deferInteractionDownload(_ episode: Episode) -> Bool {
         guard interactionDepth > 0 else { return false }
-        if !interactionDownloads.contains(where: { $0.id == episode.id }) {
-            interactionDownloads.append((episode.id, episode.placement))
-        }
+        cancelDeferredDownload(episode)
+        interactionDownloads.append((episode.id, episode.placement))
         scheduleInteractionWork()
         return true
     }
@@ -428,6 +431,9 @@ enum EpisodeList: String {
         playback.restore()
         retryRemovedAudio()
         downloads.reconnect()
+        for episode in episodes where episode.placement == .queued || episode.placement == .current {
+            preparePlaybackChapters(episode)
+        }
         dispatchShortcutChapters()
         maintainLibrary()
         refreshAccentColor()

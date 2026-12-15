@@ -67,6 +67,11 @@ struct EpisodeRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if style == .inbox, episode.localFilename != nil {
+                Image(systemName: "arrow.down.circle.fill")
+                    .foregroundStyle(.tint)
+                    .accessibilityLabel("Downloaded")
+            }
         }
         .contentShape(Rectangle())
     }

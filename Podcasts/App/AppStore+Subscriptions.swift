@@ -3,6 +3,17 @@ import SwiftData
 import OSLog
 
 extension AppStore {
+    func setNotifications(_ enabled: Bool, for shows: [Podcast]) {
+        var changed = 0
+        for show in shows where show.notificationsEnabled != enabled {
+            show.notificationsEnabled = enabled
+            changed += 1
+        }
+        guard changed > 0 else { return }
+        persist()
+        AppLog.feeds.notice("Episode notifications enabled=\(enabled, privacy: .public) for \(changed, privacy: .public) shows")
+    }
+
     func subscribe(_ feed: PodcastFeed, catalogID: Int? = nil) throws {
         guard !podcasts.contains(where: { $0.feedURL == feed.url || (catalogID != nil && $0.catalogID == catalogID) }) else {
             throw AppFailure.message("You are already subscribed to this podcast.")

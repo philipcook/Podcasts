@@ -21,7 +21,9 @@ extension AppStore {
         assignOrder(rest)
         if rest.map(\.id) != original.map(\.id) { useCustomQueueOrder() }
         enforceRetention()
-        if movedToQueue && episode.placement == .queued { download(episode) }
+        if movedToQueue && episode.placement == .queued, !ensureChapterGeneration(episode) {
+            download(episode)
+        }
     }
     func moveToInbox(_ episode: Episode) {
         logger.notice("Move to Inbox: \(episode.id.uuidString, privacy: .public)")
@@ -31,8 +33,8 @@ extension AppStore {
         if episode.played { episode.progress = 0 }
         episode.played = false
         enforceRetention()
-        if movedToInbox, episode.placement == .inbox, podcast(for: episode)?.autoDownload == true {
-            download(episode)
+        if movedToInbox {
+            startAutomaticDownloads([episode.id])
         }
     }
     func moveToSomeday(_ episode: Episode) {

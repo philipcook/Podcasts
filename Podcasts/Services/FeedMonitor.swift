@@ -422,7 +422,8 @@ enum EpisodeAlert {
     private var pendingAlerts: [Task<Void, Never>] = []
 
     private func canNotify(_ podcast: Podcast) -> Bool {
-        enabled && alerts && podcasts.contains(where: { $0 === podcast }) && source(podcast) != nil
+        enabled && alerts && podcast.notificationsEnabled && podcasts.contains(where: { $0 === podcast })
+            && source(podcast) != nil && UIApplication.shared.applicationState != .active
     }
 
     func notify(_ episode: Episode, podcast: Podcast) {

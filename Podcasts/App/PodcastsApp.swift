@@ -165,7 +165,9 @@ import UserNotifications
     // Transcript Available notifications exist to trigger a Shortcuts automation, so keep them out of view.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
         async -> UNNotificationPresentationOptions {
-        notification.request.content.categoryIdentifier == "chapterAutomation" ? [.list] : [.banner, .list]
+        if notification.request.content.categoryIdentifier == "chapterAutomation" { return [.list] }
+        if EpisodeAlert.episodeID(from: notification.request.identifier) != nil { return [] }
+        return [.banner, .list]
     }
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {

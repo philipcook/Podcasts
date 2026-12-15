@@ -1653,6 +1653,20 @@ private actor RefreshLoader {
         XCTAssertFalse(store.shortcutChapterJobs.contains { $0.episodeID == episodes[4].id })
     }
 
+    func testQueueingUndownloadedEpisodeRequestsChapterGenerationWhenAutomaticDownloadAnalysisIsOff() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let episode = try XCTUnwrap(store.inbox.first)
+        store.automaticallyAnalyzeDownloads = false
+        store.updateNetwork(false)
+
+        store.enqueue(episode, first: true)
+
+        XCTAssertEqual(episode.placement, .queued)
+        XCTAssertTrue(episode.pendingGeneration)
+        XCTAssertEqual(episode.downloadState, "Waiting for connection")
+    }
+
     func testChangingSkipIntervalsRefreshesRemoteControls() throws {
         let store = try store()
         _ = store.playback
