@@ -515,7 +515,7 @@ private struct FeedMonitoringSettings: View {
                 if !monitor.pushStatus.isEmpty { Text(monitor.pushStatus).foregroundStyle(.secondary) }
                 if !monitor.status.isEmpty { Text(monitor.status).foregroundStyle(.secondary) }
             } footer: {
-                Text("Podium sends eligible public feed URLs and your push token to your Worker automatically. It uses Apple Podcasts IDs for other public matches. Patreon feeds stay on this iPhone. You can turn off monitoring for individual shows.")
+                Text("Your Worker checks feeds hourly. Podium sends your push token, public feed URLs or Apple Podcasts IDs, and personal Patreon RSS links. These links grant access to your paid content. The Worker encrypts them in storage. Turn off individual shows below.")
             }
             if monitor.enabled {
                 Section("Coverage") {
@@ -538,13 +538,15 @@ private struct FeedMonitoringSettings: View {
                 CloudflareUsageSection(monitor: monitor)
                 Section("Shows") {
                     ForEach(store.podcasts.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }) { show in
-                        HStack {
+                        HStack(spacing: 12) {
+                            PodcastArtwork(url: show.displayArtworkURL, size: 44)
+                                .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(show.displayTitle)
                                 Text(monitor.reason(show)).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            if !monitor.isPrivate(show) {
+                            if !monitor.requiresLocalMonitoring(show) {
                                 Toggle("Monitor this show", isOn: Binding(
                                     get: { !monitor.localOnly(show) },
                                     set: { monitor.setLocalOnly(show, !$0) }

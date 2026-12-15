@@ -34,6 +34,10 @@ enum EpisodeRules {
         guard limit > 0 else { return [] }
         return Array(episodes.filter { $0.placement == .inbox || $0.placement == .queued }
             .sorted {
+                let lhsQueued = $0.placement == .queued
+                let rhsQueued = $1.placement == .queued
+                if lhsQueued != rhsQueued { return lhsQueued }
+                if lhsQueued, $0.queueOrder != $1.queueOrder { return $0.queueOrder < $1.queueOrder }
                 if $0.published != $1.published { return $0.published > $1.published }
                 return $0.identity < $1.identity
             }.dropFirst(limit))

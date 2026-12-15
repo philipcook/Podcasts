@@ -358,6 +358,7 @@ struct EpisodeActions: View {
     let episode: Episode
     var inbox: Bool = false
     var isEpisodeDetail = false
+    var showGenerateChapters = false
     var onGoToPodcast: ((Podcast) -> Void)?
 
     var body: some View {
@@ -381,7 +382,7 @@ struct EpisodeActions: View {
         Divider()
         button(for: episode.played ? .markUnplayed : .markPlayed)
         button(for: .archive)
-        if isEpisodeDetail {
+        if isEpisodeDetail || showGenerateChapters {
             Divider()
             button(for: .generateChapters)
         }

@@ -321,6 +321,16 @@
         }
       }
     },
+    "Unarchive" : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unarchive"
+          }
+        }
+      }
+    },
     "Unknown Podcast" : {
       "localizations" : {
         "en-GB" : {

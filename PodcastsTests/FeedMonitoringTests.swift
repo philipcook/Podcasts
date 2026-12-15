@@ -18,6 +18,30 @@ final class FeedMonitoringTests: XCTestCase {
         XCTAssertTrue(FeedService.privateMonitoringFeed(access, title: "Example via Patreon"))
     }
 
+    func testPublicCaptivateExceptionIsLimitedToTheWholeShow() {
+        let feed = "https://feeds.captivate.fm/b293ecf7-a4de-4662-9e5b-3a609afd75b4"
+        XCTAssertTrue(FeedService.publicMonitoringCandidate(feed))
+        XCTAssertTrue(FeedService.publicMonitoringCandidate(feed + "/"))
+        XCTAssertFalse(FeedService.publicMonitoringCandidate(feed + "/?format=rss"))
+        XCTAssertFalse(FeedService.publicMonitoringCandidate(feed + "/extra"))
+        XCTAssertFalse(FeedService.publicMonitoringCandidate("https://feeds.captivate.fm/00000000-1111-2222-3333-444444444444/"))
+    }
+
+    func testPatreonLinksUseOnlyEncryptedMonitoring() {
+        for feed in ["https://www.patreon.com/rss/example?auth=fixture",
+                     "https://patreon.com/rss?auth=fixture&show=123",
+                     "https://www.patreon.com/rss/123?show=123&auth=fixture"] {
+            XCTAssertTrue(FeedService.patreonMonitoringFeed(feed))
+            XCTAssertTrue(FeedService.privateMonitoringFeed(feed))
+            XCTAssertFalse(FeedService.publicMonitoringCandidate(feed))
+        }
+        for feed in ["http://patreon.com/rss?auth=fixture", "https://patreon.com.example.org/rss?auth=fixture",
+                     "https://patreon.com/rss?auth=fixture&auth=other", "https://user@patreon.com/rss?auth=fixture",
+                     "https://patreon.com/rss?auth=fixture&show=1&show=2", "https://patreon.com/rss/example"] {
+            XCTAssertFalse(FeedService.patreonMonitoringFeed(feed))
+        }
+    }
+
     func testDirectMonitoringCandidates() {
         XCTAssertTrue(FeedService.publicMonitoringCandidate("https://podcasts.example.org/show/rss.xml"))
         XCTAssertTrue(FeedService.publicMonitoringCandidate("https://feeds.acast.com/public/shows/00000000-1111-2222-3333-444444444444"))

@@ -1534,6 +1534,22 @@ private actor RefreshLoader {
         XCTAssertEqual(rows[0].placement, .history)
         XCTAssertEqual(store.current?.id, rows[3].id)
     }
+    func testQueueingArchivedEpisodePreservesItUnderEpisodeLimit() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let podcast = try XCTUnwrap(store.podcasts.first)
+        let rows = store.episodes.sorted { $0.published > $1.published }
+        podcast.episodeLimit = 1
+        store.enforceRetention()
+        XCTAssertEqual(rows[0].placement, .inbox)
+        XCTAssertEqual(rows[1].placement, .history)
+
+        store.enqueue(rows[1], first: false)
+
+        XCTAssertEqual(store.queue.map(\.id), [rows[1].id])
+        XCTAssertEqual(rows[1].placement, .queued)
+        XCTAssertEqual(rows[0].placement, .history)
+    }
     func testArchiveDeletesDownloadButPreservesProgressAndChapters() throws {
         let store = try store()
         try store.subscribe(feed())
@@ -1585,6 +1601,17 @@ private actor RefreshLoader {
         XCTAssertEqual(archived.placement, .history)
         reloaded.moveToInbox(archived)
         XCTAssertEqual(reloaded.inbox.map(\.id), [archived.id])
+    }
+    func testArchiveActionUnarchivesHistoryEpisode() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let episode = try XCTUnwrap(store.episodes.first)
+        store.archive(episode)
+
+        EpisodeAction.archive.perform(episode, store: store, inbox: false, onGoToPodcast: nil)
+
+        XCTAssertEqual(episode.placement, .inbox)
+        XCTAssertTrue(store.inbox.contains { $0.id == episode.id })
     }
     func testDownloadCompletionCannotResurrectCanceledOrSupersededDownload() throws {
         let store = try store()

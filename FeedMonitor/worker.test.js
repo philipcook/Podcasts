@@ -17,7 +17,7 @@ test("RSS identity survives reorder and rejects malformed and entity-bearing fee
   await assert.rejects(episodeIDs("<!DOCTYPE rss>"+xml(["one"])));
 });
 
-test("pair, baseline, coalesce new items, remove and prune", async t => {
+function fixture(t) {
   const sql = new DatabaseSync(":memory:");
   t.after(() => sql.close());
   sql.exec(readFileSync(new URL("./schema.sql",import.meta.url),"utf8"));
@@ -40,11 +40,66 @@ test("pair, baseline, coalesce new items, remove and prune", async t => {
     KEY_ID:"fixture", TEAM_ID:"fixture", APNS_ENV:"sandbox",
     APNS_KEY:generateKeyPairSync("ec",{namedCurve:"prime256v1"}).privateKey.export({format:"pem",type:"pkcs8"})
   };
-  const request = (method, shows, key=code, direct, refreshToken=true) => {
-    const body = shows && JSON.stringify({shows,direct,token:refreshToken ? "a".repeat(64) : undefined});
+  const request = (method, shows, key=code, direct, refreshToken=true, patreon) => {
+    const body = shows && JSON.stringify({shows,direct,patreon,token:refreshToken ? "a".repeat(64) : undefined});
     return worker.fetch(new Request("https://example.org/device",{method,body,
       headers:{authorization:"Bearer "+key,"content-length":String(body?.length ?? 0)}}),env);
   };
+  return {sql, code, env, request};
+}
+
+test("encrypted Patreon registration, hourly baseline, push and removal", async t => {
+  const {sql, code, env, request} = fixture(t);
+  const url = "https://www.patreon.com/rss/example?auth=fixture&show=123";
+  const register = () => request("PUT",[],code,[],true,[url]);
+  assert.equal((await request("GET")).headers.get("Podium-Patreon"), "0");
+  assert.equal((await register()).status,503);
+  env.PRIVATE_FEED_KEY = "ab".repeat(32);
+  assert.equal((await request("GET")).headers.get("Podium-Patreon"), "1");
+  assert.equal((await request("PUT",[],code,[url])).status,400);
+  for (const bad of [url.replace("https:", "http:"), url.replace(".com/", ".com.example.org/"),
+                     url + "&show=1", url + "&auth=other", "https://patreon.com/rss/example"])
+    assert.equal((await request("PUT",[],code,[],true,[bad])).status,400);
+  assert.deepEqual(await (await register()).json(),{states:["waiting"]});
+  const ids = ["first"], pushes = [];
+  let reads = 0, redirect = false;
+  t.mock.method(globalThis,"fetch",async (target,opts) => {
+    if (String(target) === url) {
+      reads++;
+      if (redirect) return Response.redirect("https://example.org/rss");
+      return new Response(xml(ids),{headers:{etag:url,"last-modified":url}});
+    }
+    pushes.push(String(target));
+    return new Response(null,{status:200});
+  });
+  await worker.scheduled({},env);
+  const row = sql.prepare("SELECT * FROM feeds").get();
+  assert.match(row.url,/^patreon:v1:/);
+  assert.ok(!JSON.stringify(row).includes("fixture"));
+  assert.equal(row.etag,null);
+  assert.equal(row.modified,null);
+  assert.equal(pushes.length,0);
+  env.PRIVATE_FEED_KEY = "cd".repeat(32);
+  assert.deepEqual(await (await request("PUT",[],code,[],false,[url])).json(),{states:["active"]});
+  await worker.scheduled({},env);
+  assert.equal(reads,1);
+  ids.unshift("second");
+  sql.exec("UPDATE feeds SET due=0");
+  await worker.scheduled({},env);
+  assert.equal(pushes.length,1);
+  assert.match(pushes[0],/^https:\/\/api\.sandbox\.push\.apple\.com\//);
+  redirect = true;
+  sql.exec("UPDATE feeds SET due=0");
+  await worker.scheduled({},env);
+  assert.equal(pushes.length,1);
+  assert.deepEqual(await (await register()).json(),{states:["download"]});
+  await request("PUT",[],code,[]);
+  await worker.scheduled({},env);
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM feeds").get().n,0);
+});
+
+test("pair, baseline, coalesce new items, remove and prune", async t => {
+  const {sql, code, env, request} = fixture(t);
   assert.equal((await request("PUT",[123],"c".repeat(64))).status,401);
   assert.equal((await request("PUT",["https://example.org"])).status,400);
   assert.equal((await request("PUT",[],code,["https://example.org/rss?secret=1"])).status,400);
@@ -83,6 +138,16 @@ test("pair, baseline, coalesce new items, remove and prune", async t => {
   await tick();
   assert.equal(sql.prepare("SELECT token FROM devices").get().token,null);
   assert.equal(sql.prepare("SELECT count(*) AS n FROM feeds").get().n,0);
+});
+
+test("only the verified Whole Show Captivate UUID is eligible", async () => {
+  const { publicFeed } = await import("./worker.js");
+  const feed = "https://feeds.captivate.fm/b293ecf7-a4de-4662-9e5b-3a609afd75b4";
+  assert.equal(publicFeed(feed), true);
+  assert.equal(publicFeed(feed + "/"), true);
+  assert.equal(publicFeed(feed + "/?format=rss"), false);
+  assert.equal(publicFeed(feed + "/extra"), false);
+  assert.equal(publicFeed("https://feeds.captivate.fm/00000000-1111-2222-3333-444444444444/"), false);
 });
 
 test("direct registration rejects credentials, private paths, queries and local addresses", async () => {

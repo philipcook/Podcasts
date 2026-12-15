@@ -22,10 +22,48 @@ export function publicFeed(input) {
     if (!publicHost(url.hostname) || location.includes("patreon") ||
         /(?:^|[./_-])(?:private|premium|members?|subscribers?|secret|password|token|auth|paid|exclusive|access|secure|personal)(?:[./_-]|$)/.test(location)) return false;
     if (url.hostname === "feeds.acast.com") return path.startsWith("/public/shows/");
+    // Only this verified public Captivate UUID (Nick Abbot – The Whole Show).
+    const wholeShow = "https://feeds.captivate.fm/b293ecf7-a4de-4662-9e5b-3a609afd75b4";
+    if (input === wholeShow || input === wholeShow + "/") return true;
     if (["www.omnycontent.com","omnycontent.com"].includes(url.hostname))
       return path.startsWith("/d/playlist/") && path.endsWith("/podcast.rss");
     return !/[a-z0-9_]{32,}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/.test(location);
   } catch { return false; }
+}
+
+// Only personal Patreon RSS endpoints may use encrypted registration.
+export function patreonFeed(input) {
+  return typeof input === "string" && input.length <= 2048 &&
+    /^https:\/\/(?:www\.)?patreon\.com\/rss(?:\/[A-Za-z0-9_-]+)?\/?\?(?:show=[0-9]+&)?auth=[A-Za-z0-9._~%+=-]+(?:&show=[0-9]+)?$/.test(input) &&
+    new URL(input).searchParams.size <= 2;
+}
+
+const privatePrefix = "patreon:v1:";
+const hasKey = env => typeof env.PRIVATE_FEED_KEY === "string" && /^[a-f0-9]{64}$/.test(env.PRIVATE_FEED_KEY);
+
+async function privateKey(env) {
+  if (!hasKey(env)) throw new FeedError("key");
+  const raw = Uint8Array.from(env.PRIVATE_FEED_KEY.match(/../g), pair => parseInt(pair,16));
+  return crypto.subtle.importKey("raw",raw,"AES-GCM",false,["encrypt","decrypt"]);
+}
+
+async function privateRow(key, device, url) {
+  // Disjoint from public URL IDs. Separate subscriptions even for identical links on two phones.
+  const id = -(2**52) - 1 - parseInt((await hex(device + ":" + url)).slice(0,12),16);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:bytes(String(id))},key,bytes(url));
+  return {id,url:privatePrefix + btoa(String.fromCharCode(...iv,...new Uint8Array(encrypted)))};
+}
+
+async function privateURL(env, feed) {
+  try {
+    const data = Uint8Array.from(atob(feed.url.slice(privatePrefix.length)), c => c.charCodeAt(0));
+    const plain = await crypto.subtle.decrypt({name:"AES-GCM",iv:data.slice(0,12),additionalData:bytes(String(feed.show))},
+      await privateKey(env),data.slice(12));
+    const url = new TextDecoder().decode(plain);
+    if (patreonFeed(url)) return url;
+  } catch { /* Never log credentials or decryption errors. */ }
+  throw new FeedError("key");
 }
 
 async function usage(env) {
@@ -68,7 +106,7 @@ async function register(request, env) {
   const db = env.DB;
   const path = new URL(request.url).pathname;
   const wantsUsage = path === "/usage" && request.method === "GET";
-  if (!wantsUsage && (path !== "/device" || !["PUT", "DELETE"].includes(request.method)))
+  if (!wantsUsage && (path !== "/device" || !["GET", "PUT", "DELETE"].includes(request.method)))
     return response(404);
   const code = request.headers.get("authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
   if (!code) return response(401);
@@ -77,25 +115,33 @@ async function register(request, env) {
     .bind(now(), id).first();
   if (!device) return response(401);
   if (wantsUsage) return usage(env);
+  if (request.method === "GET")
+    return new Response(null,{headers:{"Cache-Control":"no-store","Podium-Patreon":hasKey(env) ? "1" : "0"}});
   if (request.method === "DELETE") {
     await clear(db, id);
     return response(204);
   }
   if (!(Number(request.headers.get("content-length")) > 0 && Number(request.headers.get("content-length")) <= 262144))
     return response(413);
-  const { token, shows, direct } = await request.json().catch(() => null) ?? {};
+  const { token, shows, direct, patreon = [] } = await request.json().catch(() => null) ?? {};
   // A paired client can sync while waiting for APNs, without extending its token lease.
   if (token === undefined && !device.current) return response(409);
   if ((token !== undefined && (typeof token !== "string" || !/^(?:[a-f0-9]{2}){16,256}$/.test(token))) ||
       !Array.isArray(shows) || shows.length > 500 || !shows.every(n => Number.isSafeInteger(n) && n > 0))
     return response(400);
   const urls = direct === undefined ? [] : direct;
-  if (!Array.isArray(urls) || shows.length + urls.length > 500 || !urls.every(publicFeed))
+  if (!Array.isArray(urls) || !Array.isArray(patreon) || shows.length + urls.length + patreon.length > 500 ||
+      !urls.every(publicFeed) || !patreon.every(patreonFeed))
     return response(400);
   // Reserve negative, exactly representable integers for URL-based feeds.
   const rows = await Promise.all(urls.map(async url => ({
     id: -1 - parseInt((await hex(url)).slice(0,13),16), url
   })));
+  if (patreon.length) {
+    if (!hasKey(env)) return response(503);
+    const key = await privateKey(env);
+    rows.push(...await Promise.all(patreon.map(url => privateRow(key,id,url))));
+  }
   const keys = [...shows,...rows.map(r => r.id)];
   const list = JSON.stringify(keys);
   await db.batch([
@@ -105,7 +151,10 @@ async function register(request, env) {
     db.prepare("DELETE FROM subscriptions WHERE device=?").bind(id),
     db.prepare("INSERT OR IGNORE INTO subscriptions SELECT devices.id,j.value FROM devices,json_each(?) j WHERE devices.id=? AND token IS NOT NULL AND expires>?").bind(list,id,now()),
     db.prepare("INSERT OR IGNORE INTO feeds(show) SELECT value FROM json_each(?)").bind(JSON.stringify(shows)),
-    db.prepare("INSERT OR IGNORE INTO feeds(show,url) SELECT json_extract(value,'$.id'),json_extract(value,'$.url') FROM json_each(?)")
+    // Re-encrypt personal links after key rotation without resetting their baseline or schedule.
+    db.prepare(`INSERT INTO feeds(show,url)
+      SELECT json_extract(value,'$.id'),json_extract(value,'$.url') FROM json_each(?) WHERE true
+      ON CONFLICT(show) DO UPDATE SET url=excluded.url WHERE excluded.url LIKE 'patreon:v1:%'`)
       .bind(JSON.stringify(rows))
   ]);
   if (direct === undefined) return response(204); // Original iPhone client
@@ -147,7 +196,7 @@ export async function episodeIDs(xml) {
   return result;
 }
 
-// Acast publishes newest first. Bound work to the recent window even for multi-year archives.
+// Acast and Patreon publish newest first. Bound work to the recent window even for multi-year archives.
 // Keep the full XML parser for validation, GUIDs and enclosures.
 export async function rssWindow(body, newestFirst) {
   const decoder = new TextDecoder("utf-8", {fatal:true});
@@ -169,18 +218,19 @@ export async function rssWindow(body, newestFirst) {
   return xml + decoder.decode();
 }
 
-async function readRSS(url, headers) {
+async function readRSS(url, headers, personal) {
   const origin = new URL(url);
-  const newestFirst = origin.hostname === "feeds.acast.com" && origin.pathname.startsWith("/public/shows/");
+  const newestFirst = personal || origin.hostname === "feeds.acast.com" && origin.pathname.startsWith("/public/shows/");
   const signal = AbortSignal.timeout(15000);
   let secure = false;
   for (let i=0; i<=4; i++) {
     const target = new URL(url);
     if (!["https:", "http:"].includes(target.protocol) || (secure && target.protocol !== "https:") ||
-        !publicHost(target.hostname) || target.hostname.includes("patreon") || target.username || target.password || target.port)
+        !publicHost(target.hostname) || target.username || target.password || target.port ||
+        (personal ? !patreonFeed(url) : target.hostname.includes("patreon")))
       throw Error("Unsupported URL");
     secure = target.protocol === "https:";
-    const res = await fetch(target, { headers, redirect:"manual", signal });
+    const res = await fetch(target, { headers, redirect:"manual", signal, ...(personal ? {cache:"no-store"} : {}) });
     if (res.status === 304 && Object.keys(headers).length) return null;
     if ([301,302,303,307,308].includes(res.status) && res.headers.has("location")) {
       await res.body?.cancel();
@@ -201,13 +251,14 @@ function checkState(db, show, state, time) {
     .bind(state,time,show);
 }
 
-async function poll(db, feed, time) {
+async function poll(env, feed, time) {
+  const db = env.DB;
   const claim = await db.prepare("UPDATE feeds SET due=? WHERE show=? AND due<=?")
     .bind(time+3600,feed.show,time).run();
   if (!claim.meta.changes) return;
   await checkState(db,feed.show,"checking",time).run();
   try {
-    await refresh(db,feed,time);
+    await refresh(env,feed,time);
     await checkState(db,feed.show,"active",time).run();
   } catch (error) {
     const state = error instanceof FeedError ? error.message : "failed";
@@ -218,8 +269,10 @@ async function poll(db, feed, time) {
 
 class FeedError extends Error {}
 
-async function refresh(db,feed,time) {
-  let url = feed.url;
+async function refresh(env,feed,time) {
+  const db = env.DB;
+  const personal = feed.url?.startsWith(privatePrefix);
+  let url = personal ? await privateURL(env,feed) : feed.url;
   if (feed.show > 0 && (!url || feed.resolved < time-7*86400)) {
     try {
       const result = await fetch("https://itunes.apple.com/lookup?country=gb&id="+feed.show,
@@ -235,7 +288,7 @@ async function refresh(db,feed,time) {
   const headers = {};
   if (url === feed.url && feed.etag) headers["If-None-Match"] = feed.etag;
   if (url === feed.url && feed.modified) headers["If-Modified-Since"] = feed.modified;
-  const rss = await readRSS(url,headers).catch(error => {
+  const rss = await readRSS(url,headers,personal).catch(error => {
     throw error instanceof FeedError ? error : new FeedError("download");
   });
   if (!rss) {
@@ -244,9 +297,10 @@ async function refresh(db,feed,time) {
     return;
   }
   const old = new Set(JSON.parse(feed.seen ?? "[]"));
-  const writes = [db.prepare("UPDATE feeds SET url=?,resolved=?,seen=?,etag=?,modified=? WHERE show=?")
-    .bind(url, !feed.url || feed.resolved < time-7*86400 ? time : feed.resolved,
-      JSON.stringify(rss.ids),rss.headers.get("etag"),rss.headers.get("last-modified"),feed.show)];
+  const writes = [db.prepare("UPDATE feeds SET url=coalesce(?,url),resolved=?,seen=?,etag=?,modified=? WHERE show=?")
+    .bind(personal ? null : url, !feed.url || feed.resolved < time-7*86400 ? time : feed.resolved,
+      JSON.stringify(rss.ids),personal ? null : rss.headers.get("etag"),
+      personal ? null : rss.headers.get("last-modified"),feed.show)];
   if (old.size && rss.ids.some(id => !old.has(id))) {
     writes.push(db.prepare("UPDATE devices SET pending=? WHERE id IN (SELECT device FROM subscriptions WHERE show=?)")
       .bind(time,feed.show));
@@ -294,7 +348,7 @@ export default {
     ]);
     const feeds = await db.prepare("SELECT * FROM feeds WHERE due<=? ORDER BY due LIMIT 4").bind(time).all();
     for (const feed of feeds.results) {
-      try { await poll(db,feed,time); } catch { console.warn("Feed check failed"); }
+      try { await poll(env,feed,time); } catch { console.warn("Feed check failed"); }
     }
     const devices = await db.prepare("SELECT * FROM devices WHERE pending>0 AND retry<=? ORDER BY pending LIMIT 8")
       .bind(time).all();

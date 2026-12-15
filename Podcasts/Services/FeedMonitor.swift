@@ -66,8 +66,10 @@ enum EpisodeAlert {
         let token: String?
         let shows: [Int]
         let direct: [String]
+        let patreon: [String]
     }
 
+    private var patreonReady: Bool?
     private var pairing: Pairing?
     private var token: String?
     private var pushTimeout: Task<Void, Never>?
@@ -95,8 +97,9 @@ enum EpisodeAlert {
 
     func localOnly(_ podcast: Podcast) -> Bool { excluded.contains(podcast.id.uuidString) }
 
-    func isPrivate(_ podcast: Podcast) -> Bool {
-        FeedService.privateMonitoringFeed(podcast.feedURL, title: podcast.title)
+    func requiresLocalMonitoring(_ podcast: Podcast) -> Bool {
+        !FeedService.patreonMonitoringFeed(podcast.feedURL) &&
+            FeedService.privateMonitoringFeed(podcast.feedURL, title: podcast.title)
     }
 
     func setLocalOnly(_ podcast: Podcast, _ value: Bool) {
@@ -108,7 +111,8 @@ enum EpisodeAlert {
     }
 
     private func source(_ podcast: Podcast) -> String? {
-        guard !localOnly(podcast), !isPrivate(podcast) else { return nil }
+        guard !localOnly(podcast), !requiresLocalMonitoring(podcast) else { return nil }
+        if FeedService.patreonMonitoringFeed(podcast.feedURL) { return podcast.feedURL }
         if let directory = FeedService.acastDirectoryURL(for: podcast.feedURL) {
             return verifiedAcast[key(podcast)] == directory.absoluteString ? directory.absoluteString : nil
         }
@@ -128,11 +132,15 @@ enum EpisodeAlert {
 
     func reason(_ podcast: Podcast) -> String {
         if let value = source(podcast) {
+            if FeedService.patreonMonitoringFeed(value), patreonReady == false {
+                return String(localized: "Worker needs Patreon support and an encryption key")
+            }
             switch states[value] {
             case "active": return String(localized: "Monitoring")
             case "checking", "waiting": return String(localized: "Waiting for first feed check")
             case "lookup": return String(localized: "Apple lookup failed · retrying hourly")
             case "unlisted": return String(localized: "No public feed in the UK Apple directory")
+            case "key": return String(localized: "Worker could not decrypt feed · update registration")
             case "oversize": return String(localized: "Feed exceeds the monitoring size limit")
             case "download": return String(localized: "Feed download failed · retrying hourly")
             case "parse": return String(localized: "Could not read RSS episodes")
@@ -141,7 +149,7 @@ enum EpisodeAlert {
             }
         }
         if localOnly(podcast) { return String(localized: "Local only · monitoring off") }
-        if isPrivate(podcast) { return String(localized: "Local only · possible private feed") }
+        if requiresLocalMonitoring(podcast) { return String(localized: "Local only · possible private feed") }
         if FeedService.acastDirectoryURL(for: podcast.feedURL) != nil {
             if failures.contains(key(podcast)) { return String(localized: "Acast lookup failed") }
             if unmatched.contains(key(podcast)) { return String(localized: "Local only · public Acast link unconfirmed") }
@@ -233,7 +241,7 @@ enum EpisodeAlert {
         UserDefaults.standard.set(matches, forKey: "monitor.matches")
         let jobs = library.compactMap { podcast -> (String, String, String)? in
             let id = key(podcast)
-            guard !isPrivate(podcast), !localOnly(podcast), source(podcast) == nil, !unmatched.contains(id),
+            guard !requiresLocalMonitoring(podcast), !localOnly(podcast), source(podcast) == nil, !unmatched.contains(id),
                   !failures.contains(id) else { return nil }
             return (id, podcast.title, podcast.feedURL)
         }
@@ -351,17 +359,35 @@ enum EpisodeAlert {
                 var request = URLRequest(url: pairing.endpoint, timeoutInterval: 15)
                 request.setValue("Bearer "+pairing.code, forHTTPHeaderField: "Authorization")
                 request.httpMethod = removing ? "DELETE" : "PUT"
-                let shows = Array(Set(podcasts.compactMap(source).compactMap { Int($0) })).sorted()
-                let direct = Array(Set(podcasts.compactMap(source).filter { $0.contains("://") })).sorted()
-                let submitted = shows.map(String.init) + direct
-                if !removing {
-                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                    request.httpBody = try? JSONEncoder().encode(Registration(token: token, shows: shows, direct: direct))
-                }
+                let sources = Set(podcasts.compactMap(source))
+                let shows = sources.compactMap { Int($0) }.sorted()
+                let privateFeeds = sources.filter { FeedService.patreonMonitoringFeed($0) }
+                let direct = sources.subtracting(privateFeeds).filter { $0.contains("://") }.sorted()
+                let session = URLSession(configuration: .ephemeral)
+                defer { session.finishTasksAndInvalidate() }
                 status = String(localized: "Updating feed monitoring…")
                 do {
-                    let session = URLSession(configuration: .ephemeral)
-                    defer { session.finishTasksAndInvalidate() }
+                    var patreon: [String] = []
+                    if !removing {
+                        // A failed probe must not replace an existing registration with a partial list.
+                        if !privateFeeds.isEmpty {
+                            var probe = request
+                            probe.httpMethod = "GET"
+                            let (_, result) = try await session.data(for: probe, delegate: MonitorTransport())
+                            guard self.pairing?.code == pairing.code, self.pairing?.endpoint == pairing.endpoint,
+                                  !stopping, !dirty else { continue }
+                            guard let response = result as? HTTPURLResponse,
+                                  [200, 401, 404].contains(response.statusCode) else { throw URLError(.badServerResponse) }
+                            let ready = response.statusCode == 200 && response.value(forHTTPHeaderField: "Podium-Patreon") == "1"
+                            if patreonReady != ready { AppLog.feeds.notice("Checked Worker support for encrypted feeds") }
+                            patreonReady = ready
+                            if ready { patreon = privateFeeds.sorted() }
+                        }
+                        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                        request.httpBody = try JSONEncoder().encode(Registration(token: token, shows: shows,
+                                                                                 direct: direct, patreon: patreon))
+                    }
+                    let submitted = shows.map(String.init) + direct + patreon
                     let (data, response) = try await session.data(for: request, delegate: MonitorTransport())
                     guard self.pairing?.code == pairing.code else { continue }
                     let code = (response as? HTTPURLResponse)?.statusCode
@@ -408,6 +434,7 @@ enum EpisodeAlert {
         pushTimeout?.cancel()
         pushTimeout = nil
         pushStatus = ""
+        patreonReady = nil
         pairing = nil
         token = nil
         stopping = false

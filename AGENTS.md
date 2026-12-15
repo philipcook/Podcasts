@@ -32,3 +32,9 @@ The shared Xcode scheme is `Podcasts`. See `README.md` for the simulator test co
 Log new state transitions through the `AppLog` loggers in `Podcasts/Shared/Diagnostics.swift` at `notice` level.
 
 When asked to make code changes, do not automatically run tests. After completing the task, ask the user whether tests should be run and recommend whether testing is worthwhile.
+
+## Git commits
+
+Commit often, once per coherent change, unless the user says otherwise.
+Follow the Git guidance in `~/Repos/AGENTS.md`. Review the diff, include only
+your task changes, use a concise imperative subject and push only on request.

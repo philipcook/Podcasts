@@ -586,7 +586,7 @@ import XCTest
 
         miniPlayer.tap()
         app.buttons["Episode actions"].tap()
-        XCTAssertFalse(app.buttons["Generate Chapters"].exists)
+        XCTAssertTrue(app.buttons["Generate Chapters"].exists)
         app.buttons["Move to Inbox"].tap()
         app.buttons["Close"].tap()
         XCTAssertTrue(miniPlayer.waitForNonExistence(timeout: 5))

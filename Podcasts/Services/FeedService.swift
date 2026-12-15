@@ -488,6 +488,14 @@ extension FeedService {
         return directory.absoluteString
     }
 
+    // Keep these links out of Apple searches and the public registration list.
+    static func patreonMonitoringFeed(_ input: String) -> Bool {
+        guard input.utf8.count <= 2048,
+              input.wholeMatch(of: #/https://(?:www\.)?patreon\.com/rss(?:/[A-Za-z0-9_-]+)?/?\?(?:show=[0-9]+&)?auth=[A-Za-z0-9._~%+=-]+(?:&show=[0-9]+)?/#) != nil,
+              let items = URLComponents(string: input)?.queryItems else { return false }
+        return items.count <= 2
+    }
+
     static func privateMonitoringFeed(_ input: String, title: String = "") -> Bool {
         guard let parts = URLComponents(string: input), let host = parts.host,
               parts.user == nil, parts.password == nil else { return true }
@@ -513,6 +521,10 @@ extension FeedService {
         let path = url.path.lowercased()
         if host == "access.acast.com" { return false }
         if host == "feeds.acast.com" { return path.hasPrefix("/public/shows/") }
+        // Nick Abbot – The Whole Show publishes this UUID as its public RSS address.
+        // Keep this exception in sync with publicFeed in FeedMonitor/worker.js.
+        let wholeShow = "https://feeds.captivate.fm/b293ecf7-a4de-4662-9e5b-3a609afd75b4"
+        if input == wholeShow || input == wholeShow + "/" { return true }
         if host == "www.omnycontent.com" || host == "omnycontent.com" {
             return path.hasPrefix("/d/playlist/") && path.hasSuffix("/podcast.rss")
         }

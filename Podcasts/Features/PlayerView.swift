@@ -129,7 +129,8 @@ struct PlayerView: View {
                         Menu {
                             PlayerPreferences(episode: episode)
                             Divider()
-                            EpisodeActions(episode: episode, onGoToPodcast: { destination = .podcast($0) })
+                            EpisodeActions(episode: episode, showGenerateChapters: true,
+                                           onGoToPodcast: { destination = .podcast($0) })
                         } label: { Image(systemName: "ellipsis") }
                             .accessibilityLabel("Episode actions")
                     }
@@ -227,8 +228,10 @@ struct ShowNotesView: View {
     let episode: Episode
 
     var body: some View {
-        List {
+        ScrollView {
             ShowNotes(html: episode.notes)
+                .padding(.horizontal)
+                .padding(.vertical, 8)
         }
         .navigationTitle("Show Notes")
         .navigationBarTitleDisplayMode(.inline)

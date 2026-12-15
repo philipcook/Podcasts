@@ -94,6 +94,10 @@ import UserNotifications
         Self.store?.feedMonitor.registered(token)
     }
 
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+    }
+
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         Self.store?.feedMonitor.registrationFailed()
     }
