@@ -57,13 +57,17 @@ Never include editorial speech within an advert or promotion. If there is insuff
 
 Host-read adverts are often woven into the conversation. A host may link the advert to the current topic ("if you've been sitting on a business idea…") or mention their own products, so the opening can sound editorial.
 
-Treat these as strong evidence of an advert, and override the instruction to leave uncertain material as regular content:
+These are strong evidence of a host-read advert:
 - A website or vanity URL, especially one containing the show's or host's name (for example "brand.com forward slash showname").
 - An offer such as "free trial", "discount", "promo code" or "first month free".
-- "Sponsored by", "one of our sponsors", "thanks to … for supporting the show".
+- "Sponsored by" or "thanks to … for supporting the show".
 - A return phrase such as "back to the podcast" or "anyway, where were we", but only together with one of the cues above or a clear change from addressing a guest to addressing listeners.
 
-When you find one of these, work backwards to the first line where the hosts start addressing listeners about the product or its benefits, even if it follows on from the topic. The advert ends at the line before the conversation resumes, and the return line belongs to the next editorial chapter.
+A passing mention that a company is a sponsor, or that the hosts use its product, is not an advert unless the hosts go on to pitch it to listeners.
+
+When you find strong evidence, work backwards to the first line where the hosts start addressing listeners about that product or its benefits, even if it follows on from the topic. Stop at the first line that is not about the product. The advert ends at the last line of the pitch, normally just after the website or offer, and the return line belongs to the next editorial chapter.
+
+Adverts and promotions normally last 15 seconds to 2 minutes. One longer than 3 minutes almost certainly contains editorial content, so shrink it to the lines that pitch the product or programme. The brand or programme in the title must be named within the chapter's own lines.
 
 A paid sponsor is always "Advert: Brand", even when the hosts mention their own products or describe using the service themselves. Use "Promotion" only for the show's or network's own products or other shows.
 
@@ -116,7 +120,8 @@ Before returning the chapter list, check:
 - Does any editorial chapter contain an unrelated promotional interruption?
 - Does every advert and promotion begin at its first line, including any opening question or extract?
 - Does editorial content resume at the correct timestamp after each break?
-- Has every website, offer, promo code or sponsor mention been traced back to where the hosts first turned to the product?
+- Has every website, offer or promo code been traced back to where the hosts first turned to the product?
+- Is any advert or promotion longer than 3 minutes, or titled with a brand not named in its own lines? If so, correct its boundaries.
 - Is every paid sponsor labelled "Advert", not "Promotion"?
 - Does each return line ("back to the podcast") start the next editorial chapter rather than end the advert?
 - Have unnecessary short editorial chapters been combined?
