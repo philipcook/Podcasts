@@ -1,4 +1,3 @@
-import UIKit
 import UserNotifications
 import XCTest
 @testable import Podcasts
@@ -32,29 +31,33 @@ final class FeedMonitoringTests: XCTestCase {
         }
     }
 
-    @MainActor func testAlertUsesIndependentJPEGFromCachedShowCover() async throws {
-        let url = try XCTUnwrap(URL(string: "https://artwork.example.org/\(UUID()).png"))
-        let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
-            UIColor.blue.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
-        }
-        ArtworkCache.shared.replace(try XCTUnwrap(image.pngData()), for: url)
-        let first = await EpisodeAlertArtwork.prepare(url)
-        let file = try XCTUnwrap(first)
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertEqual(file.pathExtension, "jpg")
-        XCTAssertNotNil(UIImage(contentsOfFile: file.path))
-        XCTAssertNoThrow(try UNNotificationAttachment(identifier: "cover", url: file))
-        let second = await EpisodeAlertArtwork.prepare(url)
-        let copy = try XCTUnwrap(second)
-        defer { try? FileManager.default.removeItem(at: copy) }
-        XCTAssertNotEqual(file, copy)
+    func testEpisodeAlertUsesPlainTextEvenWithPodcastArtwork() {
+        let podcast = Podcast(feedURL: "https://example.org/feed", title: "Show", publisher: "Publisher",
+                              artworkURL: "https://artwork.example.org/cover.jpg")
+        let episode = Episode(podcastID: podcast.id, identity: "episode", title: "Episode",
+                              enclosureURL: "https://example.org/audio.mp3", published: .now,
+                              notes: "<p>Full show notes &amp; links.</p>")
+
+        let content = EpisodeAlert.content(for: episode, podcast: podcast)
+
+        XCTAssertEqual(content.title, "Show")
+        XCTAssertEqual(content.subtitle, "Episode")
+        XCTAssertEqual(content.body, "Full show notes & links.")
+        XCTAssertEqual(content.categoryIdentifier, EpisodeAlert.categoryIdentifier)
+        XCTAssertTrue(content.attachments.isEmpty)
     }
 
-    @MainActor func testAlertWithoutSupportedArtworkFallsBackToText() async {
-        let missing = await EpisodeAlertArtwork.prepare(nil)
-        let unsupported = await EpisodeAlertArtwork.prepare(URL(fileURLWithPath: "/unavailable.png"))
-        XCTAssertNil(missing)
-        XCTAssertNil(unsupported)
+    func testEpisodeAlertCategoryOffersDownloadAndArchiveActions() {
+        let category = EpisodeAlert.category
+
+        XCTAssertEqual(category.identifier, EpisodeAlert.categoryIdentifier)
+        XCTAssertEqual(category.actions.map(\.identifier), [
+            EpisodeAlert.downloadActionIdentifier,
+            EpisodeAlert.archiveActionIdentifier
+        ])
+        XCTAssertEqual(category.actions.map(\.title), [
+            String(localized: "Download"),
+            String(localized: "Archive")
+        ])
     }
 }

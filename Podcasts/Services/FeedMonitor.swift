@@ -16,12 +16,33 @@ final class MonitorTransport: NSObject, URLSessionTaskDelegate {
 
 enum EpisodeAlert {
     private static let prefix = "episode."
+    static let categoryIdentifier = "episodeAlert"
+    static let downloadActionIdentifier = "org.philipcook.Podcasts.episodeAlert.download"
+    static let archiveActionIdentifier = "org.philipcook.Podcasts.episodeAlert.archive"
 
     static func identifier(for id: UUID) -> String { prefix + id.uuidString }
+
+    static var category: UNNotificationCategory {
+        let actions = [
+            UNNotificationAction(identifier: downloadActionIdentifier, title: String(localized: "Download"), options: []),
+            UNNotificationAction(identifier: archiveActionIdentifier, title: String(localized: "Archive"), options: [])
+        ]
+        return UNNotificationCategory(identifier: categoryIdentifier, actions: actions, intentIdentifiers: [])
+    }
 
     static func episodeID(from identifier: String) -> UUID? {
         guard identifier.hasPrefix(prefix) else { return nil }
         return UUID(uuidString: String(identifier.dropFirst(prefix.count)))
+    }
+
+    static func content(for episode: Episode, podcast: Podcast) -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = podcast.displayTitle
+        content.subtitle = episode.title
+        content.body = RSSReader.plainText(episode.notes)
+        content.threadIdentifier = podcast.id.uuidString
+        content.categoryIdentifier = categoryIdentifier
+        return content
     }
 }
 
@@ -400,32 +421,17 @@ enum EpisodeAlert {
 
     private var pendingAlerts: [Task<Void, Never>] = []
 
+    private func canNotify(_ podcast: Podcast) -> Bool {
+        enabled && alerts && podcasts.contains(where: { $0 === podcast }) && source(podcast) != nil
+    }
+
     func notify(_ episode: Episode, podcast: Podcast) {
-        guard enabled, alerts, source(podcast) != nil else { return }
-        let content = UNMutableNotificationContent()
-        content.title = podcast.displayTitle
-        content.body = episode.title
-        content.threadIdentifier = podcast.id.uuidString
+        guard canNotify(podcast) else { return }
+        let content = EpisodeAlert.content(for: episode, podcast: podcast)
         let identifier = EpisodeAlert.identifier(for: episode.id)
-        let artwork = podcast.displayArtworkURL.flatMap { URL(string: $0) }
-        // Let other feeds merge while the cover loads. Finish scheduling before the background refresh ends.
         pendingAlerts.append(Task {
-            let file = await EpisodeAlertArtwork.prepare(artwork)
-            defer {
-                if let file { try? FileManager.default.removeItem(at: file) }
-            }
-            guard enabled, alerts, podcasts.contains(where: { $0 === podcast }), source(podcast) != nil else { return }
+            guard canNotify(podcast) else { return }
             let center = UNUserNotificationCenter.current()
-            if let file, let attachment = try? UNNotificationAttachment(identifier: "cover", url: file) {
-                content.attachments = [attachment]
-                do {
-                    try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
-                    return
-                } catch {
-                    AppLog.feeds.notice("Episode alert artwork rejected; retrying without artwork")
-                    content.attachments = []
-                }
-            }
             do {
                 try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
             } catch {
@@ -438,38 +444,5 @@ enum EpisodeAlert {
         let tasks = pendingAlerts
         pendingAlerts.removeAll()
         for task in tasks { await task.value }
-    }
-}
-
-enum EpisodeAlertArtwork {
-    @MainActor static func prepare(_ url: URL?) async -> URL? {
-        guard let url else { return nil }
-        // A slow shared artwork load can still populate the cache after the alert deadline.
-        let (stream, result) = AsyncStream<UIImage>.makeStream()
-        let load = Task {
-            if let image = await ArtworkCache.shared.image(for: url, pixelSize: 512) {
-                result.yield(image)
-            }
-            result.finish()
-        }
-        let deadline = Task {
-            try? await Task.sleep(for: .seconds(2))
-            result.finish()
-        }
-        defer { deadline.cancel(); load.cancel() }
-        for await image in stream {
-            return await Task.detached(priority: .utility) { write(image) }.value
-        }
-        return nil
-    }
-
-    nonisolated static func write(_ image: UIImage) -> URL? {
-        guard let data = image.jpegData(compressionQuality: 0.85) else { return nil }
-        // iOS takes ownership of notification attachments. Never pass it a cache file.
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("cover-\(UUID()).jpg")
-        do {
-            try data.write(to: file, options: .atomic)
-            return file
-        } catch { return nil }
     }
 }

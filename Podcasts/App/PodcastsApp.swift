@@ -82,7 +82,9 @@ import UserNotifications
     static var downloadCompletion: (() -> Void)?
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         BackgroundWork.register()
-        UNUserNotificationCenter.current().delegate = self
+        let notificationCenter = UNUserNotificationCenter.current()
+        notificationCenter.delegate = self
+        notificationCenter.setNotificationCategories([EpisodeAlert.category])
         if Self.monitorOnLaunch, let store = Self.store {
             store.feedMonitor.start(store.podcasts)
         }
@@ -134,9 +136,30 @@ import UserNotifications
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                              didReceive response: UNNotificationResponse) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
         let identifier = response.notification.request.identifier
-        await MainActor.run { Self.store?.openEpisodeAlert(identifier) }
+        let action = response.actionIdentifier
+        let episodeID = EpisodeAlert.episodeID(from: identifier)
+        await MainActor.run {
+            guard let store = Self.store else { return }
+            switch action {
+            case UNNotificationDefaultActionIdentifier:
+                store.openEpisodeAlert(identifier)
+            case EpisodeAlert.downloadActionIdentifier:
+                guard let episodeID, let episode = store.episode(withID: episodeID) else {
+                    AppLog.feeds.notice("Download action ignored for an episode no longer in the library")
+                    return
+                }
+                store.download(episode)
+            case EpisodeAlert.archiveActionIdentifier:
+                guard let episodeID, let episode = store.episode(withID: episodeID) else {
+                    AppLog.feeds.notice("Archive action ignored for an episode no longer in the library")
+                    return
+                }
+                store.archive(episode)
+            default:
+                break
+            }
+        }
     }
 
     // Transcript Available notifications exist to trigger a Shortcuts automation, so keep them out of view.
