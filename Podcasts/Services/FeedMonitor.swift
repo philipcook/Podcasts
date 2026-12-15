@@ -26,12 +26,17 @@ enum EpisodeAlert {
     static func identifier(for id: UUID) -> String { prefix + id.uuidString }
 
     static var category: UNNotificationCategory {
+        func action(_ identifier: String, _ title: String, for item: EpisodeAction) -> UNNotificationAction {
+            UNNotificationAction(identifier: identifier, title: title, options: [],
+                                 icon: UNNotificationActionIcon(systemImageName: item.systemImage))
+        }
+
         let actions = [
-            UNNotificationAction(identifier: downloadActionIdentifier, title: String(localized: "Download"), options: []),
-            UNNotificationAction(identifier: playActionIdentifier, title: String(localized: "Play Now"), options: []),
-            UNNotificationAction(identifier: nextActionIdentifier, title: String(localized: "Play Next"), options: []),
-            UNNotificationAction(identifier: lastActionIdentifier, title: String(localized: "Play Last"), options: []),
-            UNNotificationAction(identifier: archiveActionIdentifier, title: String(localized: "Archive"), options: [])
+            action(downloadActionIdentifier, String(localized: "Download"), for: .download),
+            action(playActionIdentifier, String(localized: "Play Now"), for: .play),
+            action(nextActionIdentifier, String(localized: "Play Next"), for: .playNext),
+            action(lastActionIdentifier, String(localized: "Play Last"), for: .playLast),
+            action(archiveActionIdentifier, String(localized: "Archive"), for: .archive)
         ]
         return UNNotificationCategory(identifier: categoryIdentifier, actions: actions, intentIdentifiers: [])
     }

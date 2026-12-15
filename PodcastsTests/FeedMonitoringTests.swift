@@ -78,6 +78,9 @@ final class FeedMonitoringTests: XCTestCase {
         let category = EpisodeAlert.category
 
         XCTAssertEqual(category.identifier, EpisodeAlert.categoryIdentifier)
+        for action in category.actions {
+            XCTAssertNotNil(action.icon, "Missing notification icon for \(action.identifier)")
+        }
         XCTAssertEqual(category.actions.map(\.identifier), [
             EpisodeAlert.downloadActionIdentifier,
             EpisodeAlert.playActionIdentifier,
