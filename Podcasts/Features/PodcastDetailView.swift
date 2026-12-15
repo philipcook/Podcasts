@@ -13,8 +13,6 @@ struct PodcastDetail: View {
     @State private var searchText = ""
     @State private var refreshingArtwork = false
     @State private var selectedEpisode: Episode?
-    @State private var confirmingMarkAllPlayed = false
-    @State private var confirmingArchiveAll = false
 
     private enum EpisodeFilter: String, CaseIterable, Identifiable {
         case all = "All", unplayed = "Unplayed", played = "Played", archive = "Archive"
@@ -63,31 +61,27 @@ struct PodcastDetail: View {
             .episodeRowInsets()
     }
 
-    private var hasUnplayedEpisodes: Bool {
-        store.episodes.contains { $0.podcastID == podcast.id && !$0.played }
-    }
-
-    private var hasArchivableEpisodes: Bool {
-        store.episodes.contains { $0.podcastID == podcast.id && $0.placement != .history }
-    }
-
-    private var podcastActionsMenu: some View {
-        Menu("Podcast actions", systemImage: "ellipsis.circle") {
-            Button("Share Podcast", systemImage: "square.and.arrow.up") {
-                store.sharePodcast(podcast)
+    private var podcastOptions: some View {
+        Group {
+            Menu("Filter", systemImage: episodeFilter == .all
+                 ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill") {
+                Picker("Episodes", selection: $episodeFilter) {
+                    ForEach(EpisodeFilter.allCases) { filter in
+                        Text(LocalizedStringKey(filter.rawValue)).tag(filter)
+                    }
+                }
+                .pickerStyle(.inline)
             }
-            .disabled(store.sharingPodcastID != nil)
-            Button("Copy Feed", systemImage: "doc.on.doc") {
-                store.copyPodcastFeed(podcast)
+            .accessibilityValue(Text(LocalizedStringKey(episodeFilter.rawValue)))
+            Menu("Share", systemImage: "square.and.arrow.up") {
+                Button("Share Podcast", systemImage: "square.and.arrow.up") {
+                    store.sharePodcast(podcast)
+                }
+                .disabled(store.sharingPodcastID != nil)
+                Button("Copy URL", systemImage: "doc.on.doc") {
+                    store.copyPodcastFeed(podcast)
+                }
             }
-            Button("Mark All as Played", systemImage: "checkmark.circle") {
-                confirmingMarkAllPlayed = true
-            }
-            .disabled(!hasUnplayedEpisodes)
-            Button("Archive All", systemImage: "archivebox") {
-                confirmingArchiveAll = true
-            }
-            .disabled(!hasArchivableEpisodes)
         }
     }
 
@@ -148,6 +142,11 @@ struct PodcastDetail: View {
                     episodeRow(episode)
                 }
             }
+        } options: {
+            podcastOptions
+        } trailing: {
+            Button("Podcast Settings", systemImage: "gearshape") { settings = true }
+                .labelStyle(.iconOnly)
         }
         .scrollContentBackground(.hidden)
         .listRowBackground(Rectangle().fill(.regularMaterial))
@@ -159,43 +158,6 @@ struct PodcastDetail: View {
         .navigationTitle(podcast.displayTitle)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
-        .toolbar {
-            if !selecting {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Menu {
-                        Picker("Episodes", selection: $episodeFilter) {
-                            ForEach(EpisodeFilter.allCases) { filter in
-                                Text(LocalizedStringKey(filter.rawValue)).tag(filter)
-                            }
-                        }
-                    } label: {
-                        Image(systemName: episodeFilter == .all
-                              ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                    }
-                    .accessibilityLabel("Filter episodes")
-                    .accessibilityValue(Text(LocalizedStringKey(episodeFilter.rawValue)))
-                    podcastActionsMenu
-                    Button("Podcast Settings", systemImage: "gearshape") { settings = true }
-                        .accessibilityLabel("Podcast Settings")
-                }
-            }
-        }
-        .confirmationDialog("Mark all episodes as played?", isPresented: $confirmingMarkAllPlayed,
-                            titleVisibility: .visible) {
-            Button("Mark All as Played", role: .destructive) {
-                store.markAllPlayed(for: podcast)
-            }
-        } message: {
-            Text("All unplayed episodes will be archived, including those outside the current filter. Downloaded audio will be removed and playback will stop if an affected episode is playing.")
-        }
-        .confirmationDialog("Archive all episodes?", isPresented: $confirmingArchiveAll,
-                            titleVisibility: .visible) {
-            Button("Archive All", role: .destructive) {
-                store.archiveAll(for: podcast)
-            }
-        } message: {
-            Text("All episodes will be archived, including those outside the current filter. Downloaded audio will be removed and playback will stop if an affected episode is playing. Played status and progress will be kept.")
-        }
         .sheet(isPresented: $settings) {
             NavigationStack {
                 PodcastSettings(podcast: podcast) {

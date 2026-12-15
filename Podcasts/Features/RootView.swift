@@ -128,21 +128,15 @@ struct QueueView: View {
                         QueueRemainingTime(current: store.current, queuedEpisodes: queuedEpisodes)
                     }
                 }
+            } options: {
+                EpisodeOrderMenu(list: .queue, oldestFirst: store.queueOldestFirst,
+                                 customOrder: store.queueUsesCustomOrder)
+            } trailing: {
+                PlaybackToolbarButton()
             }
             .navigationTitle("Queue")
             .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
             .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
-            .toolbar {
-                if !selecting {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        SortToolbarButton(list: .queue, oldestFirst: store.queueOldestFirst,
-                                          customOrder: store.queueUsesCustomOrder)
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        PlaybackToolbarButton()
-                    }
-                }
-            }
         }
     }
 
@@ -227,6 +221,8 @@ struct InboxView: View {
                         inboxRow(episode)
                     }
                 }
+            } options: {
+                EpisodeOrderMenu(list: .inbox, oldestFirst: store.inboxOldestFirst)
             }
             .overlay {
                 if inboxEpisodes.isEmpty {
@@ -250,13 +246,6 @@ struct InboxView: View {
                     if let episode = store.episode(withID: id) { EpisodeDetail(episode: episode) }
                 case .podcast(let id):
                     if let podcast = store.podcasts.first(where: { $0.id == id }) { PodcastDetail(podcast: podcast) }
-                }
-            }
-            .toolbar {
-                if !selecting {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        SortToolbarButton(list: .inbox, oldestFirst: store.inboxOldestFirst)
-                    }
                 }
             }
             .refreshable { await store.refreshFeeds(manual: true) }
@@ -300,6 +289,15 @@ struct SomedayView: View {
                         somedayRow(episode)
                     }
                 }
+            } options: {
+                EpisodeOrderMenu(list: .someday, oldestFirst: store.somedayOldestFirst)
+                Menu("Group", systemImage: "square.stack.3d.up") {
+                    Picker("Group", selection: $groupSomedayByPodcast) {
+                        Text("None").tag(false)
+                        Text("Podcast").tag(true)
+                    }
+                    .pickerStyle(.inline)
+                }
             }
             .overlay {
                 if episodes.isEmpty {
@@ -310,25 +308,8 @@ struct SomedayView: View {
             .navigationTitle("Someday")
             .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
             .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
-            .toolbar {
-                if !selecting {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            groupSomedayByPodcast.toggle()
-                            AppLog.ui.notice(
-                                "Someday grouped by podcast: \(self.groupSomedayByPodcast, privacy: .public)"
-                            )
-                        } label: {
-                            Image(systemName: groupSomedayByPodcast ? "square.stack.3d.up.fill" : "square.stack.3d.up")
-                        }
-                        .accessibilityLabel("Group by Podcast")
-                        .accessibilityValue(groupSomedayByPodcast ? Text("On") : Text("Off"))
-                        .accessibilityIdentifier("group-someday-by-podcast")
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        SortToolbarButton(list: .someday, oldestFirst: store.somedayOldestFirst)
-                    }
-                }
+            .onChange(of: groupSomedayByPodcast) { _, grouped in
+                AppLog.ui.notice("Someday grouped by podcast: \(grouped, privacy: .public)")
             }
         }
     }
@@ -342,14 +323,14 @@ struct SomedayView: View {
     }
 }
 
-private struct SortToolbarButton: View {
+private struct EpisodeOrderMenu: View {
     @Environment(AppStore.self) private var store
     let list: EpisodeList
     let oldestFirst: Bool
     var customOrder = false
 
     var body: some View {
-        Menu {
+        Menu("Order", systemImage: "arrow.up.arrow.down") {
             sortOption("Oldest First", selected: !customOrder && oldestFirst) {
                 store.setSort(for: list, oldestFirst: true)
             }
@@ -361,10 +342,7 @@ private struct SortToolbarButton: View {
                     store.useManualQueueOrder()
                 }
             }
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
         }
-        .accessibilityLabel("Sort By")
         .accessibilityValue(customOrder ? Text("Manual") : oldestFirst ? Text("Oldest First") : Text("Newest First"))
         .accessibilityIdentifier("sort-\(list.rawValue)")
     }

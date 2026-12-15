@@ -83,32 +83,36 @@ import XCTest
         app.launchEnvironment["UI_TEST_SWIPE_SETTINGS"] = "1"
         app.launch()
 
-        let queueSort = app.buttons["sort-queue"]
-        XCTAssertTrue(queueSort.waitForExistence(timeout: 10))
-        XCTAssertEqual(queueSort.value as? String, "Newest First")
-        queueSort.tap()
-        app.buttons["Oldest First"].tap()
-        XCTAssertEqual(queueSort.value as? String, "Oldest First")
-        queueSort.tap()
-        app.buttons["Manual"].tap()
-        XCTAssertEqual(queueSort.value as? String, "Manual")
+        func chooseOrder(_ name: String, in list: String, expected: String) {
+            let options = app.navigationBars.buttons["Episode options"]
+            XCTAssertTrue(options.waitForExistence(timeout: 5))
+            options.tap()
+            let order = app.buttons["sort-\(list)"]
+            XCTAssertTrue(order.waitForExistence(timeout: 5))
+            XCTAssertEqual(order.value as? String, expected)
+            order.tap()
+            app.buttons[name].tap()
+        }
 
+        chooseOrder("Oldest First", in: "queue", expected: "Newest First")
+        chooseOrder("Manual", in: "queue", expected: "Oldest First")
         app.tabBars.buttons["Inbox"].tap()
-        let inboxSort = app.buttons["sort-inbox"]
-        XCTAssertEqual(inboxSort.value as? String, "Newest First")
-        inboxSort.tap()
-        app.buttons["Oldest First"].tap()
-        XCTAssertEqual(inboxSort.value as? String, "Oldest First")
+        chooseOrder("Oldest First", in: "inbox", expected: "Newest First")
         app.tabBars.buttons["Someday"].tap()
-        let somedaySort = app.buttons["sort-someday"]
-        XCTAssertEqual(somedaySort.value as? String, "Newest First")
-        somedaySort.tap()
-        app.buttons["Oldest First"].tap()
-        XCTAssertEqual(somedaySort.value as? String, "Oldest First")
+        chooseOrder("Oldest First", in: "someday", expected: "Newest First")
+        app.navigationBars.buttons["Episode options"].tap()
+        app.buttons["Group"].tap()
+        app.buttons["Podcast"].tap()
+        chooseOrder("Newest First", in: "someday", expected: "Oldest First")
         app.tabBars.buttons["Inbox"].tap()
-        XCTAssertEqual(inboxSort.value as? String, "Oldest First")
+        chooseOrder("Newest First", in: "inbox", expected: "Oldest First")
         app.tabBars.buttons["Queue"].tap()
-        XCTAssertEqual(queueSort.value as? String, "Manual")
+        chooseOrder("Newest First", in: "queue", expected: "Manual")
+    }
+
+    private func openEpisodeFilter(in app: XCUIApplication) {
+        app.navigationBars.buttons["Episode options"].tap()
+        app.buttons["Filter"].tap()
     }
 
     func testAutomaticAnalysisLabelUsesPreferredEnglishSpelling() {
@@ -259,7 +263,7 @@ import XCTest
         XCTAssertTrue(app.buttons["Archive"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Generate Chapters"].exists)
         app.buttons["Podcast"].tap()
-        XCTAssertTrue(app.buttons["Filter episodes"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars.buttons["Episode options"].waitForExistence(timeout: 5))
     }
 
     func testArchiveFromInboxKeepsEpisodeInLibrary() {
@@ -279,8 +283,7 @@ import XCTest
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         XCTAssertTrue(card.label.contains("2 unplayed episodes"))
         card.tap()
-        let filter = app.buttons["Filter episodes"]
-        filter.tap()
+        openEpisodeFilter(in: app)
         app.buttons["Archive"].tap()
         let archived = app.staticTexts["Episode 3"].firstMatch
         if !archived.isHittable { app.swipeUp() }
@@ -393,7 +396,7 @@ import XCTest
         let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast-card-")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         card.tap()
-        app.buttons["Filter episodes"].tap()
+        openEpisodeFilter(in: app)
         app.buttons["Played"].tap()
         let episode = app.cells.containing(.staticText, identifier: "Episode 4").firstMatch
         if !episode.isHittable { app.swipeUp() }
@@ -432,77 +435,41 @@ import XCTest
         XCTAssertTrue(card.isHittable)
     }
 
-    func testPodcastDetailMarksAllPlayedRegardlessOfFilter() {
+    func testPodcastShareMenuContainsOnlySharingActions() {
         let app = launch()
         app.tabBars.buttons["Library"].tap()
         let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast-card-")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         card.tap()
-
-        let filter = app.buttons["Filter episodes"]
-        filter.tap()
-        app.buttons["Played"].tap()
-        let actions = app.navigationBars.buttons["Podcast actions"]
-        actions.tap()
-        let markAll = app.buttons["Mark All as Played"]
-        XCTAssertTrue(markAll.isEnabled)
-        markAll.tap()
-        let confirmation = app.staticTexts["Mark all episodes as played?"]
-        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
-        dismissConfirmation(in: app)
-        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
-        actions.tap()
-        XCTAssertTrue(markAll.isEnabled)
-        markAll.tap()
-        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
-        app.buttons["Mark All as Played"].tap()
-        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
-        actions.tap()
-        XCTAssertFalse(markAll.isEnabled)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
-        filter.tap()
-        app.buttons["Unplayed"].tap()
-        XCTAssertTrue(app.staticTexts["No Matching Episodes"].waitForExistence(timeout: 5))
-        app.tabBars.buttons["Inbox"].tap()
-        XCTAssertFalse(app.staticTexts["Episode 3"].exists)
-        app.tabBars.buttons["Queue"].tap()
-        XCTAssertFalse(app.staticTexts["Episode 2"].exists)
+        XCTAssertTrue(app.navigationBars.buttons["Podcast Settings"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons["Episode options"].tap()
+        XCTAssertTrue(app.buttons["Filter"].exists)
+        XCTAssertTrue(app.buttons["Select"].exists)
+        XCTAssertFalse(app.buttons["Mark All as Played"].exists)
+        XCTAssertFalse(app.buttons["Archive All"].exists)
+        app.buttons["Share"].tap()
+        XCTAssertTrue(app.buttons["Share Podcast"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Copy URL"].exists)
+        XCTAssertFalse(app.buttons["Mark All as Played"].exists)
+        XCTAssertFalse(app.buttons["Archive All"].exists)
     }
 
-    func testPodcastDetailArchiveAllPreservesUnplayedEpisodes() {
+    func testPodcastSelectAllRespectsFilter() {
         let app = launch()
         app.tabBars.buttons["Library"].tap()
         let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast-card-")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         card.tap()
-        let filter = app.buttons["Filter episodes"]
-        filter.tap()
+        openEpisodeFilter(in: app)
         app.buttons["Played"].tap()
-
-        let actions = app.navigationBars.buttons["Podcast actions"]
+        app.navigationBars.buttons["Episode options"].tap()
+        app.buttons["Select"].tap()
+        app.buttons["Select All"].tap()
+        let actions = app.navigationBars.buttons["Actions (1)"]
+        XCTAssertTrue(actions.waitForExistence(timeout: 5))
         actions.tap()
-        app.buttons["Archive All"].tap()
-        let confirmation = app.staticTexts["Archive all episodes?"]
-        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
-        dismissConfirmation(in: app)
-        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
-        actions.tap()
-        app.buttons["Archive All"].tap()
-        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
-        app.buttons["Archive All"].tap()
-        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
-
-        actions.tap()
-        XCTAssertFalse(app.buttons["Archive All"].isEnabled)
-        XCTAssertTrue(app.buttons["Mark All as Played"].isEnabled)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
-        filter.tap()
-        app.buttons["Archive"].tap()
-        let archived = app.staticTexts["Episode 3"].firstMatch
-        if !archived.isHittable { app.swipeUp() }
-        XCTAssertTrue(archived.waitForExistence(timeout: 5))
-        archived.press(forDuration: 1.2)
-        XCTAssertTrue(app.buttons["Mark Played"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Mark Unplayed (1)"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Mark Played (1)"].exists)
     }
 
     func testPlayedEpisodeContextMenuMarksUnplayed() {
@@ -511,7 +478,7 @@ import XCTest
         let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast-card-")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         card.tap()
-        app.buttons["Filter episodes"].tap()
+        openEpisodeFilter(in: app)
         app.buttons["Played"].tap()
         let episode = app.cells.containing(.staticText, identifier: "Episode 4").firstMatch
         if !episode.isHittable { app.swipeUp() }
@@ -551,16 +518,15 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Episode 4"].exists)
         XCTAssertFalse(app.staticTexts["Episode 3"].exists)
 
-        let filter = app.buttons["Filter episodes"]
-        filter.tap()
+        openEpisodeFilter(in: app)
         app.buttons["Unplayed"].tap()
         XCTAssertTrue(app.staticTexts["No Matching Episodes"].waitForExistence(timeout: 5))
-        filter.tap()
+        openEpisodeFilter(in: app)
         app.buttons["Played"].tap()
         XCTAssertTrue(app.staticTexts["Episode 4"].waitForExistence(timeout: 5))
         app.buttons["Clear episode search"].tap()
         XCTAssertFalse(app.staticTexts["Episode 3"].exists)
-        filter.tap()
+        openEpisodeFilter(in: app)
         app.buttons["All"].tap()
         XCTAssertTrue(app.staticTexts["Episode 3"].waitForExistence(timeout: 5))
         app.staticTexts["Episode 3"].tap()

@@ -17,13 +17,25 @@ extension EpisodeRow {
     }
 }
 
-struct SelectableEpisodeList<Content: View>: View {
+struct SelectableEpisodeList<Content: View, Options: View, Trailing: View>: View {
     @Environment(AppStore.self) private var store
     @Binding var selecting: Bool
     let rows: [Episode]
     @ViewBuilder let content: () -> Content
+    @ViewBuilder let options: () -> Options
+    @ViewBuilder let trailing: () -> Trailing
     @State private var selection: Set<UUID> = []
     @State private var pending: Confirmation?
+
+    init(selecting: Binding<Bool>, rows: [Episode], @ViewBuilder content: @escaping () -> Content,
+         @ViewBuilder options: @escaping () -> Options,
+         @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
+        _selecting = selecting
+        self.rows = rows
+        self.content = content
+        self.options = options
+        self.trailing = trailing
+    }
 
     private struct Confirmation {
         let title: LocalizedStringKey
@@ -43,9 +55,21 @@ struct SelectableEpisodeList<Content: View>: View {
                         Button("Done", systemImage: "checkmark") { finish() }
                             .labelStyle(.iconOnly)
                     } else {
-                        Button("Select", systemImage: "checklist") { selecting = true }
-                            .labelStyle(.iconOnly)
+                        Menu("Episode options", systemImage: "ellipsis.circle") {
+                            options()
+                            Menu("Select", systemImage: "checklist") {
+                                Button("Select Episodes", systemImage: "checkmark.circle") {
+                                    selecting = true
+                                }
+                                Button("Select All", systemImage: "checkmark.circle.fill") {
+                                    selection = Set(rows.map(\.id))
+                                    selecting = true
+                                }
+                            }
                             .disabled(rows.isEmpty)
+                        }
+                        .labelStyle(.iconOnly)
+                        trailing()
                     }
                 }
             }
