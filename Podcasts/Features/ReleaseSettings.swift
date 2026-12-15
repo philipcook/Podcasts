@@ -217,6 +217,7 @@ private struct DownloadsView: View {
                                 Text("File Size").tag(SortOrder.fileSize)
                             }
                         }
+                        .labelStyle(.iconOnly)
                         .accessibilityValue(sortOrder == .date ? Text("Date") : Text("File Size"))
                     }
                 }
@@ -256,9 +257,11 @@ private struct DownloadList: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if selecting {
                     bulkActions
-                    Button("Done") { finishSelection() }
+                    Button("Done", systemImage: "checkmark") { finishSelection() }
+                        .labelStyle(.iconOnly)
                 } else {
-                    Button("Select") { selecting = true }
+                    Button("Select", systemImage: "checklist") { selecting = true }
+                        .labelStyle(.iconOnly)
                         .disabled(rows.isEmpty)
                 }
             }
@@ -303,7 +306,7 @@ private struct DownloadList: View {
         let pending = selected.filter { $0.localFilename == nil }
         let active = pending.filter { $0.downloadState == "Downloading" }
         let retryable = pending.filter { $0.downloadState != "Downloading" }
-        return Menu("Actions (\(selected.count))") {
+        return Menu {
             if selected.count < rows.count {
                 Button("Select All") { selection = Set(rows.map(\.id)) }
             }
@@ -330,6 +333,9 @@ private struct DownloadList: View {
                     pendingRemoval = files
                 }
             }
+        } label: {
+            Label("Actions (\(selected.count))", systemImage: "ellipsis.circle")
+                .labelStyle(.iconOnly)
         }
     }
 
