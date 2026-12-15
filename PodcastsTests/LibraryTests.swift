@@ -456,7 +456,7 @@ private actor RefreshLoader {
 
     func testShortcutChapterTextPreservesTimestampsAndMarkers() throws {
         let transcript = [
-            TranscriptSegment(id: 0, start: 1.2, end: 29, text: "Sponsor"),
+            TranscriptSegment(id: 0, start: 1.2, end: 29, text: "McMillan Darts sponsor"),
             TranscriptSegment(id: 1, start: 30.4, end: 75, text: "Welcome"),
             TranscriptSegment(id: 2, start: 75.5, end: 3700, text: "Story"),
             TranscriptSegment(id: 3, start: 3725.9, end: 3790, text: "Bye")
@@ -482,6 +482,31 @@ private actor RefreshLoader {
         XCTAssertThrowsError(try ShortcutChapters.chapters(from: "No chapters", transcript: transcript, duration: 3800))
         XCTAssertThrowsError(try ShortcutChapters.chapters(from: "70:00 Late", transcript: transcript, duration: 3800))
     }
+    func testImportedBreaksWithoutSupportStayPlayable() throws {
+        let transcript = [
+            TranscriptSegment(id: 0, start: 0, end: 20, text: "Welcome back."),
+            TranscriptSegment(id: 1, start: 20, end: 60, text: "Go to shopify.co.uk forward slash show."),
+            TranscriptSegment(id: 2, start: 60, end: 62, text: "Yeah."),
+            TranscriptSegment(id: 3, start: 62, end: 120, text: "My family was always poor."),
+            TranscriptSegment(id: 4, start: 120, end: 400, text: "Custodian insures my car."),
+            TranscriptSegment(id: 5, start: 400, end: 410, text: "Bye.")
+        ]
+        let text = """
+        00:00 Topic
+        00:20 Advert: Shopify
+        01:00 Advert: Custodian
+        01:01.300 Promotion
+        02:00 Advert: Custodian
+        06:40 Outro
+        """
+        let (chapters, demoted) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript, duration: 410)
+        XCTAssertEqual(chapters.map(\.kind), [.content, .advert, .content, .content, .content, .outro])
+        XCTAssertEqual(chapters.map(\.displayTitle), ["Topic", "Advert: Shopify", "Unconfirmed advert: Custodian",
+                                                      "Unconfirmed promotion", "Unconfirmed advert: Custodian", "Outro"])
+        XCTAssertEqual(demoted.count, 3)
+        XCTAssertNil(EpisodeRules.chapterSkip(at: 60, chapters: chapters, bypassIDs: []))
+    }
+
     func testShortcutChapterImportRequiresMatchingTranscriptAndPersists() throws {
         let store = try store()
         try store.subscribe(feed())
@@ -489,12 +514,12 @@ private actor RefreshLoader {
         XCTAssertIdentical(try store.shortcutEpisode(for: URL(string: episode.enclosureURL)), episode)
         episode.localFilename = "new.mp3"
         episode.transcript = [TranscriptSegment(id: 0, start: 3.42, end: 60, text: "Hello"),
-                              TranscriptSegment(id: 1, start: 60, end: 120, text: "Sponsor")]
+                              TranscriptSegment(id: 1, start: 60, end: 120, text: "Brand sponsor")]
         episode.transcriptMediaID = "old.mp3"
         XCTAssertNil(store.shortcutTranscript(for: episode))
         XCTAssertThrowsError(try store.importShortcutChapters("00:00 Topic", into: episode))
         episode.transcriptMediaID = "new.mp3"
-        XCTAssertEqual(store.shortcutTranscript(for: episode), "00:03.420 Hello\n01:00.000 Sponsor")
+        XCTAssertEqual(store.shortcutTranscript(for: episode), "00:03.420 Hello\n01:00.000 Brand sponsor")
         try store.importShortcutChapters("00:03.420 Intro\n00:26.100 Topic\n01:00 Advert: Brand\n01:45 Outro", into: episode)
         let reloaded = try AppStore(context: ModelContext(store.container), defaults: store.defaults)
         let saved = try XCTUnwrap(reloaded.episodes.first(where: { $0.id == episode.id }))
@@ -584,7 +609,8 @@ private actor RefreshLoader {
             episode.localFilename = "\(episode.id).mp3"
             episode.transcriptMediaID = episode.localFilename
             episode.transcript = (0..<5).map {
-                TranscriptSegment(id: $0, start: Double($0 * 10), end: Double(($0 + 1) * 10), text: "Speech")
+                TranscriptSegment(id: $0, start: Double($0 * 10), end: Double(($0 + 1) * 10),
+                                  text: ["Speech", "Brand offer", "Speech", "Show trailer", "Speech"][$0])
             }
         }
         let text = "00:00 Intro\n00:10 Advert: Brand\n00:20 Topic\n00:30 Promotion: Show\n00:40 Outro"

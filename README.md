@@ -253,7 +253,10 @@ The app also provides two chapter Shortcuts actions:
   `04:15 Topic`, `1:02:03 Outro` or `09:40 Advert: Squarespace`, and returns the number imported.
   Other lines are ignored. Titles starting `Advert:`/`Sponsor:`, `Promotion:`, or exactly `Intro` or
   `Outro` become markers that follow **Chapter Defaults**. Opening music is included in the first chapter.
-  Earlier discussion before a late advert gets a playable Opening chapter. Import requires a transcript from the current download.
+  Earlier discussion before a late advert gets a playable Opening chapter. Lines starting `Evidence` are ignored,
+  even after a time. An advert or promotion that does not start at a transcript line, whose brand or programme is not
+  said within it, or that lasts more than three minutes is kept playable as **Unconfirmed advert** or
+  **Unconfirmed promotion**. Import requires a transcript from the current download.
 
 For **Get Transcript**, an empty Episode URL uses Now Playing. For manual workflows pass the returned **Chapter Request URL** into **Import Chapters**. Notification-driven workflows can pass the original notification URL to both actions. Suggested Shortcut:
 

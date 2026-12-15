@@ -158,8 +158,14 @@ enum ShortcutChapters {
         return (.content, title)
     }
 
-    /// Each Shortcut start also closes the previous chapter.
     static func chapters(from text: String, transcript: [TranscriptSegment], duration: Double?) throws -> [Chapter] {
+        try checkedChapters(from: text, transcript: transcript, duration: duration).chapters
+    }
+
+    /// Each Shortcut start also closes the previous chapter. Unsupported adverts and promotions are kept playable,
+    /// with the reason for each returned for the analysis log.
+    static func checkedChapters(from text: String, transcript: [TranscriptSegment],
+                                duration: Double?) throws -> (chapters: [Chapter], demoted: [String]) {
         let entries = parse(text).sorted { $0.time < $1.time }
         guard !entries.isEmpty else {
             throw AppFailure.message("No chapter timestamps were found. Each line must start with a time, such as 04:15 Topic.")
@@ -183,7 +189,43 @@ enum ShortcutChapters {
                                     marker: entry.kind, imported: true))
         }
         coverOpening(&chapters, firstSpeech: transcript.first?.start)
-        return chapters
+        let demoted = demoteUnsupportedBreaks(&chapters, transcript: transcript)
+        return (chapters, demoted)
+    }
+
+    private static let brandStopWords: Set = ["the", "and", "for", "with", "from", "podcast", "show"]
+
+    /// Language models sometimes invent timestamps or stretch an advert over editorial speech, which would then be
+    /// skipped. An imported advert or promotion must start at a transcript line, name its brand or programme within
+    /// its own lines and last no longer than any plausible break.
+    static func demoteUnsupportedBreaks(_ chapters: inout [Chapter], transcript: [TranscriptSegment]) -> [String] {
+        var reasons: [String] = []
+        for i in chapters.indices where chapters[i].kind == .advert || chapters[i].kind == .promotion {
+            let chapter = chapters[i]
+            let inside = transcript.filter { $0.start >= chapter.start - 0.0005 && $0.start < chapter.end }
+            let startsAtLine = chapter.start <= (transcript.first?.start ?? 0) + 0.5
+                || transcript.contains { abs($0.start - chapter.start) <= 0.5 }
+            let spoken = inside.map(\.text).joined(separator: " ").lowercased()
+                .filter { $0.isLetter || $0.isNumber }
+            let brandWords = chapter.title.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }
+                .map { $0.filter { $0.isLetter || $0.isNumber } }
+                .filter { $0.count >= 3 && !brandStopWords.contains($0) }
+            var problems: [String] = []
+            if !startsAtLine { problems.append("start is not a transcript line") }
+            if !brandWords.isEmpty && !brandWords.contains(where: spoken.contains) {
+                problems.append("\"\(chapter.title)\" is not named in its lines")
+            }
+            if chapter.end - chapter.start > ChapterValidation.maximumBreakDuration {
+                problems.append("longer than three minutes")
+            }
+            guard !problems.isEmpty else { continue }
+            let label = chapter.kind == .advert ? "Unconfirmed advert" : "Unconfirmed promotion"
+            chapters[i].title = chapter.title.isEmpty ? label : "\(label): \(chapter.title)"
+            chapters[i].marker = .content
+            chapters[i].isAdvertisement = false
+            reasons.append("\(timestamp(chapter.start)) \(chapter.kind.rawValue) \(chapter.title): \(problems.joined(separator: "; "))")
+        }
+        return reasons
     }
 
     static func coverOpening(_ chapters: inout [Chapter], firstSpeech: Double?) {
@@ -497,8 +539,13 @@ extension AppStore {
         }
         let imported: [Chapter]
         do {
-            imported = try ShortcutChapters.chapters(from: text, transcript: episode.savedTranscript,
-                                                     duration: episode.duration)
+            let checked = try ShortcutChapters.checkedChapters(from: text, transcript: episode.savedTranscript,
+                                                               duration: episode.duration)
+            imported = checked.chapters
+            if !checked.demoted.isEmpty {
+                AppLog.chapters.notice("Kept \(checked.demoted.count, privacy: .public) unsupported imported breaks playable: \(episode.id.uuidString, privacy: .public)")
+                AnalysisLog.append("DEMOTED TO PLAYABLE:\n" + checked.demoted.map { "  " + $0 }.joined(separator: "\n"), to: logID)
+            }
         } catch {
             AnalysisLog.append("REJECTED: \(error.localizedDescription)", to: logID)
             throw error
