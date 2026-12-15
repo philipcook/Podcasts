@@ -139,11 +139,15 @@ import UserNotifications
         return configuration
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                             didReceive response: UNNotificationResponse) async {
+                                            didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
         let identifier = response.notification.request.identifier
         let action = response.actionIdentifier
         let episodeID = EpisodeAlert.episodeID(from: identifier)
-        await MainActor.run {
+        // UIKit may snapshot the scene synchronously during completion. The async
+        // delegate bridge can invoke that completion on a background executor.
+        Task { @MainActor in
+            defer { completionHandler() }
             guard let store = Self.store else { return }
             if action == UNNotificationDefaultActionIdentifier {
                 store.openEpisodeAlert(identifier)
