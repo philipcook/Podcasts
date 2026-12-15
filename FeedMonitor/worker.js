@@ -363,7 +363,7 @@ export default {
       db.prepare("DELETE FROM subscriptions WHERE device IN (SELECT id FROM devices WHERE token IS NULL)"),
       db.prepare("DELETE FROM feeds WHERE NOT EXISTS (SELECT 1 FROM subscriptions WHERE subscriptions.show=feeds.show)")
     ]);
-    const feeds = await db.prepare("SELECT * FROM feeds WHERE due<=? ORDER BY due LIMIT 4").bind(time).all();
+    const feeds = await db.prepare("SELECT * FROM feeds WHERE due<=? ORDER BY due LIMIT 6").bind(time).all();
     for (const feed of feeds.results) {
       try { await poll(env,feed,time); } catch { console.warn("Feed check failed"); }
     }
