@@ -18,7 +18,7 @@ For example:
 
 Evidence 49:37.920 website shopify.co.uk forward slash showname | starts 48:35.700 "All right then, guys, if you've been sitting on a business idea" | ends 49:44.940 | Advert: Shopify
 
-Every Evidence line must begin with the word Evidence. Copy each time from the start of the transcript line it refers to. Several cues in the same advert can share one Evidence line. Write "Evidence none" if there are none. A website or offer inside an ordinary conversation is not always an advert, but every one must be checked; mark it "editorial" if it is not.
+Every Evidence line must begin with the word Evidence. Copy each time from the start of the transcript line it refers to. The ends time is the start of the advert's own last line, so that line is part of the advert; the next chapter starts at the following transcript line, never at the ends time itself. Several cues in the same advert can share one Evidence line. Write "Evidence none" if there are none. A website or offer inside an ordinary conversation is not always an advert, but every one must be checked; mark it "editorial" if it is not.
 
 The cue is almost never where an advert starts. Websites and offers usually come near the end of a pitch, so the starts time is normally several lines, often a minute or more, before the cue time. If the starts time equals the cue time, check the earlier lines again.
 
@@ -77,7 +77,7 @@ These are strong evidence of a host-read advert:
 
 A passing mention that a company is a sponsor, or that the hosts use its product, is not an advert unless the hosts go on to pitch it to listeners.
 
-When you find strong evidence, work backwards to the line where the hosts turn away from the conversation to address listeners, such as "All right then, guys", "Now, if you…" or a question to the audience. That turn is the start, even when it links to the current topic or mentions the hosts' own products first. Jokes, asides and brief replies between the hosts during the pitch are part of the advert. Stop going back when you reach the earlier conversation, such as questions to a guest about the episode's subject. The advert ends at the last line of the pitch, normally just after the website or offer, and the return line belongs to the next editorial chapter.
+When you find strong evidence, work backwards to the line where the hosts turn away from the conversation to address listeners, such as "All right then, guys", "Before that, though, if you…", "Now, if you…" or a question to the audience. The start is that turn itself, not the line before it. That turn is the start, even when it links to the current topic or mentions the hosts' own products first. Jokes, asides and brief replies between the hosts during the pitch are part of the advert. Stop going back when you reach the earlier conversation, such as questions to a guest about the episode's subject. The advert ends at the last line of the pitch, normally just after the website or offer, and the return line belongs to the next editorial chapter.
 
 For example:
 
@@ -102,7 +102,7 @@ A paid sponsor is always "Advert: Brand", even when the hosts mention their own 
 
 STEP 2 — IDENTIFY INTRO AND OUTRO
 
-Intro — a produced opening, theme, standard programme identification or welcome before editorial content begins.
+Intro — a produced opening, theme, standard programme identification or welcome before editorial content begins. A cold open or teaser clip played before the welcome is part of the Intro, so the Intro starts at the first line after any opening adverts.
 
 Outro — closing credits, production acknowledgements, sign-off or closing theme after editorial content ends.
 
@@ -152,6 +152,7 @@ Before returning the chapter list, check:
 - Has every Evidence line been either placed in an advert or promotion, or deliberately judged editorial?
 - Has every website, offer or promo code been traced back to where the hosts first turned to the product?
 - Is any advert or promotion longer than 3 minutes, or titled with a brand not named in its own lines? If so, correct its boundaries.
+- Does the chapter after each advert start at the line after its Evidence ends time, so the advert keeps its last line?
 - Does every advert start at its Evidence starts time, where the hosts turned to listeners, rather than at its website or offer?
 - Is every chapter timestamp copied from the transcript line where that chapter starts, in increasing order?
 - Is every paid sponsor labelled "Advert", not "Promotion"?
