@@ -9,6 +9,20 @@ import XCTest
 @testable import Podcasts
 
 final class AnalysisPolicyTests: XCTestCase {
+    func testSpeechRecoveryOnlyHandlesAudioEOF() {
+        XCTAssertTrue(SpeechService.isUnexpectedEnd(NSError(domain: NSOSStatusErrorDomain, code: -39)))
+        XCTAssertFalse(SpeechService.isUnexpectedEnd(NSError(domain: NSCocoaErrorDomain, code: -39)))
+        XCTAssertFalse(SpeechService.isUnexpectedEnd(NSError(domain: NSOSStatusErrorDomain, code: -50)))
+    }
+
+    func testSpeechRecoveryAllowsPaddingButRejectsChangedDuration() {
+        XCTAssertTrue(SpeechService.matchesPlayback(3600.04, original: 3600))
+        XCTAssertFalse(SpeechService.matchesPlayback(3599, original: 3600))
+        XCTAssertFalse(SpeechService.matchesPlayback(3601, original: 3600))
+        XCTAssertFalse(SpeechService.matchesPlayback(.nan, original: 3600))
+        XCTAssertFalse(SpeechService.matchesPlayback(0, original: 0))
+    }
+
     private var body: [TranscriptSegment] {
         (0..<6).map { TranscriptSegment(id: $0, start: Double($0) * 10, end: Double($0 + 1) * 10, text: "Segment \($0)") }
     }

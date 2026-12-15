@@ -8,6 +8,56 @@ enum SpeechService {
     struct Result: Sendable { var segments: [TranscriptSegment]; var duration: Double }
 
     static func transcribe(_ url: URL, language: String) async throws -> Result {
+        do {
+            return try await transcribeFile(url, language: language)
+        } catch let error as NSError where isUnexpectedEnd(error) {
+            try Task.checkCancellation()
+            AppLog.chapters.notice("Speech reached unexpected EOF. Retrying with a temporary audio export")
+            do {
+                return try await retryExport(url, language: language)
+            } catch let retryError as NSError where isUnexpectedEnd(retryError) {
+                try Task.checkCancellation()
+                throw AppFailure.message("The audio ended unexpectedly during transcription. Remove the download and download the episode again.")
+            }
+        }
+    }
+
+    static func isUnexpectedEnd(_ error: NSError) -> Bool {
+        error.domain == NSOSStatusErrorDomain && error.code == -39
+    }
+
+    static func matchesPlayback(_ duration: Double, original: Double) -> Bool {
+        // Allow a little encoder padding, but never accept a shortened window as a complete episode.
+        original.isFinite && original > 0 && duration.isFinite && duration > 0 && abs(duration - original) < 0.1
+    }
+
+    private static func retryExport(_ url: URL, language: String) async throws -> Result {
+        let asset = AVURLAsset(url: url)
+        let duration = try await asset.load(.duration).seconds
+        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+            throw AppFailure.message("Could not prepare the downloaded audio for transcription.")
+        }
+        // Keep frame checkpoints separate. The export may use a different sample rate.
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
+        defer {
+            try? FileManager.default.removeItem(at: copy.appendingPathExtension("speech"))
+            try? FileManager.default.removeItem(at: copy)
+        }
+        try await export.export(to: copy, as: .m4a)
+        try Task.checkCancellation()
+        let exportedDuration = try await AVURLAsset(url: copy).load(.duration).seconds
+        guard matchesPlayback(exportedDuration, original: duration) else {
+            throw AppFailure.message("The audio length changed during transcription. Download the episode again.")
+        }
+        let result = try await transcribeFile(copy, language: language)
+        guard matchesPlayback(result.duration, original: duration) else {
+            throw AppFailure.message("The transcript length does not match the downloaded episode.")
+        }
+        AppLog.chapters.notice("Speech recovered from unexpected EOF using a temporary audio export")
+        return result
+    }
+
+    private static func transcribeFile(_ url: URL, language: String) async throws -> Result {
         let source = try AVAudioFile(forReading: url)
         let rate = source.processingFormat.sampleRate
         guard rate.isFinite, rate > 0, source.length > 0 else {
@@ -61,7 +111,7 @@ enum SpeechService {
             try Task.checkCancellation()
             let count = min(Int64(buffer.frameCapacity), end - input.framePosition)
             try input.read(into: buffer, frameCount: AVAudioFrameCount(count))
-            guard buffer.frameLength > 0 else { throw AppFailure.message("The downloaded audio ended unexpectedly.") }
+            guard buffer.frameLength > 0 else { throw NSError(domain: NSOSStatusErrorDomain, code: -39) }
             try output.write(from: buffer)
         }
     }
