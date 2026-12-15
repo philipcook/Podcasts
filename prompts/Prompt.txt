@@ -14,7 +14,9 @@ Start by scanning every line, from first to last, for websites (".com", ".co.uk"
 
 Evidence 49:37.920 website shopify.co.uk forward slash showname
 
-Every Evidence line must begin with the word Evidence. Write "Evidence none" if there are none. Then decide for each Evidence line whether it belongs to an advert or promotion, and if so trace it to its first and last lines as described below. A website or offer inside an ordinary conversation is not always an advert, but every one must be checked.
+Every Evidence line must begin with the word Evidence and copy the timestamp of the line where the cue appears. Write "Evidence none" if there are none. Then decide for each Evidence line whether it belongs to an advert or promotion, and if so trace it to its first and last lines as described below. A website or offer inside an ordinary conversation is not always an advert, but every one must be checked.
+
+An Evidence line is almost never where an advert starts. Websites and offers usually come near the end of a pitch, so the advert normally starts several lines, often a minute or more, earlier.
 
 Look for:
 - Commercial advertising and sponsorship messages.
@@ -129,6 +131,8 @@ Before returning the chapter list, check:
 - Has every Evidence line been either placed in an advert or promotion, or deliberately judged editorial?
 - Has every website, offer or promo code been traced back to where the hosts first turned to the product?
 - Is any advert or promotion longer than 3 minutes, or titled with a brand not named in its own lines? If so, correct its boundaries.
+- Does every advert start at the first line of the pitch rather than at its website or offer?
+- Is every chapter timestamp copied from the transcript line where that chapter starts, in increasing order?
 - Is every paid sponsor labelled "Advert", not "Promotion"?
 - Does each return line ("back to the podcast") start the next editorial chapter rather than end the advert?
 - Have unnecessary short editorial chapters been combined?
@@ -145,7 +149,7 @@ Promotion: Name
 Intro
 Outro
 
-Every timestamp must be copied exactly, including milliseconds, from the beginning of the corresponding transcript line.
+Every chapter timestamp must be copied exactly, including milliseconds, from the beginning of the transcript line where the chapter starts. Copy it from the transcript itself, not from your Evidence lines, and check that the line's words match the chapter. Each timestamp must be later than the one before it, with no duplicates.
 
 Never invent, round or estimate timestamps.
 
