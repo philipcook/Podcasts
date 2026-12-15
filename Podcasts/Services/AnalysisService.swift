@@ -114,6 +114,8 @@ struct TranscriptChunk: Sendable {
     var progress = ""
     var partition = ""
     var bookends = EpisodeBookends()
+    /// Episode whose analysis log records this chunk, when logging is on.
+    var logID: UUID? = nil
 }
 
 protocol AnalysisEngine: Sendable {
@@ -214,6 +216,7 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
                     }
                     episode.analysisState = "Generation failed"
                     episode.analysisError = error.localizedDescription
+                    AnalysisLog.append("FAILED: \(error.localizedDescription)", to: AnalysisLog.target(episode.id))
                     episode.pendingGeneration = false
                     store.persist()
                     store.report(error)
@@ -276,6 +279,23 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
         episode.analysisError = nil
         let retryingUnclassified = episode.completedChunks == chunks.count &&
             episode.workingChapters.contains { $0.unclassified == true }
+        let logID = AnalysisLog.target(episode.id)
+        if logID != nil {
+            let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+            func bookend(_ id: Int?) -> String {
+                id.flatMap { id in speech.first { $0.id == id } }.map(AnalysisLog.line) ?? "none"
+            }
+            AnalysisLog.append("""
+
+            ==== \(Date.now.ISO8601Format()) On-device chapter analysis
+            Episode: \(episode.title) (\(podcast.title))
+            Build \(build), \(ProcessInfo.processInfo.operatingSystemVersionString), \(ChapterAnalysisVersion.prefix.trimmingCharacters(in: .newlines))
+            Media \(mediaID), duration \(AnalysisLog.time(duration)), \(speech.count) segments in \(chunks.count) chunks
+            Resuming at chunk \(episode.completedChunks + 1)\(retryingUnclassified ? ", retrying unclassified sections" : "")
+            Intro candidate: \(bookend(bookends.intro))
+            Outro candidate: \(bookend(bookends.outro))
+            """, to: logID)
+        }
         if retryingUnclassified {
             // Snapshot the original spans so each is retried only once per explicit attempt.
             let spans = episode.workingChapters.filter { $0.unclassified == true }
@@ -288,7 +308,8 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
                     throw ChapterValidation.InvalidOutput.invalidBoundaries
                 }
                 let chunk = TranscriptChunk(body: Array(slice), context: Array(before) + Array(after),
-                                            progress: "Retrying section \(index + 1) of \(spans.count)", bookends: bookends)
+                                            progress: "Retrying section \(index + 1) of \(spans.count)", bookends: bookends,
+                                            logID: logID)
                 let result = try await generate(chunk, episode: episode, duration: duration, mediaID: mediaID, store: store)
                 episode.workingChapters.replaceSubrange(position...position, with: result)
                 try store.save()
@@ -298,6 +319,7 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
             try Task.checkCancellation()
             var chunk = chunks[index]
             chunk.bookends = bookends
+            chunk.logID = logID
             chunk.progress = "Generating chapters \(index + 1) of \(chunks.count)"
             let result = try await generate(chunk, episode: episode, duration: duration, mediaID: mediaID, store: store)
             episode.workingChapters += result
@@ -358,6 +380,13 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
         else { episode.analysisState = "Chapters ready" }
         episode.analysisError = warnings.isEmpty ? nil : warnings.joined(separator: " ")
         episode.pendingGeneration = false
+        if let logID = AnalysisLog.target(episode.id) {
+            AnalysisLog.append("""
+
+            PUBLISHED \(episode.analysisState)\(preservePrevious ? " (previous chapters kept)" : ""):
+            \(AnalysisLog.describe(chapters))\(warnings.isEmpty ? "" : "\nWarnings: " + warnings.joined(separator: " "))
+            """, to: logID)
+        }
         do { try store.save() }
         catch {
             episode.chapters = previousChapters

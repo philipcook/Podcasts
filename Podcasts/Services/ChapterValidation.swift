@@ -18,12 +18,14 @@ enum ChapterValidation {
         case noChapters
         case invalidBoundaries
         case incompleteCoverage
+        case overlongBreak
 
         var errorDescription: String? {
             switch self {
             case .noChapters: "The model returned no chapters."
             case .invalidBoundaries: "The model returned invalid or incomplete chapter boundaries. Generate again."
             case .incompleteCoverage: "The model omitted part of the transcript."
+            case .overlongBreak: "The model marked an advert or promotion longer than three minutes."
             }
         }
     }
@@ -68,9 +70,11 @@ enum ChapterValidation {
         let rightBody = Array(chunk.body.suffix(from: middle))
         return (
             TranscriptChunk(body: leftBody, context: Array(rightBody.prefix(2)),
-                            progress: chunk.progress, partition: chunk.partition + "L", bookends: chunk.bookends),
+                            progress: chunk.progress, partition: chunk.partition + "L", bookends: chunk.bookends,
+                            logID: chunk.logID),
             TranscriptChunk(body: rightBody, context: Array(leftBody.suffix(2)),
-                            progress: chunk.progress, partition: chunk.partition + "R", bookends: chunk.bookends)
+                            progress: chunk.progress, partition: chunk.partition + "R", bookends: chunk.bookends,
+                            logID: chunk.logID)
         )
     }
 
@@ -134,7 +138,7 @@ enum ChapterValidation {
                 continue
             }
             guard body[last].end - body[first].start <= maximumBreakDuration else {
-                throw InvalidOutput.invalidBoundaries
+                throw InvalidOutput.overlongBreak
             }
             var start = first
             for index in (first + 1)..<(last + 1) where body[index].start > body[index - 1].end {

@@ -194,6 +194,7 @@ or select the advert chapters in an existing episode.
 Generation checkpoints each completed chunk. If Apple Intelligence declines a span or returns invalid
 marker boundaries, the app tries smaller pieces, splitting up to twice. Unresolved speech is included
 by default and generation continues. The episode reports refusals and invalid boundaries separately.
+An advert or promotion range longer than three minutes is treated as an invalid boundary.
 **Retry Unclassified Sections** revisits the unresolved spans using the saved transcript. If no span
 can be classified, the app keeps existing useful chapters for the same download. Rate limits pause chapter generation and keep its checkpoint.
 Redownloading or streaming a different version does not inherit old skip timestamps.
@@ -359,3 +360,11 @@ Playback, Downloads, Chapters, UI) and `ChapterAnalysis`. Key state transitions 
 Stream them live with
 `log stream --predicate 'subsystem == "org.philipcook.Podcasts"'` for the simulator, or Console.app
 for a device.
+
+To investigate inaccurate chapters, turn on **Settings › Chapters › Diagnostics › Record Analysis Log**
+and generate or import chapters again. For each chunk the log records its segment range, advert cues,
+the model's raw marker ranges with their first and last transcript lines, and whether validation accepted
+them. Shortcut imports record the raw text returned by the shortcut and each imported chapter's boundary
+lines. Copy the log from the toolbar of the player's **Chapters** sheet; it also includes the current
+chapters and the fully timestamped transcript. Logs stay on the device, and turning the setting off
+deletes them.

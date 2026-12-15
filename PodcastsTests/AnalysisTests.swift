@@ -124,15 +124,21 @@ final class AnalysisPolicyTests: XCTestCase {
             TranscriptSegment(id: 2, start: 100, end: 181, text: "Discussion."),
         ]
         let advert = [MarkerRanges.Marker(first: 1, last: 2, kind: .advert)]
-        XCTAssertThrowsError(try ChapterValidation.classify(advert, body: long, duration: 200))
+        XCTAssertThrowsError(try ChapterValidation.classify(advert, body: long, duration: 200)) { error in
+            guard case .overlongBreak = error as? ChapterValidation.InvalidOutput else {
+                return XCTFail("Expected overlongBreak, got \(error)")
+            }
+        }
         let short = [MarkerRanges.Marker(first: 1, last: 1, kind: .promotion)]
         XCTAssertEqual(try ChapterValidation.classify(short, body: long, duration: 200).map(\.kind), [.promotion, .content])
     }
 
     func testRetrySplitPreservesBodyAndProvidesAdjacentContext() throws {
         let segments = body
-        let chunk = TranscriptChunk(body: segments, context: [])
+        let logID = UUID()
+        let chunk = TranscriptChunk(body: segments, context: [], logID: logID)
         let split = try XCTUnwrap(ChapterValidation.split(chunk))
+        XCTAssertEqual([split.left.logID, split.right.logID], [logID, logID])
         XCTAssertEqual(split.left.body.map(\.id) + split.right.body.map(\.id), segments.map(\.id))
         XCTAssertEqual(split.left.context.map(\.id), [3, 4])
         XCTAssertEqual(split.right.context.map(\.id), [1, 2])

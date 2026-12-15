@@ -265,6 +265,26 @@ struct ChaptersView: View {
         }
         .navigationTitle("Chapters")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if AnalysisLog.exists(for: episode.id) {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Copy Analysis Log", systemImage: "doc.text.magnifyingglass") {
+                        guard let log = AnalysisLog.contents(for: episode.id) else { return }
+                        UIPasteboard.general.string = """
+                        \(log)
+
+                        ==== Current chapters
+                        \(AnalysisLog.describe(episode.chapters))
+
+                        ==== Transcript
+                        \(ShortcutChapters.transcriptText(episode.savedTranscript))
+                        """
+                        AppLog.chapters.notice("Copied analysis log: \(episode.id.uuidString, privacy: .public)")
+                    }
+                    .labelStyle(.iconOnly)
+                }
+            }
+        }
     }
 }
 

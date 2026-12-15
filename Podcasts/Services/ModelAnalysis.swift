@@ -142,15 +142,46 @@ enum ModelAnalysis {
         segment that is not about it. An advert or promotion rarely lasts more than two minutes. \
         A "return" cue and a teaser for this episode are editorial.
         """
-        let result = try await request(MarkerRanges.self, instructions: rules, input: markerInput(chunk), chunk: chunk)
+        let label = "\(chunk.progress)\(chunk.partition.isEmpty ? "" : " part \(chunk.partition)")"
+        if chunk.logID != nil, let first = chunk.body.first, let last = chunk.body.last {
+            AnalysisLog.append("""
+
+            -- \(label): BODY [\(first.id)–\(last.id)] \(AnalysisLog.time(first.start))–\(AnalysisLog.time(last.end))
+            CUES: \(cues(chunk.body).replacingOccurrences(of: "\n", with: "; "))
+            """, to: chunk.logID)
+        }
+        let result: MarkerRanges
         do {
-            return try ChapterValidation.classify(result.markers, body: chunk.body, duration: duration, bookends: chunk.bookends)
+            result = try await request(MarkerRanges.self, instructions: rules, input: markerInput(chunk), chunk: chunk)
         } catch {
+            AnalysisLog.append("REQUEST FAILED: \(Failure(error)?.rawValue ?? error.localizedDescription)", to: chunk.logID)
+            throw error
+        }
+        if chunk.logID != nil { AnalysisLog.append(describe(result.markers, in: chunk.body), to: chunk.logID) }
+        do {
+            let chapters = try ChapterValidation.classify(result.markers, body: chunk.body, duration: duration, bookends: chunk.bookends)
+            if chunk.logID != nil { AnalysisLog.append("ACCEPTED:\n\(AnalysisLog.describe(chapters))", to: chunk.logID) }
+            return chapters
+        } catch {
+            AnalysisLog.append("REJECTED: \(error.localizedDescription)", to: chunk.logID)
             let proposed = result.markers.map { "\($0.kind.rawValue)[\($0.first),\($0.last)]" }.joined(separator: " ")
             let ids = chunk.body.map { String($0.id) }.joined(separator: ",")
             log.error("Invalid marker output \(chunk.progress, privacy: .public) \(chunk.partition, privacy: .public): BODY [\(ids, privacy: .public)], proposals \(proposed, privacy: .public)")
             throw error
         }
+    }
+
+    private static func describe(_ markers: [MarkerRanges.Marker], in body: [TranscriptSegment]) -> String {
+        guard !markers.isEmpty else { return "MODEL: no markers" }
+        return "MODEL:\n" + markers.map { marker in
+            let first = body.first { $0.id == marker.first }
+            let last = body.first { $0.id == marker.last }
+            let span = first.flatMap { f in last.map { "\(AnalysisLog.time(f.start))–\(AnalysisLog.time($0.end)), \(Int(($0.end - f.start).rounded()))s" } }
+            var text = "  \(marker.kind.rawValue) [\(marker.first)–\(marker.last)] \(span ?? "unknown IDs")"
+            if let first { text += "\n    from \(AnalysisLog.line(first))" }
+            if let last, last.id != first?.id { text += "\n    to   \(AnalysisLog.line(last))" }
+            return text
+        }.joined(separator: "\n")
     }
 
     static func markerInput(_ chunk: TranscriptChunk) -> String {

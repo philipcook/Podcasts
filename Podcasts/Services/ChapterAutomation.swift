@@ -481,8 +481,28 @@ extension AppStore {
               !episode.savedTranscript.isEmpty else {
             throw AppFailure.message("\(episode.title) has no transcript for its current download. Run Get Transcript first.")
         }
-        let imported = try ShortcutChapters.chapters(from: text, transcript: episode.savedTranscript,
+        let logID = AnalysisLog.target(episode.id)
+        if logID != nil {
+            AnalysisLog.append("""
+
+            ==== \(Date.now.ISO8601Format()) Shortcut chapter import
+            Episode: \(episode.title)
+            Media \(mediaID), duration \(episode.duration.map(AnalysisLog.time) ?? "unknown"), \(episode.savedTranscript.count) segments
+            RAW SHORTCUT OUTPUT:
+            \(text)
+            """, to: logID)
+        }
+        let imported: [Chapter]
+        do {
+            imported = try ShortcutChapters.chapters(from: text, transcript: episode.savedTranscript,
                                                      duration: episode.duration)
+        } catch {
+            AnalysisLog.append("REJECTED: \(error.localizedDescription)", to: logID)
+            throw error
+        }
+        if logID != nil {
+            AnalysisLog.append("IMPORTED:\n" + AnalysisLog.describe(imported, transcript: episode.savedTranscript), to: logID)
+        }
         let chapters = applyingChapterDefaults(to: imported, podcastID: episode.podcastID)
         analysis.cancel(episode.id)
         let job = shortcutChapterJobs.first(where: {

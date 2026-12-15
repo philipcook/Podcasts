@@ -3,6 +3,7 @@ import SwiftUI
 struct ChapterSettings: View {
     @Environment(AppStore.self) private var store
     @AppStorage(ChapterAutomation.settingKey) private var shortcutChapters = false
+    @AppStorage(AnalysisLog.settingKey) private var recordAnalysisLog = false
 
     var body: some View {
         @Bindable var store = store
@@ -53,6 +54,17 @@ struct ChapterSettings: View {
                 Text("Turn on a chapter type to play it by default when chapters are generated or imported. This does not change saved selections.")
             }
             Section("Processing") { ChapterQueueLink() }
+            Section {
+                Toggle("Record Analysis Log", isOn: $recordAnalysisLog)
+                    .onChange(of: recordAnalysisLog) { _, enabled in
+                        AppLog.chapters.notice("Analysis log \(enabled ? "enabled" : "disabled", privacy: .public)")
+                        if !enabled { AnalysisLog.removeAll() }
+                    }
+            } header: {
+                Text("Diagnostics")
+            } footer: {
+                Text("Records what the model was shown and returned for each episode, and the raw output of Shortcut imports. Copy it from the Chapters screen to investigate inaccurate chapters. Logs include transcript excerpts and stay on this iPhone. Turning this off deletes them.")
+            }
         }
         .navigationTitle("Chapters")
     }
