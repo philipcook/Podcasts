@@ -507,6 +507,26 @@ private actor RefreshLoader {
         XCTAssertNil(EpisodeRules.chapterSkip(at: 60, chapters: chapters, bypassIDs: []))
     }
 
+    func testImportedBreakWithSmallPrintIsConfirmedWithoutBrandName() throws {
+        let transcript = [
+            TranscriptSegment(id: 0, start: 0, end: 12, text: "Find your little wonderland with a Christmas dinner."),
+            TranscriptSegment(id: 1, start: 12, end: 20, text: "Liddle, 18 plus GB only, subject to availability."),
+            TranscriptSegment(id: 2, start: 20, end: 60, text: "Welcome to the podcast."),
+            TranscriptSegment(id: 3, start: 60, end: 80, text: "From bad weather to tight bends."),
+            TranscriptSegment(id: 4, start: 80, end: 90, text: "Estimate your jackpot, rules apply 18 plus."),
+            TranscriptSegment(id: 5, start: 90, end: 120, text: "Lidl was mentioned on the show.")
+        ]
+        let text = """
+        00:00 Advert: Lidl
+        00:20 Topic
+        01:00 Advert: National Lottery
+        01:30 Advert: Starbucks
+        """
+        let (chapters, demoted, _) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript, duration: 120)
+        XCTAssertEqual(chapters.map(\.kind), [.advert, .content, .advert, .content])
+        XCTAssertEqual(demoted.count, 1)
+    }
+
     func testImportCorrectsEvidenceReturnLinesAndIntroPieces() throws {
         let lines = ["BJ's gifting event.", "Visit bjs.com.", "A lorry wafted onto the line.", "Welcome back.",
                      "Today, looking rich.", "Before that, buy our hoodie.", "Anyway, should we get straight into it?",

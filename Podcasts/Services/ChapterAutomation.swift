@@ -286,9 +286,16 @@ enum ShortcutChapters {
 
     private static let brandStopWords: Set = ["the", "and", "for", "with", "from", "podcast", "show"]
 
+    /// Speech recognition garbles brand names and models sometimes name a parent brand, so advert small print also
+    /// confirms a break. Editorial speech rarely contains it.
+    static func hasSmallPrint(_ text: String) -> Bool {
+        let pattern = #"\b18\s*(\+|plus)|\bover\s+18s?\b|\bsubject\s+to\s+availability\b|\bwhile\s+stocks?\s+last\b|\b(full\s+)?terms\s+(online|apply)\b|\bt'?s\s+(and|&)\s+c'?s\b|\brules\s+apply\b|\bgamble\s+responsibly\b"#
+        return text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     /// Language models sometimes invent timestamps or stretch an advert over editorial speech, which would then be
-    /// skipped. An imported advert or promotion must start at a transcript line, name its brand or programme within
-    /// its own lines and last no longer than any plausible break.
+    /// skipped. An imported advert or promotion must start at a transcript line, name its brand or programme or
+    /// contain advert small print within its own lines, and last no longer than any plausible break.
     static func demoteUnsupportedBreaks(_ chapters: inout [Chapter], transcript: [TranscriptSegment]) -> [String] {
         var reasons: [String] = []
         for i in chapters.indices where chapters[i].kind == .advert || chapters[i].kind == .promotion {
@@ -303,8 +310,9 @@ enum ShortcutChapters {
                 .filter { $0.count >= 3 && !brandStopWords.contains($0) }
             var problems: [String] = []
             if !startsAtLine { problems.append("start is not a transcript line") }
-            if !brandWords.isEmpty && !brandWords.contains(where: spoken.contains) {
-                problems.append("\"\(chapter.title)\" is not named in its lines")
+            if !brandWords.isEmpty && !brandWords.contains(where: spoken.contains)
+                && !inside.contains(where: { hasSmallPrint($0.text) }) {
+                problems.append("\"\(chapter.title)\" is not named in its lines and they have no small print")
             }
             if chapter.end - chapter.start > ChapterValidation.maximumBreakDuration {
                 problems.append("longer than three minutes")

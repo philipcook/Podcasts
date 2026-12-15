@@ -258,7 +258,8 @@ The app also provides two chapter Shortcuts actions:
   chapter list has nothing between its first line and the line after it. A final return line such as "So back to the
   podcast" moves from a break to the following chapter, and an editorial piece under 20 seconds between a break or the
   episode edge and the Intro or Outro joins it. These adjustments appear in the analysis log. An advert or promotion that does not start at a transcript line, whose brand or programme is not
-  said within it, or that lasts more than three minutes is kept playable as **Unconfirmed advert** or
+  said within it and whose lines have no advert small print (such as "18 plus", "subject to availability" or "terms
+  apply"), or that lasts more than three minutes is kept playable as **Unconfirmed advert** or
   **Unconfirmed promotion**. Import requires a transcript from the current download.
 
 For **Get Transcript**, an empty Episode URL uses Now Playing. For manual workflows pass the returned **Chapter Request URL** into **Import Chapters**. Notification-driven workflows can pass the original notification URL to both actions. Suggested Shortcut:
