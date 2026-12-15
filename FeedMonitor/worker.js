@@ -111,7 +111,8 @@ async function register(request, env) {
   const db = env.DB;
   const path = new URL(request.url).pathname;
   const wantsUsage = path === "/usage" && request.method === "GET";
-  if (!wantsUsage && (path !== "/device" || !["GET", "PUT", "DELETE"].includes(request.method)))
+  const wantsChanges = path === "/changes" && request.method === "GET";
+  if (!wantsUsage && !wantsChanges && (path !== "/device" || !["GET", "PUT", "DELETE"].includes(request.method)))
     return response(404);
   const code = request.headers.get("authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
   if (!code) return response(401);
@@ -120,6 +121,15 @@ async function register(request, env) {
     .bind(now(), id).first();
   if (!device) return response(401);
   if (wantsUsage) return usage(env);
+  if (wantsChanges) {
+    if (!device.current) return response(409);
+    // APNs can collapse wakeups. Return the latest change per subscribed feed
+    // without exposing URLs or requiring an acknowledgement before import.
+    const changes = await db.prepare(`SELECT c.show, c.changed FROM subscriptions s
+      JOIN feed_changes c ON c.show=s.show WHERE s.device=? AND c.changed>=?`)
+      .bind(id,now()-86400).all();
+    return Response.json(changes.results,{headers:{"Cache-Control":"no-store"}});
+  }
   if (request.method === "GET")
     return new Response(null,{headers:{"Cache-Control":"no-store","Podium-Patreon":hasKey(env) ? "1" : "0"}});
   if (request.method === "DELETE") {
@@ -319,6 +329,8 @@ async function refresh(env,feed,time) {
       JSON.stringify(rss.ids),personal ? null : rss.headers.get("etag"),
       personal ? null : rss.headers.get("last-modified"),feed.show)];
   if (old.size && rss.ids.some(id => !old.has(id))) {
+    writes.push(db.prepare(`INSERT INTO feed_changes(show,changed) VALUES(?,?)
+      ON CONFLICT(show) DO UPDATE SET changed=max(changed,excluded.changed)`).bind(feed.show,time));
     writes.push(db.prepare("UPDATE devices SET pending=? WHERE id IN (SELECT device FROM subscriptions WHERE show=?)")
       .bind(time,feed.show));
   }
@@ -339,7 +351,14 @@ async function jwt(env) {
   return cached.value;
 }
 
-async function push(env, device, time) {
+async function push(env, device) {
+  // Claim delivery before contacting Apple. Overlapping cron runs and a newer
+  // pending change must both respect the same per-device cooldown.
+  const time = now();
+  const claim = await env.DB.prepare(`UPDATE devices SET retry=?
+    WHERE id=? AND token=? AND pending=? AND retry<=?`)
+    .bind(time+900,device.id,device.token,device.pending,time).run();
+  if (!claim.meta.changes) return;
   const host = env.APNS_ENV === "production" ? "api.push.apple.com" : "api.sandbox.push.apple.com";
   const res = await fetch("https://"+host+"/3/device/"+device.token, {
     method:"POST", redirect:"manual",signal:AbortSignal.timeout(10000),
@@ -349,9 +368,10 @@ async function push(env, device, time) {
     body:JSON.stringify({aps:{"content-available":1},podium:"feeds"})
   });
   if (res.status === 410) return clear(env.DB,device.id,device.token);
-  if (!res.ok) console.warn("Push failed",res.status);
-  await env.DB.prepare("UPDATE devices SET pending=?,retry=? WHERE id=? AND pending=? AND token=?")
-    .bind(res.ok ? 0 : device.pending,time+(res.ok ? 3600 : 900),device.id,device.pending,device.token).run();
+  if (!res.ok) return console.warn("Push failed",res.status);
+  await env.DB.prepare(`UPDATE devices SET pending=CASE WHEN pending=? THEN 0 ELSE pending END,
+    retry=? WHERE id=? AND token=?`)
+    .bind(device.pending,time+1800,device.id,device.token).run();
 }
 
 export default {
@@ -370,7 +390,7 @@ export default {
     const devices = await db.prepare("SELECT * FROM devices WHERE pending>0 AND retry<=? ORDER BY pending LIMIT 8")
       .bind(time).all();
     for (const device of devices.results) {
-      try { await push(env,device,time); } catch { console.warn("Push unavailable"); }
+      try { await push(env,device); } catch { console.warn("Push unavailable"); }
     }
   }
 };

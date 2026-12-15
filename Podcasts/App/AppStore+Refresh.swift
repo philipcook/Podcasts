@@ -62,6 +62,10 @@ extension AppStore {
         }
     }
     func refresh(manual: Bool = false) {
+        if refreshingPush {
+            refreshDeferred = true
+            return
+        }
         _ = beginRefresh(now: .now, manual: manual, loadFeed: nil)
     }
     func refreshArtwork(for podcast: Podcast) async throws {
@@ -93,6 +97,7 @@ extension AppStore {
     }
     func refreshFeeds(now: Date = .now, manual: Bool = false,
                       loadFeed: (@Sendable (String) async throws -> PodcastFeed)? = nil) async {
+        while refreshingPush, let task = refreshTask { await task.value }
         guard !Task.isCancelled, let task = beginRefresh(now: now, manual: manual, loadFeed: loadFeed) else { return }
         await withTaskCancellationHandler {
             await task.value
@@ -106,7 +111,30 @@ extension AppStore {
             else { refreshMessage = String(localized: "Feeds are up to date.") }
         }
     }
-    private func beginRefresh(now: Date, manual: Bool,
+    func refreshFromPush() async throws {
+        // Never let an untrusted notification select URLs or request a full refresh.
+        guard !Task.isCancelled, networkAvailable != false, feedMonitor.enabled else { return }
+        let changes = try await feedMonitor.changedFeeds()
+        await refreshChangedFeeds(changes)
+    }
+
+    func refreshChangedFeeds(_ changes: [UUID: Int],
+                             loadFeed: (@Sendable (String) async throws -> PodcastFeed)? = nil) async {
+        while let task = refreshTask { await task.value }
+        guard !Task.isCancelled, !deferNetworkWork, feedMonitor.enabled || loadFeed != nil else { return }
+        var pending: [UUID: Int] = [:]
+        for podcast in podcasts {
+            guard let stamp = changes[podcast.id],
+                  stamp > defaults.integer(forKey: "feed.lastPush." + podcast.id.uuidString),
+                  loadFeed != nil || !feedMonitor.localOnly(podcast) else { continue }
+            pending[podcast.id] = stamp
+        }
+        guard !pending.isEmpty else { return }
+        let task = beginRefresh(now: .now, manual: false, changes: pending, loadFeed: loadFeed)
+        await task?.value
+    }
+
+    private func beginRefresh(now: Date, manual: Bool, changes: [UUID: Int]? = nil,
                               loadFeed: (@Sendable (String) async throws -> PodcastFeed)?) -> Task<Void, Never>? {
         if let refreshTask { return refreshTask }
         guard !podcasts.isEmpty else { return nil }
@@ -115,23 +143,29 @@ extension AppStore {
             if manual { refreshMessage = String(localized: "Feed refresh is waiting for a connection.") }
             return nil
         }
-        refreshDeferred = false
-        if let nextRefreshDate, now < nextRefreshDate {
+        if changes == nil { refreshDeferred = false }
+        if changes == nil, let nextRefreshDate, now < nextRefreshDate {
             if manual { refreshMessage = String(localized: "Feeds have already been checked this hour.") }
             AppLog.feeds.notice("Refresh skipped; next allowed \(self.nextRefreshDate?.formatted(.iso8601) ?? "never", privacy: .public)")
             return nil
         }
-        AppLog.feeds.notice("\(manual ? "Manual refresh" : "Refresh") started for \(self.podcasts.count) podcasts")
+        refreshingPush = changes != nil
+        if let changes {
+            AppLog.feeds.notice("Push refresh started for \(changes.count) podcasts")
+        } else {
+            AppLog.feeds.notice("\(manual ? "Manual refresh" : "Refresh") started for \(self.podcasts.count) podcasts")
+        }
         refreshMessage = nil
         failedFeedCount = 0
         refreshing = true
         let task = Task(priority: .utility) {
             defer {
                 refreshing = false
+                refreshingPush = false
                 refreshTask = nil
-                if refreshDeferred && networkAvailable == true { refresh() }
+                if refreshDeferred && !deferNetworkWork { refresh() }
             }
-            await performRefresh(now: now, loadFeed: loadFeed)
+            await performRefresh(now: now, changes: changes, loadFeed: loadFeed)
         }
         refreshTask = task
         return task
@@ -151,18 +185,18 @@ extension AppStore {
         }
     }
     private func apply(_ result: Result<PodcastFeed?, Error>, to podcast: Podcast,
-                       index: inout [String: Episode]) async {
+                       index: inout [String: Episode]) async -> Bool {
         if case .failure(let error) = result {
             if !Task.isCancelled {
                 failedFeedCount += 1
                 AppLog.feeds.notice("Feed request failed: \((error as NSError).code, privacy: .public)")
             }
-            return
+            return false
         }
         do {
             guard let feed = try result.get() else {
                 AppLog.feeds.notice("Feed unchanged: \(podcast.id.uuidString, privacy: .public)")
-                return
+                return true
             }
             AppLog.feeds.notice("Feed loaded: \(podcast.id.uuidString, privacy: .public), \(feed.episodes.count) items")
             updatePodcast(feed, podcast: podcast)
@@ -191,7 +225,7 @@ extension AppStore {
                     // Stop merging if the podcast was unsubscribed during the suspension.
                     guard podcasts.contains(where: { $0 === podcast }) else {
                         AppLog.feeds.notice("Feed merge stopped after unsubscribe: \(podcastID.uuidString, privacy: .public)")
-                        return
+                        return false
                     }
                 }
             }
@@ -203,14 +237,17 @@ extension AppStore {
                 listeningStats.recordAutoArchived(filteredCount)
             }
             defaults.set(feed.validators, forKey: "feed.validators." + podcast.id.uuidString)
+            return true
         } catch {
             AppLog.feeds.error("Feed failed: \(podcast.id.uuidString, privacy: .public): \((error as NSError).code, privacy: .public)")
             if !Task.isCancelled { report(AppFailure.message("\(podcast.displayTitle): \(error.localizedDescription)")) }
+            return false
         }
     }
-    private func performRefresh(now: Date, loadFeed: (@Sendable (String) async throws -> PodcastFeed)?) async {
+    private func performRefresh(now: Date, changes: [UUID: Int]?, loadFeed: (@Sendable (String) async throws -> PodcastFeed)?) async {
         var index: [String: Episode] = [:]
         for (offset, episode) in episodes.enumerated() {
+            if changes != nil && changes?[episode.podcastID] == nil { continue }
             index[episode.identity] = episode
             if offset.isMultiple(of: 100) {
                 do { try await Task.sleep(for: .milliseconds(1)) }
@@ -218,10 +255,11 @@ extension AppStore {
                 catch { report(error); return }
             }
         }
-        let ordered = podcasts.sorted { $0.id.uuidString < $1.id.uuidString }
+        let targets = changes.map { pending in podcasts.filter { pending[$0.id] != nil } } ?? podcasts
+        let ordered = targets.sorted { $0.id.uuidString < $1.id.uuidString }
         guard !ordered.isEmpty, !Task.isCancelled, !deferNetworkWork else { return }
         // Charge the hourly allowance only once network work is about to start.
-        defaults.set(now, forKey: Self.refreshAttemptKey)
+        if changes == nil { defaults.set(now, forKey: Self.refreshAttemptKey) }
         let cursorKey = "library.nextRefreshPodcast"
         let start = ordered.firstIndex { $0.id.uuidString == defaults.string(forKey: cursorKey) } ?? 0
         let jobs = (ordered[start...] + ordered[..<start]).map {
@@ -240,19 +278,21 @@ extension AppStore {
             while submitted < min(3, jobs.count) {
                 let job = jobs[submitted]
                 submitted += 1
-                defaults.set(jobs[submitted % jobs.count].podcastID.uuidString, forKey: cursorKey)
+                if changes == nil { defaults.set(jobs[submitted % jobs.count].podcastID.uuidString, forKey: cursorKey) }
                 group.addTask { await Self.load(job, using: fetch) }
             }
             while let (job, result) = await group.next() {
                 guard !Task.isCancelled else { group.cancelAll(); return }
                 // Skip podcasts unsubscribed or changed while their feed was loading.
                 if let podcast = podcasts.first(where: { $0.id == job.podcastID }), podcast.feedURL == job.feedURL {
-                    await apply(result, to: podcast, index: &index)
+                    if await apply(result, to: podcast, index: &index), let stamp = changes?[job.podcastID] {
+                        defaults.set(stamp, forKey: "feed.lastPush." + job.podcastID.uuidString)
+                    }
                 }
                 guard submitted < jobs.count, !Task.isCancelled else { continue }
                 let next = jobs[submitted]
                 submitted += 1
-                defaults.set(jobs[submitted % jobs.count].podcastID.uuidString, forKey: cursorKey)
+                if changes == nil { defaults.set(jobs[submitted % jobs.count].podcastID.uuidString, forKey: cursorKey) }
                 group.addTask { await Self.load(next, using: fetch) }
             }
         }

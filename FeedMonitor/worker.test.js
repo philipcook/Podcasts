@@ -104,6 +104,9 @@ test("pair, baseline, coalesce new items, remove and prune", async t => {
   assert.equal((await request("PUT",["https://example.org"])).status,400);
   assert.equal((await request("PUT",[],code,["https://example.org/rss?secret=1"])).status,400);
   assert.equal((await request("PUT",[123],code,[],false)).status,409);
+  const changes = () => worker.fetch(new Request("https://example.org/changes", {
+    headers:{authorization:"Bearer "+code}
+  }),env);
   const registration = await request("PUT",[123],code,["https://example.org/rss"]);
   assert.deepEqual(await registration.json(),{pollMinutes:60,states:["waiting","waiting"]});
   const lease = sql.prepare("SELECT token,expires FROM devices").get();
@@ -125,7 +128,9 @@ test("pair, baseline, coalesce new items, remove and prune", async t => {
   };
   await tick();
   assert.equal(pushes.length,0);
+  assert.deepEqual(await (await changes()).json(),[]);
   assert.deepEqual(await (await request("PUT",[123],code,[])).json(),{pollMinutes:60,states:["active"]});
+  const beforePush = Math.floor(Date.now()/1000);
   ids.unshift("new","second");
   await tick();
   assert.equal(pushes.length,1);
@@ -134,7 +139,21 @@ test("pair, baseline, coalesce new items, remove and prune", async t => {
   assert.deepEqual(JSON.parse(pushes[0].opts.body),{aps:{"content-available":1},podium:"feeds"});
   await tick();
   assert.equal(sql.prepare("SELECT pending FROM devices").get().pending,0);
+  const [change] = await (await changes()).json();
+  assert.equal(change.show,123);
+  const retry = sql.prepare("SELECT retry FROM devices").get().retry;
+  assert.ok(retry >= beforePush+1800 && retry <= Math.floor(Date.now()/1000)+1800);
+  ids.unshift("during cooldown");
+  await tick();
+  assert.equal(pushes.length,1);
+  assert.ok(sql.prepare("SELECT pending FROM devices").get().pending);
+  sql.exec("UPDATE devices SET retry=0");
+  await tick();
+  assert.equal(pushes.length,2);
+  await request("PUT",[],code,[]);
+  assert.deepEqual(await (await changes()).json(),[]);
   assert.equal((await request("DELETE")).status,204);
+  assert.equal((await changes()).status,409);
   await tick();
   assert.equal(sql.prepare("SELECT token FROM devices").get().token,null);
   assert.equal(sql.prepare("SELECT count(*) AS n FROM feeds").get().n,0);

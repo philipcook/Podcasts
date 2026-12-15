@@ -314,9 +314,9 @@ enum EpisodeAlert {
         let asOf: Date
     }
 
-    func cloudflareUsage() async throws -> CloudflareUsage {
+    private func workerData(_ path: String) async throws -> Data {
         guard enabled, let pairing else { throw URLError(.cancelled) }
-        let url = pairing.endpoint.deletingLastPathComponent().appendingPathComponent("usage")
+        let url = pairing.endpoint.deletingLastPathComponent().appendingPathComponent(path)
         var request = URLRequest(url: url, timeoutInterval: 12)
         request.setValue("Bearer " + pairing.code, forHTTPHeaderField: "Authorization")
         let session = URLSession(configuration: .ephemeral)
@@ -324,6 +324,37 @@ enum EpisodeAlert {
         let (data, response) = try await session.data(for: request, delegate: MonitorTransport())
         guard enabled, self.pairing?.code == pairing.code, self.pairing?.endpoint == pairing.endpoint,
               (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return data
+    }
+
+    // Match the Worker's numeric keys without storing any personal RSS URLs.
+    static func workerID(_ source: String, device: String) -> Int {
+        if let catalog = Int(source) { return catalog }
+        let personal = FeedService.patreonMonitoringFeed(source)
+        let input = personal ? device + ":" + source : source
+        // The Worker uses 13 hex digits for public links, 12 for private links.
+        let digest = SHA256.hash(data: Data(input.utf8))
+        let hash: Int = digest.prefix(7).reduce(0) { ($0 << 8) | Int($1) }
+        return personal ? -(1 << 52) - 1 - (hash >> 8) : -1 - (hash >> 4)
+    }
+
+    func changedFeeds() async throws -> [UUID: Int] {
+        struct Change: Decodable { let show: Int; let changed: Int }
+        let data = try await workerData("changes")
+        guard let pairing, enabled else { throw URLError(.cancelled) }
+        let changes = try JSONDecoder().decode([Change].self, from: data)
+        let latest = Dictionary(changes.map { ($0.show, $0.changed) }, uniquingKeysWith: max)
+        let device = SHA256.hash(data: Data(pairing.code.utf8)).map { String(format: "%02x", $0) }.joined()
+        var result: [UUID: Int] = [:]
+        for podcast in podcasts {
+            guard let value = source(podcast) else { continue }
+            result[podcast.id] = latest[Self.workerID(value, device: device)]
+        }
+        return result
+    }
+
+    func cloudflareUsage() async throws -> CloudflareUsage {
+        let data = try await workerData("usage")
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let usage = try decoder.decode(CloudflareUsage.self, from: data)

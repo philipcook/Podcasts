@@ -119,7 +119,15 @@ import UserNotifications
             completionHandler(.failed)
         }
         Task { @MainActor in
-            await store.refreshFeeds()
+            do {
+                try await store.refreshFromPush()
+            } catch {
+                AppLog.feeds.notice("Could not retrieve changed feeds for push")
+                guard !finished else { return }
+                finished = true
+                completionHandler(.failed)
+                return
+            }
             BackgroundWork.schedule()
             guard !finished else { return }
             finished = true

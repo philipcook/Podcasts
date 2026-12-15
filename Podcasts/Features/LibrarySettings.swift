@@ -530,7 +530,7 @@ private struct FeedMonitoringSettings: View {
                 } header: {
                     Text("Cloudflare Feed Checks")
                 } footer: {
-                    Text("More frequent checks use more D1 writes. The Worker checks up to six feeds per minute. Your iPhone still refreshes at most once an hour, so alerts may be delayed.")
+                    Text("More frequent checks use more D1 writes. The Worker checks up to six feeds per minute. Silent pushes can refresh changed shows up to twice an hour. Routine refreshes remain hourly. iOS may delay delivery.")
                 }
                 Section("Coverage") {
                     let total = store.podcasts.count

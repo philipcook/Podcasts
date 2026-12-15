@@ -123,6 +123,7 @@ enum EpisodeList: String {
     }
     @ObservationIgnored var shortcutDispatchAttempts: [UUID: UUID] = [:]
     @ObservationIgnored let logger = AppLog.library
+    @ObservationIgnored var refreshingPush = false
     @ObservationIgnored var refreshTask: Task<Void, Never>?
     @ObservationIgnored var maintenanceTask: Task<Void, Never>?
     @ObservationIgnored var accentArtworkTask: Task<Void, Never>?
