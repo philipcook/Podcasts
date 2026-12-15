@@ -27,8 +27,10 @@ Look for:
 - Recommendations or trailers for other podcasts, programmes or publications.
 - Presenters introducing themselves and describing another show.
 - Invitations to listen, watch, subscribe, download, buy, donate or visit a website.
-- Promotional messages for the publisher's own products, services, events or subscriptions.
+- Promotional messages for the publisher's own products, services, events or subscriptions, including hosts plugging the show's own merchandise.
 - Sudden unrelated subjects or voices that interrupt the main programme before it resumes.
+
+Hosts mentioning personal belongings they are selling, such as their own cars, is editorial conversation, not a Promotion.
 
 Promotions do not need to mention sponsorship, payment or a brand. A trailer for another podcast is always a Promotion, even when produced by the same publisher.
 
@@ -150,6 +152,7 @@ Before returning the chapter list, check:
 - Does every advert and promotion begin at its first line, including any opening question or extract?
 - Does editorial content resume at the correct timestamp after each break?
 - Has every Evidence line been either placed in an advert or promotion, or deliberately judged editorial?
+- Does every Evidence line labelled Advert or Promotion have a matching chapter starting at its starts time, followed by a chapter at the line after its ends time?
 - Has every website, offer or promo code been traced back to where the hosts first turned to the product?
 - Is any advert or promotion longer than 3 minutes, or titled with a brand not named in its own lines? If so, correct its boundaries.
 - Does the chapter after each advert start at the line after its Evidence ends time, so the advert keeps its last line?
