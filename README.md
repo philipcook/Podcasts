@@ -154,8 +154,9 @@ HTTP URL through the subscribe route. Avoid publishing links containing private 
 - Settings › Notifications selects shows for new episode alerts. Individual Podcast Settings
   use the same switch. All shows start selected. Feed Monitoring and New Episode Alerts
   must be enabled for delivery. Muting a show leaves feed refresh and chapter automation alone.
-  Standard iOS alerts show the podcast and episode titles with plain-text show notes.
-  Expand an alert to Download or Archive, or tap it to open the episode details in Inbox.
+  Episode banners show the podcast and episode titles with a cover when available.
+  Expand for duration, a show notes preview and Download, Play Now, Play Next, Play Last
+  and Archive actions. Tap the banner to open episode details in Inbox.
 - OPML import is additive and idempotent: it adds missing feeds, skips duplicates, and leaves
   existing subscriptions unchanged.
 

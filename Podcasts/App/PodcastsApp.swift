@@ -141,24 +141,20 @@ import UserNotifications
         let episodeID = EpisodeAlert.episodeID(from: identifier)
         await MainActor.run {
             guard let store = Self.store else { return }
-            switch action {
-            case UNNotificationDefaultActionIdentifier:
+            if action == UNNotificationDefaultActionIdentifier {
                 store.openEpisodeAlert(identifier)
-            case EpisodeAlert.downloadActionIdentifier:
-                guard let episodeID, let episode = store.episode(withID: episodeID) else {
-                    AppLog.feeds.notice("Download action ignored for an episode no longer in the library")
-                    return
-                }
-                store.download(episode)
-            case EpisodeAlert.archiveActionIdentifier:
-                guard let episodeID, let episode = store.episode(withID: episodeID) else {
-                    AppLog.feeds.notice("Archive action ignored for an episode no longer in the library")
-                    return
-                }
-                store.archive(episode)
-            default:
-                break
+                return
             }
+            guard let episodeID, let episode = store.episode(withID: episodeID) else { return }
+            switch action {
+            case EpisodeAlert.downloadActionIdentifier: store.download(episode)
+            case EpisodeAlert.playActionIdentifier: store.play(episode)
+            case EpisodeAlert.nextActionIdentifier: store.enqueue(episode, first: true)
+            case EpisodeAlert.lastActionIdentifier: store.enqueue(episode, first: false)
+            case EpisodeAlert.archiveActionIdentifier: store.archive(episode)
+            default: return
+            }
+            AppLog.feeds.notice("Handled episode alert action: \(action, privacy: .public)")
         }
     }
 

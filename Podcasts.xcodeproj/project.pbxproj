@@ -10,6 +10,7 @@
 		A00000000000000000000070 /* PodcastsWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A0000000000000000000000A /* PodcastsWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B00000000000000000000006 /* PodiumWatch.app */ = {isa = PBXBuildFile; fileRef = B00000000000000000000001; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B00000000000000000000106 /* PodiumWatchWidget.appex */ = {isa = PBXBuildFile; fileRef = B00000000000000000000101; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C00000000000000000000001 /* PodcastsNotification.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C00000000000000000000005; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -29,6 +30,7 @@
 		};
 		B00000000000000000000005 = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = B00000000000000000000000; remoteInfo = PodiumWatch; };
 		B00000000000000000000105 = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = B00000000000000000000100; remoteInfo = PodiumWatchWidget; };
+		C00000000000000000000003 = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = C00000000000000000000007; remoteInfo = PodcastsNotification; };
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -39,6 +41,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				A00000000000000000000070 /* PodcastsWidgetExtension.appex in Embed Foundation Extensions */,
+				C00000000000000000000001 /* PodcastsNotification.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -54,6 +57,7 @@
 		A0000000000000000000000A /* PodcastsWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PodcastsWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B00000000000000000000001 /* PodiumWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PodiumWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B00000000000000000000101 /* PodiumWatchWidget.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = PodiumWatchWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		C00000000000000000000005 /* PodcastsNotification.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PodcastsNotification.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -82,6 +86,7 @@
 		B00000000000000000000009 = {isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (Shared/WatchRemote.swift, Shared/Diagnostics.swift, ); target = B00000000000000000000000; };
 		B00000000000000000000109 = {isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (Shared/WatchRemote.swift, Shared/Diagnostics.swift, ); target = B00000000000000000000100; };
 		B00000000000000000000108 = {isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (Info.plist, ); target = B00000000000000000000100; };
+		C00000000000000000000004 = {isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (Info.plist, ); target = C00000000000000000000007; };
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -91,6 +96,7 @@
 		A0000000000000000000000B /* PodcastsWidget */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (A00000000000000000000042 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = PodcastsWidget; sourceTree = "<group>"; };
 		B00000000000000000000002 /* PodiumWatch */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (); explicitFileTypes = {}; explicitFolders = (); path = PodiumWatch; sourceTree = "<group>"; };
 		B00000000000000000000102 /* PodiumWatchWidget */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (B00000000000000000000108, ); explicitFileTypes = {}; explicitFolders = (); path = PodiumWatchWidget; sourceTree = "<group>"; };
+		C00000000000000000000006 /* PodcastsNotification */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (C00000000000000000000004, ); explicitFileTypes = {}; explicitFolders = (); path = PodcastsNotification; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -124,6 +130,7 @@
 		};
 		B00000000000000000000012 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		B00000000000000000000112 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		C00000000000000000000008 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -135,6 +142,7 @@
 				A00000000000000000000006 /* PodcastsUITests */,
 				A0000000000000000000000B /* PodcastsWidget */,
 				B00000000000000000000102 /* PodiumWatchWidget */,
+				C00000000000000000000006 /* PodcastsNotification */,
 				B00000000000000000000002 /* PodiumWatch */,
 				A00000000000000000000003 /* Products */,
 			);
@@ -147,6 +155,7 @@
 				A00000000000000000000008 /* PodcastsTests.xctest */,
 				A00000000000000000000009 /* PodcastsUITests.xctest */,
 				A0000000000000000000000A /* PodcastsWidgetExtension.appex */,
+				C00000000000000000000005 /* PodcastsNotification.appex */,
 				B00000000000000000000101 /* PodiumWatchWidget.appex */,
 				B00000000000000000000001 /* PodiumWatch.app */,
 			);
@@ -171,6 +180,7 @@
 			dependencies = (
 				A00000000000000000000052 /* PBXTargetDependency */,
 				B00000000000000000000004,
+				C0000000000000000000000B /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A00000000000000000000004 /* Podcasts */,
@@ -266,6 +276,18 @@
 			productReference = B00000000000000000000101;
 			productType = "com.apple.product-type.app-extension";
 		};
+		C00000000000000000000007 /* PodcastsNotification */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C0000000000000000000000E;
+			buildPhases = (C0000000000000000000000A, C00000000000000000000008, C00000000000000000000009, );
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (C00000000000000000000006, );
+			name = PodcastsNotification;
+			productName = PodcastsNotification;
+			productReference = C00000000000000000000005;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -293,6 +315,7 @@
 				A00000000000000000000011 /* PodcastsTests */,
 				A00000000000000000000012 /* PodcastsUITests */,
 				A00000000000000000000013 /* PodcastsWidgetExtension */,
+				C00000000000000000000007 /* PodcastsNotification */,
 				B00000000000000000000100 /* PodiumWatchWidget */,
 				B00000000000000000000000 /* PodiumWatch */,
 			);
@@ -330,6 +353,7 @@
 		};
 		B00000000000000000000011 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		B00000000000000000000111 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		C00000000000000000000009 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -363,6 +387,7 @@
 		};
 		B00000000000000000000010 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		B00000000000000000000110 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		C0000000000000000000000A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -378,6 +403,7 @@
 		};
 		B00000000000000000000004 = {isa = PBXTargetDependency; target = B00000000000000000000000; targetProxy = B00000000000000000000005; };
 		B00000000000000000000104 = {isa = PBXTargetDependency; target = B00000000000000000000100; targetProxy = B00000000000000000000105; };
+		C0000000000000000000000B = {isa = PBXTargetDependency; target = C00000000000000000000007; targetProxy = C00000000000000000000003; };
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -697,6 +723,42 @@
 			};
 			name = Release;
 		};
+		C0000000000000000000000C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = Z5Z9ARHDZE;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PodcastsNotification/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Podium;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				PRODUCT_BUNDLE_IDENTIFIER = org.philipcook.Podcasts.Notification;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		C0000000000000000000000D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = Z5Z9ARHDZE;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PodcastsNotification/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Podium;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				PRODUCT_BUNDLE_IDENTIFIER = org.philipcook.Podcasts.Notification;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -747,6 +809,12 @@
 		};
 		B00000000000000000000007 = {isa = XCConfigurationList; buildConfigurations = (B00000000000000000000013, B00000000000000000000014, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		B00000000000000000000107 = {isa = XCConfigurationList; buildConfigurations = (B00000000000000000000113, B00000000000000000000114, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		C0000000000000000000000E = {
+			isa = XCConfigurationList;
+			buildConfigurations = (C0000000000000000000000C, C0000000000000000000000D, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 	};
 	rootObject = A00000000000000000000001 /* Project object */;
