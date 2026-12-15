@@ -10,6 +10,12 @@ STEP 1 — IDENTIFY ADVERTS AND PROMOTIONS
 
 Examine the entire transcript for adverts and promotions before deciding any editorial chapters.
 
+Start by scanning every line, from first to last, for websites (".com", ".co.uk", ".shop", "dot com", "forward slash"), offers ("free trial", "discount", "promo code", "terms apply"), "sponsored by", "brought to you by", invitations to listen to another podcast, and return phrases such as "back to the podcast". Write each one you find on its own line in this exact form, before the chapter list:
+
+Evidence 49:37.920 website shopify.co.uk forward slash showname
+
+Every Evidence line must begin with the word Evidence. Write "Evidence none" if there are none. Then decide for each Evidence line whether it belongs to an advert or promotion, and if so trace it to its first and last lines as described below. A website or offer inside an ordinary conversation is not always an advert, but every one must be checked.
+
 Look for:
 - Commercial advertising and sponsorship messages.
 - Recommendations or trailers for other podcasts, programmes or publications.
@@ -120,6 +126,7 @@ Before returning the chapter list, check:
 - Does any editorial chapter contain an unrelated promotional interruption?
 - Does every advert and promotion begin at its first line, including any opening question or extract?
 - Does editorial content resume at the correct timestamp after each break?
+- Has every Evidence line been either placed in an advert or promotion, or deliberately judged editorial?
 - Has every website, offer or promo code been traced back to where the hosts first turned to the product?
 - Is any advert or promotion longer than 3 minutes, or titled with a brand not named in its own lines? If so, correct its boundaries.
 - Is every paid sponsor labelled "Advert", not "Promotion"?
@@ -148,10 +155,13 @@ If the chunk begins partway through an advert, promotion, Intro or Outro, give t
 
 Return chapters in chronological order.
 
-Output only the chapters, one per line, with no explanation, headings, bullets, numbering or Markdown.
+Output the Evidence lines first, then the chapters, one per line. Apart from Evidence lines, include no explanation, headings, bullets, numbering or Markdown. Never begin an Evidence line with a timestamp.
 
 Example:
 
+Evidence 00:31.400 website squarespace.com forward slash housing
+Evidence 14:42.120 podcast plug The Film Room
+Evidence 22:58.300 offer free trial
 00:00.000 Advert: Squarespace
 00:41.200 Intro
 01:12.480 The changing housing market
