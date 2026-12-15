@@ -8,6 +8,7 @@ guidance. Read local `AGENTS.md` before editing, especially for the test policy.
 - **Podcasts** is a SwiftUI iPhone app with iOS 26 as its minimum deployment target. Its bundle identifier is `org.philipcook.Podcasts`; the visible app name is configured with the `APP_DISPLAY_NAME` build setting.
 - The project is `Podcasts.xcodeproj`, with a shared `Podcasts` scheme. The Xcode project uses folder-synchronized groups for `Podcasts/`, `PodcastsTests/`, and `PodcastsUITests/`; new Swift files in those folders are included by the corresponding target automatically.
 - The app uses Apple's frameworks and does not have third-party runtime dependencies. See `README.md` for setup, validation commands, platform constraints, and physical-device verification.
+- Explicitly link `UserNotificationsUI.framework` in the `PodcastsNotification` target. Importing it in Swift alone previously produced blank expanded notifications despite successful builds. If this recurs, inspect the embedded extension with `otool -L` before changing the layout.
 
 ## Responsiveness
 
@@ -41,6 +42,8 @@ guidance. Read local `AGENTS.md` before editing, especially for the test policy.
 - The player keeps its controls horizontal and centred, exposes previous-chapter and existing timeline actions, and does not add a global Skip Ads toggle. Skip Ads belongs in per-podcast settings.
 - Chapter classification uses fixed marker instructions in `AnalysisService`. The earlier editable starter prompt and separate editorial-title generation pass have been removed.
 - Cloudflare Workers and D1 are used for optional RSS monitoring and APNs notifications. The deployed development Worker uses the APNs sandbox. Cloudflare chapter classification remains deferred. Retain on-device analysis and the existing ChatGPT via Shortcuts workflow. See `FeedMonitor/README.md` for deployment and configuration.
+- Use Pocket Casts as the notification design reference. Keep collapsed alerts compact, with podcast and episode titles and thumbnail artwork. Expanded alerts retain small artwork alongside the titles and duration, followed by a divider and dynamically sized show notes. Avoid oversized artwork and unnecessary empty space.
+- Settings › Notifications provides alphabetically sorted podcast rows with artwork, title, publisher and individual switches, plus bulk enable/disable actions and a selected-show count. Podcast Settings shares the same saved preference.
 - Feed sync attempts are coalesced and remembered across launches, run at most once per hour, and must not make app launch or navigation sluggish. Manual refresh shares the same hourly/rate-limit and coalescing rules.
 - OPML re-import is additive: it adds missing feeds and never overwrites an existing subscription's settings or duplicates a feed.
 

@@ -15,6 +15,7 @@ testing and release guidance. The testing policy below applies to Podcasts.
 - Derive the app accent from the current or most recently played podcast artwork. If artwork is unavailable or refreshed, fall back safely without blocking app state. Artwork refresh is available from a long press on the large artwork in the podcast detail view.
 - Keep feed refresh coalesced and at most hourly, including manual and launch refresh; batch UI updates and keep feed refresh off the main actor.
 - New episode notifications include podcast artwork where available, with a text-only fallback. Tapping a notification opens the corresponding episode detail screen in Inbox, including on cold launch. Back returns to Inbox. Preserve playback state and episode placement.
+- Notification actions use the same SF Symbols as their corresponding `EpisodeAction` menu items. Preserve the order Download, Play Now, Play Next, Play Last and Archive.
 - Existing paired devices must be able to synchronise subscriptions and retrieve monitoring coverage while awaiting APNs registration. Distinguish registered shows, successfully monitored shows and unknown coverage. Never display zero coverage solely because registration or synchronisation is pending.
 
 ## Transcripts and chapters
