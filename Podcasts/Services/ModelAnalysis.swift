@@ -214,12 +214,15 @@ enum ModelAnalysis {
     /// Flags BODY segments with wording typical of adverts so the model traces each pitch to its real start.
     static func cues(_ body: [TranscriptSegment], limit: Int = 12) -> String {
         let lines = body.lazy.compactMap { segment -> String? in
-            let labels = cuePatterns.filter {
-                segment.text.range(of: $0.pattern, options: [.regularExpression, .caseInsensitive]) != nil
-            }.map(\.label)
+            let labels = cueLabels(segment.text)
             return labels.isEmpty ? nil : "[\(segment.id)] \(labels.joined(separator: ", "))"
         }.prefix(limit)
         return lines.isEmpty ? "none" : lines.joined(separator: "\n")
+    }
+
+    static func cueLabels(_ text: String) -> [String] {
+        cuePatterns.filter { text.range(of: $0.pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+            .map(\.label)
     }
 
     // A bad response can cost at most two levels of isolation before its span is left playable.

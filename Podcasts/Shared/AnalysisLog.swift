@@ -67,6 +67,18 @@ enum AnalysisLog {
         }.joined(separator: "\n")
     }
 
+    /// Lines with advert wording inside editorial chapters, which may be missed adverts or promotions.
+    static func unmarkedCues(_ chapters: [Chapter], transcript: [TranscriptSegment]) -> String {
+        let pitchCues: Set = ["website", "code", "offer", "sponsor", "podcast plug"]
+        let lines = transcript.compactMap { segment -> String? in
+            guard let chapter = chapters.first(where: { segment.start >= $0.start - 0.0005 && segment.start < $0.end }),
+                  chapter.kind == .content else { return nil }
+            let labels = ModelAnalysis.cueLabels(segment.text).filter(pitchCues.contains)
+            return labels.isEmpty ? nil : "  \(line(segment)) (\(labels.joined(separator: ", ")) in \"\(chapter.title)\")"
+        }
+        return "UNMARKED ADVERT CUES:\n" + (lines.isEmpty ? "  none" : lines.joined(separator: "\n"))
+    }
+
     static func describe(_ chapters: [Chapter]) -> String {
         chapters.map { chapter in
             var flags: [String] = []

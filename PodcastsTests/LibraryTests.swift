@@ -463,6 +463,8 @@ private actor RefreshLoader {
         ]
         let text = """
         Here are the chapters:
+        Evidence 00:20.000 website mcmillandarts.com
+        01:20.000 Evidence offer free trial
         00:00 Advert: McMillan Darts
         - **00:30** Intro
         01:15 Listener Messages

@@ -119,7 +119,8 @@ enum ShortcutChapters {
         return String(format: "%02d:%02d.%03d", minutes, remainder / 1000, remainder % 1000)
     }
 
-    /// Parses lines such as `04:15 Topic`, `1:02:03 Outro` or `09:40 Advert: Squarespace`. Other lines are ignored.
+    /// Parses lines such as `04:15 Topic`, `1:02:03 Outro` or `09:40 Advert: Squarespace`. Other lines, including the
+    /// prompt's `Evidence` scan, are ignored.
     static func parse(_ text: String) -> [Entry] {
         let pattern = /^\[?((?:\d{1,2}:)?\d{1,3}:\d{1,2}(?:[.,]\d+)?)\]?\s*(?:[-–—|:]\s*)?(.*)$/
         return text.split(whereSeparator: \.isNewline).compactMap { line in
@@ -128,6 +129,8 @@ enum ShortcutChapters {
                 cleaned = String(cleaned.dropFirst()).trimmingCharacters(in: .whitespaces)
             }
             guard let match = cleaned.wholeMatch(of: pattern), let time = seconds(String(match.1)) else { return nil }
+            // The prompt's evidence scan is working, not a chapter, even if the model puts the time first.
+            guard !match.2.lowercased().hasPrefix("evidence") else { return nil }
             let (kind, title) = classify(String(match.2))
             return Entry(time: time, kind: kind, title: title)
         }
@@ -501,7 +504,8 @@ extension AppStore {
             throw error
         }
         if logID != nil {
-            AnalysisLog.append("IMPORTED:\n" + AnalysisLog.describe(imported, transcript: episode.savedTranscript), to: logID)
+            AnalysisLog.append("IMPORTED:\n" + AnalysisLog.describe(imported, transcript: episode.savedTranscript) + "\n"
+                + AnalysisLog.unmarkedCues(imported, transcript: episode.savedTranscript), to: logID)
         }
         let chapters = applyingChapterDefaults(to: imported, podcastID: episode.podcastID)
         analysis.cancel(episode.id)

@@ -385,6 +385,7 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
 
             PUBLISHED \(episode.analysisState)\(preservePrevious ? " (previous chapters kept)" : ""):
             \(AnalysisLog.describe(chapters))\(warnings.isEmpty ? "" : "\nWarnings: " + warnings.joined(separator: " "))
+            \(AnalysisLog.unmarkedCues(chapters, transcript: episode.savedTranscript))
             """, to: logID)
         }
         do { try store.save() }
