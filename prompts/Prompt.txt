@@ -10,13 +10,17 @@ STEP 1 — IDENTIFY ADVERTS AND PROMOTIONS
 
 Examine the entire transcript for adverts and promotions before deciding any editorial chapters.
 
-Start by scanning every line, from first to last, for websites (".com", ".co.uk", ".shop", "dot com", "forward slash"), offers ("free trial", "discount", "promo code", "terms apply"), "sponsored by", "brought to you by", invitations to listen to another podcast, and return phrases such as "back to the podcast". Write each one you find on its own line in this exact form, before the chapter list:
+Start by scanning every line, from first to last, for websites (".com", ".co.uk", ".shop", "dot com", "forward slash"), offers ("free trial", "discount", "promo code", "terms apply"), "sponsored by", "brought to you by", invitations to listen to another podcast, and return phrases such as "back to the podcast". For each one you find, trace the advert or promotion it belongs to back to its first line and forward to its last line, as described below. Then write one line in this exact form, before the chapter list:
 
-Evidence 49:37.920 website shopify.co.uk forward slash showname
+Evidence <cue time> <cue> | starts <time> "<first words of that line>" | ends <time> | <Advert: Brand, Promotion: Name or editorial>
 
-Every Evidence line must begin with the word Evidence and copy the timestamp of the line where the cue appears. Write "Evidence none" if there are none. Then decide for each Evidence line whether it belongs to an advert or promotion, and if so trace it to its first and last lines as described below. A website or offer inside an ordinary conversation is not always an advert, but every one must be checked.
+For example:
 
-An Evidence line is almost never where an advert starts. Websites and offers usually come near the end of a pitch, so the advert normally starts several lines, often a minute or more, earlier.
+Evidence 49:37.920 website shopify.co.uk forward slash showname | starts 48:35.700 "All right then, guys, if you've been sitting on a business idea" | ends 49:44.940 | Advert: Shopify
+
+Every Evidence line must begin with the word Evidence. Copy each time from the start of the transcript line it refers to. Several cues in the same advert can share one Evidence line. Write "Evidence none" if there are none. A website or offer inside an ordinary conversation is not always an advert, but every one must be checked; mark it "editorial" if it is not.
+
+The cue is almost never where an advert starts. Websites and offers usually come near the end of a pitch, so the starts time is normally several lines, often a minute or more, before the cue time. If the starts time equals the cue time, check the earlier lines again.
 
 Look for:
 - Commercial advertising and sponsorship messages.
@@ -73,7 +77,24 @@ These are strong evidence of a host-read advert:
 
 A passing mention that a company is a sponsor, or that the hosts use its product, is not an advert unless the hosts go on to pitch it to listeners.
 
-When you find strong evidence, work backwards to the first line where the hosts start addressing listeners about that product or its benefits, even if it follows on from the topic. Stop at the first line that is not about the product. The advert ends at the last line of the pitch, normally just after the website or offer, and the return line belongs to the next editorial chapter.
+When you find strong evidence, work backwards to the line where the hosts turn away from the conversation to address listeners, such as "All right then, guys", "Now, if you…" or a question to the audience. That turn is the start, even when it links to the current topic or mentions the hosts' own products first. Jokes, asides and brief replies between the hosts during the pitch are part of the advert. Stop going back when you reach the earlier conversation, such as questions to a guest about the episode's subject. The advert ends at the last line of the pitch, normally just after the website or offer, and the return line belongs to the next editorial chapter.
+
+For example:
+
+48:29.820 And what was that business you were starting?
+48:31.560 Buying and selling cars, which is when I met you.
+48:35.700 All right then, guys, if you've been sitting on a business idea, the new year is the perfect time to start.
+48:41.640 As you know, we sell our merchandise online, and we love our new range.
+49:08.100 And one of our favourite things is the Shopify app, isn't it?
+49:22.980 I can even do it from the loo.
+49:37.920 Go to shopify.co.uk forward slash showname for your free trial.
+49:50.340 So back to the podcast.
+49:51.900 I hadn't been doing it for very long.
+
+The correct chapters are:
+
+48:35.700 Advert: Shopify
+49:50.340 Car sales and starting a business
 
 Adverts and promotions normally last 15 seconds to 2 minutes. One longer than 3 minutes almost certainly contains editorial content, so shrink it to the lines that pitch the product or programme. The brand or programme in the title must be named within the chapter's own lines.
 
@@ -131,7 +152,7 @@ Before returning the chapter list, check:
 - Has every Evidence line been either placed in an advert or promotion, or deliberately judged editorial?
 - Has every website, offer or promo code been traced back to where the hosts first turned to the product?
 - Is any advert or promotion longer than 3 minutes, or titled with a brand not named in its own lines? If so, correct its boundaries.
-- Does every advert start at the first line of the pitch rather than at its website or offer?
+- Does every advert start at its Evidence starts time, where the hosts turned to listeners, rather than at its website or offer?
 - Is every chapter timestamp copied from the transcript line where that chapter starts, in increasing order?
 - Is every paid sponsor labelled "Advert", not "Promotion"?
 - Does each return line ("back to the podcast") start the next editorial chapter rather than end the advert?
@@ -163,9 +184,9 @@ Output the Evidence lines first, then the chapters, one per line. Apart from Evi
 
 Example:
 
-Evidence 00:31.400 website squarespace.com forward slash housing
-Evidence 14:42.120 podcast plug The Film Room
-Evidence 22:58.300 offer free trial
+Evidence 00:31.400 website squarespace.com forward slash housing | starts 00:00.000 "Building a website" | ends 00:38.900 | Advert: Squarespace
+Evidence 14:42.120 podcast plug The Film Room | starts 14:24.300 "What really happens behind the scenes" | ends 14:42.120 | Promotion: The Film Room
+Evidence 22:58.300 offer free trial | starts 22:48.120 "Mastercard" | ends 23:05.600 | Advert: Mastercard
 00:00.000 Advert: Squarespace
 00:41.200 Intro
 01:12.480 The changing housing market
