@@ -63,7 +63,7 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
         let coverSize: CGFloat = cover.image == nil ? 0 : 60
         let offset = coverSize == 0 ? 0 : coverSize + 12
         let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        cover.frame = CGRect(x: rtl ? width - inset - coverSize : inset, y: inset, width: coverSize, height: coverSize)
+        cover.frame = CGRect(x: rtl ? inset : width - inset - coverSize, y: inset, width: coverSize, height: coverSize)
         let textWidth = available - offset
         var y = inset
         for label in [show, episode, duration] {
@@ -71,7 +71,7 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
             guard !label.isHidden else { continue }
             if y > inset { y += 3 }
             let height = ceil(label.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude)).height)
-            label.frame = CGRect(x: rtl ? inset : inset + offset, y: y, width: textWidth, height: height)
+            label.frame = CGRect(x: rtl ? inset + offset : inset, y: y, width: textWidth, height: height)
             y += height
         }
         y = max(y, inset + coverSize)
