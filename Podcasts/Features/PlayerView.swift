@@ -240,6 +240,7 @@ struct ShowNotesView: View {
 
 struct ChaptersView: View {
     @Environment(AppStore.self) private var store
+    @AppStorage(AnalysisLog.settingKey) private var recordAnalysisLog = false
     let episode: Episode
 
     var body: some View {
@@ -266,10 +267,11 @@ struct ChaptersView: View {
         .navigationTitle("Chapters")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if AnalysisLog.exists(for: episode.id) {
+            if recordAnalysisLog || AnalysisLog.exists(for: episode.id) {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Copy Analysis Log", systemImage: "doc.text.magnifyingglass") {
-                        guard let log = AnalysisLog.contents(for: episode.id) else { return }
+                        let log = AnalysisLog.contents(for: episode.id)
+                            ?? "No analysis has been recorded for this episode since the log was turned on. Generate or import chapters again to record one."
                         UIPasteboard.general.string = """
                         \(log)
 
