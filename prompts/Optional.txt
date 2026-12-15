@@ -1,0 +1,1 @@
+When tracing a trailer backwards, stop before any line that previews the current episode or announces the break. The start timestamp must be the first line of the trailer itself, even if it opens with an unrelated question. Before outputting, check that the chosen start line belongs to the show being promoted, not to the host introducing the break.

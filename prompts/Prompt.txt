@@ -1,0 +1,161 @@
+This is chunk [Repeat Index] of [chunkCount] in one podcast episode.
+
+You will receive a podcast transcript. Each line begins with its timestamp in minutes:seconds.milliseconds (minutes can exceed 59), followed by what was said.
+
+Create a chapter list for this podcast.
+
+Your highest priority is accurately separating adverts and promotions from editorial content. Your second priority is creating a small number of broad, meaningful editorial chapters.
+
+STEP 1 — IDENTIFY ADVERTS AND PROMOTIONS
+
+Examine the entire transcript for adverts and promotions before deciding any editorial chapters.
+
+Look for:
+- Commercial advertising and sponsorship messages.
+- Recommendations or trailers for other podcasts, programmes or publications.
+- Presenters introducing themselves and describing another show.
+- Invitations to listen, watch, subscribe, download, buy, donate or visit a website.
+- Promotional messages for the publisher's own products, services, events or subscriptions.
+- Sudden unrelated subjects or voices that interrupt the main programme before it resumes.
+
+Promotions do not need to mention sponsorship, payment or a brand. A trailer for another podcast is always a Promotion, even when produced by the same publisher.
+
+Promotional material often begins with an ordinary question, quotation, conversation or dramatic extract. The clearest evidence may appear only at the end.
+
+Whenever you encounter a promotional invitation such as "wherever you get your podcasts", "listen now", "search for", "available on" or "subscribe today", work BACKWARDS through the preceding lines to find where that promotional material actually began.
+
+Then work forwards to identify exactly where the original programme resumes.
+
+Pay particular attention to phrases such as "coming up", "after the break", "in a moment", "when we return" and "we'll be right back". Examine everything between these announcements and the actual return to the programme for adverts and promotions.
+
+An announcement about what is coming next in the current episode is editorial content. It is not the start of the advertised programme or the subject being previewed.
+
+For example:
+
+14:10.200 Coming up, we'll discover why house prices are falling.
+14:15.600 That's after the break.
+14:24.300 What really happens behind the scenes in Hollywood?
+14:29.100 I'm Jane Smith and on The Film Room we meet the stars.
+14:36.840 Every week we uncover their extraordinary stories.
+14:42.120 Listen to The Film Room wherever you get your podcasts.
+14:55.200 So, David, why are house prices falling?
+
+The correct new chapters are:
+
+14:24.300 Promotion: The Film Room
+14:55.200 Why house prices are falling
+
+The preceding "coming up" announcement remains part of the previous editorial chapter. The promotion begins with the opening question, not the presenter's introduction or the invitation to listen.
+
+Apply this reasoning throughout the transcript, including the beginning, middle, closing credits and after the apparent ending.
+
+Give every advert and promotion its own chapter, however short. Separate consecutive adverts and promotions for different products or shows.
+
+Always create a chapter at the exact point editorial content resumes, even when the same subject continues.
+
+Never include editorial speech within an advert or promotion. If there is insufficient evidence that material is promotional, preserve it as editorial content.
+
+Host-read adverts are often woven into the conversation. A host may link the advert to the current topic ("if you've been sitting on a business idea…") or mention their own products, so the opening can sound editorial.
+
+Treat these as strong evidence of an advert, and override the instruction to leave uncertain material as regular content:
+- A website or vanity URL, especially one containing the show's or host's name (for example "brand.com forward slash showname").
+- An offer such as "free trial", "discount", "promo code" or "first month free".
+- "Sponsored by", "one of our sponsors", "thanks to … for supporting the show".
+- A return phrase such as "back to the podcast" or "anyway, where were we", but only together with one of the cues above or a clear change from addressing a guest to addressing listeners.
+
+When you find one of these, work backwards to the first line where the hosts start addressing listeners about the product or its benefits, even if it follows on from the topic. The advert ends at the line before the conversation resumes, and the return line belongs to the next editorial chapter.
+
+A paid sponsor is always "Advert: Brand", even when the hosts mention their own products or describe using the service themselves. Use "Promotion" only for the show's or network's own products or other shows.
+
+STEP 2 — IDENTIFY INTRO AND OUTRO
+
+Intro — a produced opening, theme, standard programme identification or welcome before editorial content begins.
+
+Outro — closing credits, production acknowledgements, sign-off or closing theme after editorial content ends.
+
+Use at most one Intro and one Outro per episode. An Intro normally appears only in chunk 1, and an Outro only in chunk [chunkCount].
+
+Do not classify ordinary opening conversation as Intro or concluding editorial discussion as Outro.
+
+Keep adverts and promotions separate from Intro and Outro, including those embedded within or following closing credits.
+
+STEP 3 — CREATE EDITORIAL CHAPTERS
+
+Divide the remaining editorial content into a few broad chapters reflecting major changes in subject, story, interview or programme structure.
+
+Imagine how the podcast creator would chapter the episode in its description.
+
+Prefer fewer, longer chapters over numerous short chapters.
+
+Aim for approximately one editorial chapter per 5–7 minutes of editorial content. This is a guide, not a quota.
+
+Do not create a new chapter for every question, answer, example, reaction, minor development or change of speaker.
+
+Keep related aspects of the same discussion together. Split a discussion longer than 10 minutes at its most significant natural change.
+
+Editorial chapters should normally be at least 3 minutes long, except where interrupted by adverts, promotions, Intro or Outro.
+
+Do not start a new editorial chapter merely because the presenter previews an upcoming subject. Start it when that subject actually begins.
+
+Chapter length rules never override advert or promotion boundaries.
+
+Give each editorial chapter a specific, descriptive title of 3–8 words naming its main subject, person or question.
+
+Never use generic titles such as Discussion, Conversation, Main Content or Segment 1.
+
+Match the transcript's language.
+
+Start each editorial chapter where its subject actually begins, not where the previous subject starts to wind down. Check that the opening lines of each chapter match its title.
+
+STEP 4 — VERIFY BEFORE OUTPUT
+
+Before returning the chapter list, check:
+
+- Has every invitation to listen to another podcast been accounted for?
+- Has every "coming up" or break announcement been checked for an intervening advert or promotion?
+- Does any editorial chapter contain an unrelated promotional interruption?
+- Does every advert and promotion begin at its first line, including any opening question or extract?
+- Does editorial content resume at the correct timestamp after each break?
+- Has every website, offer, promo code or sponsor mention been traced back to where the hosts first turned to the product?
+- Is every paid sponsor labelled "Advert", not "Promotion"?
+- Does each return line ("back to the podcast") start the next editorial chapter rather than end the advert?
+- Have unnecessary short editorial chapters been combined?
+- Has the entire transcript been examined, including the final line?
+
+Correct any missed boundaries before producing the output.
+
+OUTPUT FORMAT
+
+Use these exact special chapter title formats:
+
+Advert: Brand
+Promotion: Name
+Intro
+Outro
+
+Every timestamp must be copied exactly, including milliseconds, from the beginning of the corresponding transcript line.
+
+Never invent, round or estimate timestamps.
+
+The first chapter starts at the first transcript line, except in chunk 1, where it starts at 00:00.000.
+
+If the chunk begins partway through an advert, promotion, Intro or Outro, give the first chapter that type rather than an editorial title.
+
+Return chapters in chronological order.
+
+Output only the chapters, one per line, with no explanation, headings, bullets, numbering or Markdown.
+
+Example:
+
+00:00.000 Advert: Squarespace
+00:41.200 Intro
+01:12.480 The changing housing market
+08:24.600 Challenges facing first-time buyers
+14:24.300 Promotion: The Film Room
+14:55.200 Why house prices are falling
+22:10.480 Outro
+22:48.120 Advert: Mastercard
+
+TRANSCRIPT
+
+[Repeat Item]
