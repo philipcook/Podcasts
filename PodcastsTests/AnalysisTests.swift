@@ -114,6 +114,19 @@ final class AnalysisPolicyTests: XCTestCase {
         let prompt = ModelAnalysis.markerInput(TranscriptChunk(body: body, context: [context]))
         XCTAssertTrue(prompt.contains("CUES:\n[2] website, offer\n[3] return\nCONTEXT:"))
         XCTAssertEqual(ModelAnalysis.cues(Array(body.prefix(1))), "none")
+        let mention = TranscriptSegment(id: 5, start: 15, end: 18, text: "February is one of our sponsors.")
+        XCTAssertEqual(ModelAnalysis.cues([mention]), "none")
+    }
+
+    func testRejectsAdvertRangesLongerThanThreeMinutes() throws {
+        let long = [
+            TranscriptSegment(id: 1, start: 0, end: 100, text: "Pitch."),
+            TranscriptSegment(id: 2, start: 100, end: 181, text: "Discussion."),
+        ]
+        let advert = [MarkerRanges.Marker(first: 1, last: 2, kind: .advert)]
+        XCTAssertThrowsError(try ChapterValidation.classify(advert, body: long, duration: 200))
+        let short = [MarkerRanges.Marker(first: 1, last: 1, kind: .promotion)]
+        XCTAssertEqual(try ChapterValidation.classify(short, body: long, duration: 200).map(\.kind), [.promotion, .content])
     }
 
     func testRetrySplitPreservesBodyAndProvidesAdjacentContext() throws {

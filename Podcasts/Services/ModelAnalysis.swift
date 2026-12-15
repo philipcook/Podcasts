@@ -136,9 +136,11 @@ enum ModelAnalysis {
         returning to the discussion are editorial. A chunk boundary does not imply an intro or outro.
         Return an empty list if no marker is justified. Never extend a range into an editorial segment.
         CUES lists BODY IDs whose wording often occurs in adverts and promotions. Cues are hints, not proof. \
-        When a cue belongs to an advert or promotion, mark the whole pitch: work back to the segment where the host \
-        first turns to the product or other programme, even if it follows on from the conversation, and forward \
-        to the last segment before the discussion resumes. A "return" cue and a teaser for this episode are editorial.
+        A passing mention of a sponsor or product is editorial. When a cue belongs to an advert or promotion, \
+        mark only the pitch: from the segment where the host first addresses listeners about the product or other \
+        programme, even if it follows on from the conversation, to the last segment of the pitch. Stop at any \
+        segment that is not about it. An advert or promotion rarely lasts more than two minutes. \
+        A "return" cue and a teaser for this episode are editorial.
         """
         let result = try await request(MarkerRanges.self, instructions: rules, input: markerInput(chunk), chunk: chunk)
         do {
@@ -173,7 +175,7 @@ enum ModelAnalysis {
         ("website", #"\b[\p{L}\p{N}-]+(\.|\s+dot\s+)(com|co\.uk|co\s+uk|org|net|io|fm|shop|app)\b|\bforward\s+slash\b"#),
         ("code", #"\b(promo|discount|offer|voucher)\s+code\b|\buse\s+(the\s+)?code\b"#),
         ("offer", #"\bfree\s+trial\b|\bterms\s+(and\s+conditions\s+)?apply\b"#),
-        ("sponsor", #"\bsponsor(s|ed|ing|ship)?\b|\bbrought\s+to\s+you\s+by\b"#),
+        ("sponsor", #"\bsponsored\s+by\b|\bbrought\s+to\s+you\s+by\b|\bfor\s+supporting\s+the\s+(show|podcast)\b"#),
         ("podcast plug", #"\bwherever\s+you\s+(get|listen\s+to)\s+your\s+podcasts\b"#),
         ("return", #"\bback\s+to\s+the\s+(podcast|show|episode|conversation)\b"#),
     ]

@@ -103,6 +103,9 @@ enum ChapterValidation {
         return try reconcile(chapters)
     }
 
+    /// A single advert or promotion range longer than this almost certainly includes editorial speech.
+    static let maximumBreakDuration: Double = 180
+
     static func classify(_ markers: [MarkerRanges.Marker], body: [TranscriptSegment], duration: Double,
                          bookends: EpisodeBookends = EpisodeBookends()) throws -> [Chapter] {
         var next = body.startIndex
@@ -129,6 +132,9 @@ enum ChapterValidation {
                 }
                 next = last + 1
                 continue
+            }
+            guard body[last].end - body[first].start <= maximumBreakDuration else {
+                throw InvalidOutput.invalidBoundaries
             }
             var start = first
             for index in (first + 1)..<(last + 1) where body[index].start > body[index - 1].end {
