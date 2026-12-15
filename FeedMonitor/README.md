@@ -58,3 +58,27 @@ npx wrangler@4 tail
 ```
 
 After a publisher adds an episode, check the phone's Feeds log for push receipt, hourly gating, a single Inbox entry, alert preference and automatic download behaviour. Verify unsubscribe and stop remove the associations. Check normal refresh with the Worker unavailable. Never log request headers or APNs device paths.
+
+## Optional Cloudflare usage
+
+Settings → Feed Monitoring → Cloudflare Usage compares account-wide analytics with the
+[Workers Free request limit](https://developers.cloudflare.com/workers/platform/limits/)
+and [D1 Free daily row limits](https://developers.cloudflare.com/d1/platform/pricing/).
+Figures include other projects on the account. They may lag and are estimates, not
+billing records. The app does not detect paid plans.
+
+Enable this only if everyone with a valid pairing code may see these three totals.
+Create a [read-only Analytics API token](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/)
+with Account → Account Analytics → Read scoped to the intended account. From
+`FeedMonitor`, enter the account ID and token at the respective prompts and deploy
+the updated Worker. Keep the token out of the app and repository.
+
+```sh
+npx wrangler@4 secret put ANALYTICS_ACCOUNT_ID
+npx wrangler@4 secret put ANALYTICS_TOKEN
+npx wrangler@4 deploy
+```
+
+The authenticated `GET /usage` reads the current UTC day's totals independently
+of registration and APNs. Select Refresh Usage to fetch a new snapshot. Missing
+configuration or incomplete analytics leaves usage unavailable without affecting coverage.

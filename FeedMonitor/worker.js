@@ -28,8 +28,47 @@ export function publicFeed(input) {
   } catch { return false; }
 }
 
-async function register(request, db) {
-  if (new URL(request.url).pathname !== "/device" || !["PUT", "DELETE"].includes(request.method))
+async function usage(env) {
+  if (!env.ANALYTICS_TOKEN || !env.ANALYTICS_ACCOUNT_ID) return response(503);
+  const end = new Date().toISOString().split(".")[0] + "Z";
+  const day = end.slice(0,10);
+  // No dimensions or resource filters: quotas are shared across the account.
+  const query = `query Usage($account: string!) {
+    viewer {
+      accounts(filter: {accountTag: $account}) {
+        workersInvocationsAdaptive(limit: 1, filter: {
+          datetime_geq: "${day}T00:00:00Z", datetime_leq: "${end}"
+        }) { sum { requests } }
+        d1AnalyticsAdaptiveGroups(limit: 1, filter: {
+          date_geq: "${day}", date_leq: "${day}"
+        }) { sum { rowsRead rowsWritten } }
+      }
+    }
+  }`;
+  try {
+    const result = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+      method: "POST", redirect: "manual", signal: AbortSignal.timeout(8000),
+      headers: {Authorization: "Bearer " + env.ANALYTICS_TOKEN, "Content-Type": "application/json"},
+      body: JSON.stringify({query, variables: {account: env.ANALYTICS_ACCOUNT_ID}})
+    });
+    if (!result.ok) return response(502);
+    const {data, errors} = await result.json();
+    const account = data?.viewer?.accounts?.[0];
+    const {requests} = account?.workersInvocationsAdaptive?.[0]?.sum ?? {};
+    const {rowsRead, rowsWritten} = account?.d1AnalyticsAdaptiveGroups?.[0]?.sum ?? {};
+    if (errors?.length || ![requests, rowsRead, rowsWritten].every(n => Number.isSafeInteger(n) && n >= 0))
+      return response(502);
+    return Response.json({requests, rowsRead, rowsWritten, asOf: end}, {headers: {"Cache-Control":"no-store"}});
+  } catch {
+    return response(502);
+  }
+}
+
+async function register(request, env) {
+  const db = env.DB;
+  const path = new URL(request.url).pathname;
+  const wantsUsage = path === "/usage" && request.method === "GET";
+  if (!wantsUsage && (path !== "/device" || !["PUT", "DELETE"].includes(request.method)))
     return response(404);
   const code = request.headers.get("authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
   if (!code) return response(401);
@@ -37,6 +76,7 @@ async function register(request, db) {
   const device = await db.prepare("SELECT token IS NOT NULL AND expires > ? AS current FROM devices WHERE id=?")
     .bind(now(), id).first();
   if (!device) return response(401);
+  if (wantsUsage) return usage(env);
   if (request.method === "DELETE") {
     await clear(db, id);
     return response(204);
@@ -183,7 +223,7 @@ async function refresh(db,feed,time) {
   if (feed.show > 0 && (!url || feed.resolved < time-7*86400)) {
     try {
       const result = await fetch("https://itunes.apple.com/lookup?country=gb&id="+feed.show,
-        {signal:AbortSignal.timeout(8000),redirect:"error"});
+        {signal:AbortSignal.timeout(8000),redirect:"manual"});
       if (!result.ok) throw new FeedError("lookup");
       url = (await result.json()).results.find(r => r.collectionId === feed.show)?.feedUrl;
       if (!url) throw new FeedError("unlisted");
@@ -231,7 +271,7 @@ async function jwt(env) {
 async function push(env, device, time) {
   const host = env.APNS_ENV === "production" ? "api.push.apple.com" : "api.sandbox.push.apple.com";
   const res = await fetch("https://"+host+"/3/device/"+device.token, {
-    method:"POST", redirect:"error",signal:AbortSignal.timeout(10000),
+    method:"POST", redirect:"manual",signal:AbortSignal.timeout(10000),
     headers:{authorization:"bearer "+await jwt(env),"apns-topic":"org.philipcook.Podcasts",
       "apns-push-type":"background","apns-priority":"5","apns-collapse-id":"feeds",
       "apns-expiration":String(time+3600)},
@@ -244,7 +284,7 @@ async function push(env, device, time) {
 }
 
 export default {
-  fetch: (request,env) => register(request,env.DB),
+  fetch: (request,env) => register(request,env),
   async scheduled(_,env) {
     const db = env.DB, time = now();
     await db.batch([

@@ -247,6 +247,30 @@ enum EpisodeAlert {
         sync()
     }
 
+    struct CloudflareUsage: Decodable {
+        let requests: Int
+        let rowsRead: Int
+        let rowsWritten: Int
+        let asOf: Date
+    }
+
+    func cloudflareUsage() async throws -> CloudflareUsage {
+        guard enabled, let pairing else { throw URLError(.cancelled) }
+        let url = pairing.endpoint.deletingLastPathComponent().appendingPathComponent("usage")
+        var request = URLRequest(url: url, timeoutInterval: 12)
+        request.setValue("Bearer " + pairing.code, forHTTPHeaderField: "Authorization")
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request, delegate: MonitorTransport())
+        guard enabled, self.pairing?.code == pairing.code, self.pairing?.endpoint == pairing.endpoint,
+              (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let usage = try decoder.decode(CloudflareUsage.self, from: data)
+        guard min(usage.requests, usage.rowsRead, usage.rowsWritten) >= 0 else { throw URLError(.badServerResponse) }
+        return usage
+    }
+
     func updateCoverage() {
         guard enabled, !syncing else { return }
         if token == nil, pushTimeout == nil { requestPush() }

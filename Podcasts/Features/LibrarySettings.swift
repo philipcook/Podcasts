@@ -470,6 +470,7 @@ private struct FeedMonitoringSettings: View {
                     }
                     Button("Refresh Coverage") { monitor.updateCoverage() }
                 }
+                CloudflareUsageSection(monitor: monitor)
                 Section("Shows") {
                     ForEach(store.podcasts.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }) { show in
                         HStack {
@@ -493,5 +494,57 @@ private struct FeedMonitoringSettings: View {
         }
         .onAppear { monitor.updateCoverage() }
         .navigationTitle("Feed Monitoring")
+    }
+}
+
+private struct CloudflareUsageSection: View {
+    let monitor: FeedMonitor
+    @State private var usage: FeedMonitor.CloudflareUsage?
+    @State private var loading = true
+    @State private var refreshID = 0
+
+    var body: some View {
+        Section {
+            if let usage {
+                meter("Worker requests", usage.requests, limit: 100_000)
+                meter("D1 rows read", usage.rowsRead, limit: 5_000_000)
+                meter("D1 rows written", usage.rowsWritten, limit: 100_000)
+                LabeledContent("Updated") {
+                    Text(usage.asOf, format: .dateTime.day().month().hour().minute())
+                }
+                .foregroundStyle(.secondary)
+            } else if loading {
+                ProgressView("Loading usage…")
+            } else {
+                Text("Usage unavailable. Check the Worker’s Cloudflare Analytics setup and try again.")
+                    .foregroundStyle(.secondary)
+            }
+            Button("Refresh Usage") { refreshID += 1 }
+                .disabled(loading)
+                .task(id: refreshID) {
+                    loading = true
+                    let snapshot = try? await monitor.cloudflareUsage()
+                    guard !Task.isCancelled else { return }
+                    usage = snapshot
+                    loading = false
+                    AppLog.feeds.notice("Cloudflare usage available: \(snapshot != nil)")
+                }
+        } header: {
+            Text("Cloudflare Usage")
+        } footer: {
+            Text("Account-wide estimates against daily Free plan limits. Usage resets at midnight UTC. Analytics may be delayed.")
+        }
+    }
+
+    private func meter(_ label: LocalizedStringKey, _ used: Int, limit: Int) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label)
+            Text("\(used, format: .number) of \(limit, format: .number)")
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+            ProgressView(value: Double(min(used, limit)), total: Double(limit))
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

@@ -113,3 +113,37 @@ test("Acast monitor stops at a complete item even across chunk boundaries", asyn
   assert.equal(await rssWindow([encode(full)],false),full);
   assert.equal(await rssWindow([encode(xml(["only"]))],true),xml(["only"]));
 });
+
+test("usage requires pairing and returns only account totals and the snapshot time", async t => {
+  const code = "d".repeat(64);
+  const digest = createHash("sha256").update(code).digest("hex");
+  const env = {
+    DB: { prepare: () => ({ bind: (_, id) => ({ first: () => id === digest ? {current:0} : null }) }) }
+  };
+  const usage = key => worker.fetch(new Request("https://example.org/usage", {
+    headers: {Authorization:"Bearer " + key}
+  }), env);
+  let analytics = {errors:[{message:"unavailable"}]};
+  const api = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.cloudflare.com/client/v4/graphql");
+    assert.equal(options.headers.Authorization, "Bearer fixture");
+    assert.equal(options.redirect, "manual");
+    assert.equal(JSON.parse(options.body).variables.account, "account");
+    return Response.json(analytics);
+  });
+  assert.equal((await usage("e".repeat(64))).status, 401);
+  assert.equal((await usage(code)).status, 503);
+  assert.equal(api.mock.callCount(), 0);
+  env.ANALYTICS_ACCOUNT_ID = "account";
+  env.ANALYTICS_TOKEN = "fixture";
+  assert.equal((await usage(code)).status, 502);
+  const account = {workersInvocationsAdaptive:[{sum:{requests:123}}], d1AnalyticsAdaptiveGroups:[]};
+  analytics = {data:{viewer:{accounts:[account]}}};
+  assert.equal((await usage(code)).status, 502);
+  account.d1AnalyticsAdaptiveGroups.push({sum:{rowsRead:321, rowsWritten:0}});
+  const result = await usage(code);
+  assert.equal(result.headers.get("Cache-Control"), "no-store");
+  const {asOf, ...counts} = await result.json();
+  assert.ok(Number.isFinite(Date.parse(asOf)));
+  assert.deepEqual(counts, {requests:123, rowsRead:321, rowsWritten:0});
+});
