@@ -135,6 +135,10 @@ enum ModelAnalysis {
         outro: closing credits, farewells or routine calls to follow. Cold opens, guest introductions, final remarks and \
         returning to the discussion are editorial. A chunk boundary does not imply an intro or outro.
         Return an empty list if no marker is justified. Never extend a range into an editorial segment.
+        CUES lists BODY IDs whose wording often occurs in adverts and promotions. Cues are hints, not proof. \
+        When a cue belongs to an advert or promotion, mark the whole pitch: work back to the segment where the host \
+        first turns to the product or other programme, even if it follows on from the conversation, and forward \
+        to the last segment before the discussion resumes. A "return" cue and a teaser for this episode are editorial.
         """
         let result = try await request(MarkerRanges.self, instructions: rules, input: markerInput(chunk), chunk: chunk)
         do {
@@ -156,11 +160,33 @@ enum ModelAnalysis {
         return """
         Only INTRO ID: \(eligible(chunk.bookends.intro)). Only OUTRO ID: \(eligible(chunk.bookends.outro)).
         Select endpoints only from the bracketed BODY IDs. All ordinary dialogue is editorial.
+        CUES:
+        \(cues(chunk.body))
         CONTEXT:
         \(context)
         BODY:
         \(lines(chunk.body))
         """
+    }
+
+    private static let cuePatterns: [(label: String, pattern: String)] = [
+        ("website", #"\b[\p{L}\p{N}-]+(\.|\s+dot\s+)(com|co\.uk|co\s+uk|org|net|io|fm|shop|app)\b|\bforward\s+slash\b"#),
+        ("code", #"\b(promo|discount|offer|voucher)\s+code\b|\buse\s+(the\s+)?code\b"#),
+        ("offer", #"\bfree\s+trial\b|\bterms\s+(and\s+conditions\s+)?apply\b"#),
+        ("sponsor", #"\bsponsor(s|ed|ing|ship)?\b|\bbrought\s+to\s+you\s+by\b"#),
+        ("podcast plug", #"\bwherever\s+you\s+(get|listen\s+to)\s+your\s+podcasts\b"#),
+        ("return", #"\bback\s+to\s+the\s+(podcast|show|episode|conversation)\b"#),
+    ]
+
+    /// Flags BODY segments with wording typical of adverts so the model traces each pitch to its real start.
+    static func cues(_ body: [TranscriptSegment], limit: Int = 12) -> String {
+        let lines = body.lazy.compactMap { segment -> String? in
+            let labels = cuePatterns.filter {
+                segment.text.range(of: $0.pattern, options: [.regularExpression, .caseInsensitive]) != nil
+            }.map(\.label)
+            return labels.isEmpty ? nil : "[\(segment.id)] \(labels.joined(separator: ", "))"
+        }.prefix(limit)
+        return lines.isEmpty ? "none" : lines.joined(separator: "\n")
     }
 
     // A bad response can cost at most two levels of isolation before its span is left playable.

@@ -104,6 +104,18 @@ final class AnalysisPolicyTests: XCTestCase {
         XCTAssertFalse(prompt.contains("813"))
     }
 
+    func testMarkerPromptFlagsAdvertCuesInBodyOnly() {
+        let body = [
+            TranscriptSegment(id: 1, start: 0, end: 5, text: "If you've been sitting on a business idea, now is the time."),
+            TranscriptSegment(id: 2, start: 5, end: 9, text: "Go to shopify.co.uk forward slash autoAlex for your free trial."),
+            TranscriptSegment(id: 3, start: 9, end: 12, text: "So back to the podcast."),
+        ]
+        let context = TranscriptSegment(id: 4, start: 12, end: 15, text: "Visit example.com for more.")
+        let prompt = ModelAnalysis.markerInput(TranscriptChunk(body: body, context: [context]))
+        XCTAssertTrue(prompt.contains("CUES:\n[2] website, offer\n[3] return\nCONTEXT:"))
+        XCTAssertEqual(ModelAnalysis.cues(Array(body.prefix(1))), "none")
+    }
+
     func testRetrySplitPreservesBodyAndProvidesAdjacentContext() throws {
         let segments = body
         let chunk = TranscriptChunk(body: segments, context: [])
