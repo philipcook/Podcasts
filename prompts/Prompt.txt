@@ -128,7 +128,7 @@ Do not create a new chapter for every question, answer, example, reaction, minor
 
 Keep related aspects of the same discussion together. Split a discussion longer than 10 minutes at its most significant natural change.
 
-Editorial chapters should normally be at least 3 minutes long, except where interrupted by adverts, promotions, Intro or Outro.
+Editorial chapters should normally be at least 3 minutes long, except where interrupted by adverts, promotions, Intro or Outro. Aim for roughly one editorial chapter per 5 to 10 minutes of conversation, so a 20-minute chunk normally has only 2 to 4. Never create an editorial chapter shorter than 2 minutes between two other editorial chapters; merge it into its neighbour instead. A long interview or story with a single guest is usually one or two chapters, not one per question.
 
 Do not start a new editorial chapter merely because the presenter previews an upcoming subject. Start it when that subject actually begins.
 
@@ -154,6 +154,7 @@ Before returning the chapter list, check:
 - Has every Evidence line been either placed in an advert or promotion, or deliberately judged editorial?
 - Does every Evidence line labelled Advert or Promotion have a matching chapter starting at its starts time, followed by a chapter at the line after its ends time?
 - Has every website, offer or promo code been traced back to where the hosts first turned to the product?
+- Is any editorial chapter shorter than 2 minutes between two other editorial chapters? If so, merge it.
 - Is any advert or promotion longer than 3 minutes, or titled with a brand not named in its own lines? If so, correct its boundaries.
 - Does the chapter after each advert start at the line after its Evidence ends time, so the advert keeps its last line?
 - Does every advert start at its Evidence starts time, where the hosts turned to listeners, rather than at its website or offer?
