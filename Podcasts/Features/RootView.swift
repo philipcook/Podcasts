@@ -89,41 +89,39 @@ struct RootView: View {
 }
 
 struct QueueView: View {
+    @State private var selecting = false
     @Environment(AppStore.self) private var store
     @State private var selectedEpisode: Episode?
     @State private var selectedPodcast: Podcast?
 
     var body: some View {
         let queuedEpisodes = store.queue
+        let rows = [store.current].compactMap { $0 } + queuedEpisodes
         NavigationStack {
-            List {
+            SelectableEpisodeList(selecting: $selecting, rows: rows) {
                 if let current = store.current {
                     Section("Now Playing") {
-                        Button { store.showPlayer = true } label: {
-                            EpisodeRow(episode: current, artworkSurface: .queue, style: .queue,
-                                       publishDateStyle: .queue)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu { EpisodeActions(episode: current, onGoToPodcast: { selectedPodcast = $0 }) }
-                        .modifier(EpisodeSwipeActions(episode: current, section: .queue, inbox: false,
-                                                      onGoToPodcast: { selectedPodcast = $0 }))
-                        .episodeListRow(currentEpisode: current)
+                        EpisodeRow(episode: current, artworkSurface: .queue, style: .queue,
+                                   publishDateStyle: .queue)
+                            .selectable(selecting, section: .queue, onGoToPodcast: { selectedPodcast = $0 }) {
+                                store.showPlayer = true
+                            }
+                            .episodeListRow(currentEpisode: current)
                     }
                 }
                 Section {
-                    ForEach(queuedEpisodes) { episode in
-                        Button { selectedEpisode = episode } label: {
-                            EpisodeRow(episode: episode, artworkSurface: .queue, style: .queue,
-                                       publishDateStyle: .queue)
-                        }.buttonStyle(.plain)
-                            .contextMenu { EpisodeActions(episode: episode, onGoToPodcast: { selectedPodcast = $0 }) }
-                            .modifier(EpisodeSwipeActions(episode: episode, section: .queue, inbox: false,
-                                                          onGoToPodcast: { selectedPodcast = $0 }))
-                            .accessibilityAction(named: "Move earlier") { store.move(episode, by: -1) }
-                            .accessibilityAction(named: "Move later") { store.move(episode, by: 1) }
-                            .episodeListRow()
+                    if selecting {
+                        ForEach(queuedEpisodes) { episode in
+                            queueRow(episode)
+                        }
+                    } else {
+                        ForEach(queuedEpisodes) { episode in
+                            queueRow(episode)
+                                .accessibilityAction(named: "Move earlier") { store.move(episode, by: -1) }
+                                .accessibilityAction(named: "Move later") { store.move(episode, by: 1) }
+                        }
+                        .onMove { store.reorder(from: $0, to: $1) }
                     }
-                    .onMove { store.reorder(from: $0, to: $1) }
                 } header: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Up Next")
@@ -131,21 +129,29 @@ struct QueueView: View {
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .listRowSpacing(8)
             .navigationTitle("Queue")
             .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
             .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    SortToolbarButton(list: .queue, oldestFirst: store.queueOldestFirst,
-                                      customOrder: store.queueUsesCustomOrder)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    PlaybackToolbarButton()
+                if !selecting {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        SortToolbarButton(list: .queue, oldestFirst: store.queueOldestFirst,
+                                          customOrder: store.queueUsesCustomOrder)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        PlaybackToolbarButton()
+                    }
                 }
             }
         }
+    }
+
+    private func queueRow(_ episode: Episode) -> some View {
+        EpisodeRow(episode: episode, artworkSurface: .queue, style: .queue, publishDateStyle: .queue)
+            .selectable(selecting, section: .queue, onGoToPodcast: { selectedPodcast = $0 }) {
+                selectedEpisode = episode
+            }
+            .episodeListRow()
     }
 }
 
@@ -190,6 +196,7 @@ private struct QueueRemainingTime: View {
 }
 
 struct InboxView: View {
+    @State private var selecting = false
     @Environment(AppStore.self) private var store
     @AppStorage(InboxDateGroupingSetting.key) private var groupInboxByDate = true
 
@@ -199,8 +206,11 @@ struct InboxView: View {
         let groupedEpisodes = groupInboxByDate
             ? Dictionary(grouping: inboxEpisodes) { InboxDateGroup.group(for: $0.published) }
             : [:]
+        let rows = groupInboxByDate
+            ? InboxDateGroup.allCases.flatMap { groupedEpisodes[$0] ?? [] }
+            : inboxEpisodes
         NavigationStack(path: $store.inboxPath) {
-            List {
+            SelectableEpisodeList(selecting: $selecting, rows: rows) {
                 if groupInboxByDate {
                     ForEach(InboxDateGroup.allCases) { group in
                         let episodes = groupedEpisodes[group] ?? []
@@ -218,8 +228,6 @@ struct InboxView: View {
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .listRowSpacing(8)
             .overlay {
                 if inboxEpisodes.isEmpty {
                     ContentUnavailableView("Inbox Is Empty", systemImage: "tray",
@@ -245,8 +253,10 @@ struct InboxView: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    SortToolbarButton(list: .inbox, oldestFirst: store.inboxOldestFirst)
+                if !selecting {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        SortToolbarButton(list: .inbox, oldestFirst: store.inboxOldestFirst)
+                    }
                 }
             }
             .refreshable { await store.refreshFeeds(manual: true) }
@@ -254,29 +264,31 @@ struct InboxView: View {
     }
 
     private func inboxRow(_ episode: Episode) -> some View {
-        Button { store.inboxPath.append(.episode(episode.id)) } label: {
-            EpisodeRow(episode: episode, artworkSurface: .inbox, style: .inbox,
-                       publishDateStyle: groupInboxByDate ? .inbox : .standard)
-        }
-        .buttonStyle(.plain)
-        .contextMenu { EpisodeActions(episode: episode, inbox: true, onGoToPodcast: { store.inboxPath.append(.podcast($0.id)) }) }
-        .modifier(EpisodeSwipeActions(episode: episode, section: .inbox, inbox: true,
-                                      onGoToPodcast: { store.inboxPath.append(.podcast($0.id)) }))
-        .episodeListRow()
+        EpisodeRow(episode: episode, artworkSurface: .inbox, style: .inbox,
+                   publishDateStyle: groupInboxByDate ? .inbox : .standard)
+            .selectable(selecting, section: .inbox, onGoToPodcast: { store.inboxPath.append(.podcast($0.id)) }) {
+                store.inboxPath.append(.episode(episode.id))
+            }
+            .episodeListRow()
     }
 }
 
 struct SomedayView: View {
+    @State private var selecting = false
     @Environment(AppStore.self) private var store
     @State private var selectedEpisode: Episode?
     @State private var selectedPodcast: Podcast?
     @AppStorage(SomedayPodcastGroupingSetting.key) private var groupSomedayByPodcast = false
 
     var body: some View {
+        let episodes = store.someday
+        let groups = groupSomedayByPodcast
+            ? PodcastEpisodeGroup.groups(episodes: episodes, podcasts: store.podcasts) : []
+        let rows = groupSomedayByPodcast ? groups.flatMap(\.episodes) : episodes
         NavigationStack {
-            List {
+            SelectableEpisodeList(selecting: $selecting, rows: rows) {
                 if groupSomedayByPodcast {
-                    ForEach(PodcastEpisodeGroup.groups(episodes: store.someday, podcasts: store.podcasts)) { group in
+                    ForEach(groups) { group in
                         Section(group.title) {
                             ForEach(group.episodes) { episode in
                                 somedayRow(episode)
@@ -284,15 +296,13 @@ struct SomedayView: View {
                         }
                     }
                 } else {
-                    ForEach(store.someday) { episode in
+                    ForEach(episodes) { episode in
                         somedayRow(episode)
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .listRowSpacing(8)
             .overlay {
-                if store.someday.isEmpty {
+                if episodes.isEmpty {
                     ContentUnavailableView("Someday Is Empty", systemImage: "calendar.badge.clock",
                                            description: Text("Move episodes here to save them for later."))
                 }
@@ -301,35 +311,34 @@ struct SomedayView: View {
             .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
             .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        groupSomedayByPodcast.toggle()
-                        AppLog.ui.notice(
-                            "Someday grouped by podcast: \(self.groupSomedayByPodcast, privacy: .public)"
-                        )
-                    } label: {
-                        Image(systemName: groupSomedayByPodcast ? "square.stack.3d.up.fill" : "square.stack.3d.up")
+                if !selecting {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            groupSomedayByPodcast.toggle()
+                            AppLog.ui.notice(
+                                "Someday grouped by podcast: \(self.groupSomedayByPodcast, privacy: .public)"
+                            )
+                        } label: {
+                            Image(systemName: groupSomedayByPodcast ? "square.stack.3d.up.fill" : "square.stack.3d.up")
+                        }
+                        .accessibilityLabel("Group by Podcast")
+                        .accessibilityValue(groupSomedayByPodcast ? Text("On") : Text("Off"))
+                        .accessibilityIdentifier("group-someday-by-podcast")
                     }
-                    .accessibilityLabel("Group by Podcast")
-                    .accessibilityValue(groupSomedayByPodcast ? Text("On") : Text("Off"))
-                    .accessibilityIdentifier("group-someday-by-podcast")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    SortToolbarButton(list: .someday, oldestFirst: store.somedayOldestFirst)
+                    ToolbarItem(placement: .topBarTrailing) {
+                        SortToolbarButton(list: .someday, oldestFirst: store.somedayOldestFirst)
+                    }
                 }
             }
         }
     }
 
     private func somedayRow(_ episode: Episode) -> some View {
-        Button { selectedEpisode = episode } label: {
-            EpisodeRow(episode: episode, artworkSurface: .someday, style: .queue)
-        }
-        .buttonStyle(.plain)
-        .contextMenu { EpisodeActions(episode: episode, onGoToPodcast: { selectedPodcast = $0 }) }
-        .modifier(EpisodeSwipeActions(episode: episode, section: .someday, inbox: false,
-                                      onGoToPodcast: { selectedPodcast = $0 }))
-        .episodeListRow()
+        EpisodeRow(episode: episode, artworkSurface: .someday, style: .queue)
+            .selectable(selecting, section: .someday, onGoToPodcast: { selectedPodcast = $0 }) {
+                selectedEpisode = episode
+            }
+            .episodeListRow()
     }
 }
 

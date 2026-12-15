@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PodcastDetail: View {
+    @State private var selecting = false
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @AppStorage(PodcastArtworkBackgroundSetting.key(for: .podcast))
@@ -56,16 +57,10 @@ struct PodcastDetail: View {
     }
 
     private func episodeRow(_ episode: Episode) -> some View {
-        Button { selectedEpisode = episode } label: {
-            EpisodeRow(episode: episode, artworkSurface: .library, style: .queue,
-                       showsPodcastName: false)
-        }
-        .buttonStyle(.plain)
-        .contextMenu { EpisodeActions(episode: episode, inbox: episode.placement == .inbox) }
-        .modifier(EpisodeSwipeActions(episode: episode, section: .library,
-                                      inbox: episode.placement == .inbox))
-        .listRowSeparator(.hidden)
-        .episodeRowInsets()
+        EpisodeRow(episode: episode, artworkSurface: .library, style: .queue, showsPodcastName: false)
+            .selectable(selecting, section: .library) { selectedEpisode = episode }
+            .listRowSeparator(.hidden)
+            .episodeRowInsets()
     }
 
     private var hasUnplayedEpisodes: Bool {
@@ -97,7 +92,8 @@ struct PodcastDetail: View {
     }
 
     var body: some View {
-        List {
+        let rows = visibleEpisodes
+        SelectableEpisodeList(selecting: $selecting, rows: rows) {
             Section {
                 VStack(spacing: 12) {
                     podcastArtworkView
@@ -126,6 +122,7 @@ struct PodcastDetail: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
                 .listRowBackground(Color.clear)
+                .selectionDisabled()
             }
             Section("Episodes") {
                 HStack(spacing: 8) {
@@ -142,17 +139,16 @@ struct PodcastDetail: View {
                         .accessibilityLabel("Clear episode search")
                     }
                 }
-                if visibleEpisodes.isEmpty {
+                .selectionDisabled()
+                if rows.isEmpty {
                     ContentUnavailableView("No Matching Episodes", systemImage: "magnifyingglass",
                                            description: Text("Try another search or episode filter."))
                 }
-                ForEach(visibleEpisodes) { episode in
+                ForEach(rows) { episode in
                     episodeRow(episode)
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .listRowSpacing(8)
         .scrollContentBackground(.hidden)
         .listRowBackground(Rectangle().fill(.regularMaterial))
         .background {
@@ -164,22 +160,24 @@ struct PodcastDetail: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Menu {
-                    Picker("Episodes", selection: $episodeFilter) {
-                        ForEach(EpisodeFilter.allCases) { filter in
-                            Text(LocalizedStringKey(filter.rawValue)).tag(filter)
+            if !selecting {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("Episodes", selection: $episodeFilter) {
+                            ForEach(EpisodeFilter.allCases) { filter in
+                                Text(LocalizedStringKey(filter.rawValue)).tag(filter)
+                            }
                         }
+                    } label: {
+                        Image(systemName: episodeFilter == .all
+                              ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                     }
-                } label: {
-                    Image(systemName: episodeFilter == .all
-                          ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                    .accessibilityLabel("Filter episodes")
+                    .accessibilityValue(Text(LocalizedStringKey(episodeFilter.rawValue)))
+                    podcastActionsMenu
+                    Button("Podcast Settings", systemImage: "gearshape") { settings = true }
+                        .accessibilityLabel("Podcast Settings")
                 }
-                .accessibilityLabel("Filter episodes")
-                .accessibilityValue(Text(LocalizedStringKey(episodeFilter.rawValue)))
-                podcastActionsMenu
-                Button("Podcast Settings", systemImage: "gearshape") { settings = true }
-                    .accessibilityLabel("Podcast Settings")
             }
         }
         .confirmationDialog("Mark all episodes as played?", isPresented: $confirmingMarkAllPlayed,

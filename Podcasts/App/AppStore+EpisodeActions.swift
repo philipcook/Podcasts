@@ -9,47 +9,68 @@ import UIKit
 
 extension AppStore {
     func enqueue(_ episode: Episode, first: Bool) {
-        guard episode.placement != .current else { return }
-        logger.notice("Queue \(first ? "next" : "last", privacy: .public): \(episode.id.uuidString, privacy: .public)")
-        let movedToQueue = episode.placement != .queued
+        enqueue([episode], first: first)
+    }
+
+    func enqueue(_ selection: [Episode], first: Bool) {
+        let rows = selection.filter { $0.placement != .current }
+        guard !rows.isEmpty else { return }
+        logger.notice("Queue \(first ? "next" : "last", privacy: .public): \(rows.count) episodes")
+        let added = rows.filter { $0.placement != .queued }
         let original = queue
-        var rest = original.filter { $0.id != episode.id }
-        episode.placement = .queued
-        if episode.played { episode.progress = 0 }
-        episode.played = false
-        if first { rest.insert(episode, at: 0) } else { rest.append(episode) }
-        assignOrder(rest)
-        if rest.map(\.id) != original.map(\.id) { useCustomQueueOrder() }
+        let ids = Set(rows.map(\.id))
+        let rest = original.filter { !ids.contains($0.id) }
+        for episode in rows {
+            episode.placement = .queued
+            if episode.played { episode.progress = 0 }
+            episode.played = false
+        }
+        let reordered = first ? rows + rest : rest + rows
+        assignOrder(reordered)
+        if reordered.map(\.id) != original.map(\.id) { useCustomQueueOrder() }
         enforceRetention()
-        if movedToQueue && episode.placement == .queued, !ensureChapterGeneration(episode) {
+        for episode in added where episode.placement == .queued && !ensureChapterGeneration(episode) {
             download(episode)
         }
     }
+
     func moveToInbox(_ episode: Episode) {
-        logger.notice("Move to Inbox: \(episode.id.uuidString, privacy: .public)")
-        let movedToInbox = episode.placement != .inbox
-        if episode.placement == .current { playback.stop() }
-        episode.placement = .inbox
-        if episode.played { episode.progress = 0 }
-        episode.played = false
-        enforceRetention()
-        if movedToInbox {
-            startAutomaticDownloads([episode.id])
-        }
+        moveToInbox([episode])
     }
-    func moveToSomeday(_ episode: Episode) {
-        logger.notice("Move to Someday: \(episode.id.uuidString, privacy: .public)")
-        if episode.placement == .current {
-            playback.stop()
-            currentEpisode = nil
+
+    func moveToInbox(_ rows: [Episode]) {
+        logger.notice("Move to Inbox: \(rows.count) episodes")
+        let added = rows.filter { $0.placement != .inbox }
+        for episode in rows {
+            if episode.placement == .current { playback.stop() }
+            episode.placement = .inbox
+            if episode.played { episode.progress = 0 }
+            episode.played = false
         }
-        episode.placement = .someday
-        if episode.played { episode.progress = 0 }
-        episode.played = false
+        enforceRetention()
+        startAutomaticDownloads(added.map(\.id))
+    }
+
+    func moveToSomeday(_ episode: Episode) {
+        moveToSomeday([episode])
+    }
+
+    func moveToSomeday(_ rows: [Episode]) {
+        logger.notice("Move to Someday: \(rows.count) episodes")
+        for episode in rows {
+            if episode.placement == .current {
+                playback.stop()
+                currentEpisode = nil
+            }
+            episode.placement = .someday
+            if episode.played { episode.progress = 0 }
+            episode.played = false
+        }
         persist()
-        download(episode)
+        for episode in rows { download(episode) }
         refreshAccentColor()
     }
+
     func archive(_ episode: Episode, played: Bool = false) {
         logger.notice("Archive\(played ? " as played" : "", privacy: .public): \(episode.id.uuidString, privacy: .public)")
         let wasCurrent = episode.placement == .current
