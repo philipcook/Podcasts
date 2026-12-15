@@ -52,7 +52,7 @@ struct SelectableEpisodeList<Content: View, Options: View, Trailing: View>: View
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if selecting {
                         actions
-                        Button("Done", systemImage: "checkmark") { finish() }
+                        Button("Cancel Selection", systemImage: "xmark") { finish() }
                             .labelStyle(.iconOnly)
                     } else {
                         Menu("Episode options", systemImage: "ellipsis.circle") {

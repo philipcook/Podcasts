@@ -257,7 +257,7 @@ private struct DownloadList: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if selecting {
                     bulkActions
-                    Button("Done", systemImage: "checkmark") { finishSelection() }
+                    Button("Cancel Selection", systemImage: "xmark") { finishSelection() }
                         .labelStyle(.iconOnly)
                 } else {
                     Button("Select", systemImage: "checklist") { selecting = true }
