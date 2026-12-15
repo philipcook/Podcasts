@@ -1570,10 +1570,11 @@ private actor RefreshLoader {
     func testPlayMovesPreviousCurrentToFrontAndPreservesProgress() throws {
         let store = try store()
         try store.subscribe(feed())
+        XCTAssertFalse(try XCTUnwrap(store.podcasts.first).autoDownload)
+        store.updateNetwork(false)
         let rows = store.episodes.sorted { $0.title < $1.title }
         rows[0].placement = .current
         rows[0].progress = 42
-        rows[0].enclosureURL = "http://127.0.0.1:1/previous.mp3"
         store.enqueue(rows[1], first: false)
         let audio = DownloadManager.directory.appendingPathComponent(UUID().uuidString + ".wav")
         try UITestFixtures.writeAudio(to: audio)
@@ -1584,8 +1585,9 @@ private actor RefreshLoader {
         XCTAssertEqual(store.current?.id, rows[2].id)
         XCTAssertEqual(store.queue.map(\.id), [rows[0].id, rows[1].id])
         XCTAssertEqual(rows[0].progress, 42)
-        XCTAssertNotNil(rows[0].downloadToken)
-        store.cancelDownload(rows[0])
+        XCTAssertEqual(rows[0].downloadState, "Not downloaded")
+        XCTAssertNil(rows[0].downloadToken)
+        XCTAssertFalse(rows[0].pendingGeneration)
         store.enqueue(rows[2], first: true)
         XCTAssertEqual(store.current?.id, rows[2].id)
         store.playback.stop()
