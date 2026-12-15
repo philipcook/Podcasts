@@ -76,10 +76,18 @@ extension AppStore {
         episode.localFilename.map { DownloadManager.directory.appendingPathComponent($0) }
     }
     func removeDownloadedAudio(_ episode: Episode) {
-        if current?.id == episode.id { playback.stop() }
-        removeAudio(episode)
+        removeDownloadedAudio([episode])
+    }
+
+    func removeDownloadedAudio(_ selected: [Episode]) {
+        let files = selected.filter { $0.localFilename != nil }
+        guard !files.isEmpty else { return }
+        AppLog.downloads.notice("Removing \(files.count) downloads")
+        if let current, files.contains(where: { $0.id == current.id }) { playback.stop() }
+        for episode in files { removeAudio(episode) }
         persist()
     }
+
     func removeAudio(_ episode: Episode) {
         cancelDeferredDownload(episode)
         analysis.cancel(episode.id)

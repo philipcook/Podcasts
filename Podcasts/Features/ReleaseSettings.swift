@@ -200,64 +200,142 @@ private struct DownloadsView: View {
     }
 
     @Environment(AppStore.self) private var store
+    @State private var selecting = false
     @AppStorage("downloads.sortOrder") private var sortOrder = SortOrder.date
 
     var body: some View {
         let rows = store.episodes.filter { $0.localFilename != nil || $0.downloadState != "Not downloaded" }
             .sorted(by: sortOrder.precedes)
-        List {
-            if rows.isEmpty { Text("No downloads") }
-            ForEach(rows) { episode in
-                DownloadRow(episode: episode)
-            }
-        }
-        .navigationTitle("Manage Downloads")
-        .toolbar {
-            Menu("Sort By", systemImage: "arrow.up.arrow.down") {
-                Picker("Sort By", selection: $sortOrder) {
-                    Text("Date").tag(SortOrder.date)
-                    Text("File Size").tag(SortOrder.fileSize)
+        DownloadList(selecting: $selecting, rows: rows)
+            .navigationTitle("Manage Downloads")
+            .toolbar {
+                if !selecting {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu("Sort By", systemImage: "arrow.up.arrow.down") {
+                            Picker("Sort By", selection: $sortOrder) {
+                                Text("Date").tag(SortOrder.date)
+                                Text("File Size").tag(SortOrder.fileSize)
+                            }
+                        }
+                        .accessibilityValue(sortOrder == .date ? Text("Date") : Text("File Size"))
+                    }
                 }
             }
-            .accessibilityValue(sortOrder == .date ? Text("Date") : Text("File Size"))
-        }
-        .onChange(of: sortOrder) { _, order in
-            AppLog.ui.notice("Downloads sorted by \(order.rawValue, privacy: .public)")
-        }
+            .onChange(of: sortOrder) { _, order in
+                AppLog.ui.notice("Downloads sorted by \(order.rawValue, privacy: .public)")
+            }
     }
 }
 
-private struct DownloadRow: View {
+private struct DownloadList: View {
     @Environment(AppStore.self) private var store
-    let episode: Episode
+    @Binding var selecting: Bool
+    @State private var selection: Set<UUID> = []
+    @State private var pendingRemoval: [Episode] = []
+    let rows: [Episode]
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            PodcastArtwork(url: store.podcast(for: episode)?.displayArtworkURL, size: 44)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(episode.title)
-                Text(episode.downloadState).font(.caption)
-                ViewThatFits(in: .horizontal) {
-                    HStack { metadata }
-                    VStack(alignment: .leading) { metadata }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                if episode.localFilename != nil {
-                    Button("Remove Download", role: .destructive) { store.removeDownloadedAudio(episode) }
-                } else if episode.downloadState == "Downloading" {
-                    ProgressView(value: episode.downloadProgress)
-                    Button("Cancel") { store.cancelDownload(episode) }
+        List(selection: selecting ? $selection : nil) {
+            if rows.isEmpty { Text("No downloads") }
+            ForEach(rows) { episode in
+                EpisodeRow(episode: episode, style: .downloads)
+                    .tag(episode.id)
+                    .swipeActions(edge: .trailing) {
+                        if !selecting { actions(for: episode) }
+                    }
+                    .contextMenu {
+                        if !selecting { actions(for: episode) }
+                    }
+                    .episodeListRow()
+            }
+        }
+        .listStyle(.insetGrouped)
+        .listRowSpacing(8)
+        .environment(\.editMode, .constant(selecting ? .active : .inactive))
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if selecting {
+                    bulkActions
+                    Button("Done") { finishSelection() }
                 } else {
-                    Button("Retry") { store.download(episode) }
+                    Button("Select") { selecting = true }
+                        .disabled(rows.isEmpty)
+                }
+            }
+        }
+        .onChange(of: rows.isEmpty) { _, empty in
+            if empty { finishSelection() }
+        }
+        .confirmationDialog("Remove selected downloads?", isPresented: Binding(
+            get: { !pendingRemoval.isEmpty },
+            set: { if !$0 { pendingRemoval = [] } }
+        ), titleVisibility: .visible, presenting: pendingRemoval) { files in
+            Button("Remove Downloads (\(files.count))", role: .destructive) {
+                store.removeDownloadedAudio(files)
+                finishSelection()
+            }
+        } message: { _ in
+            Text("This removes the audio from this iPhone and keeps your listening history.")
+        }
+    }
+
+    @ViewBuilder private func actions(for episode: Episode) -> some View {
+        if episode.localFilename != nil {
+            Button("Remove Download", systemImage: "trash", role: .destructive) {
+                store.removeDownloadedAudio(episode)
+            }
+        } else if episode.downloadState == "Downloading" {
+            Button("Cancel Download", systemImage: "xmark.circle", role: .destructive) {
+                guard episode.localFilename == nil, episode.downloadState == "Downloading" else { return }
+                store.cancelDownload(episode)
+            }
+        } else {
+            Button("Retry", systemImage: "arrow.clockwise") {
+                guard episode.localFilename == nil, episode.downloadState != "Downloading" else { return }
+                store.download(episode)
+            }
+        }
+    }
+
+    private var bulkActions: some View {
+        let selected = rows.filter { selection.contains($0.id) }
+        let files = selected.filter { $0.localFilename != nil }
+        let pending = selected.filter { $0.localFilename == nil }
+        let active = pending.filter { $0.downloadState == "Downloading" }
+        let retryable = pending.filter { $0.downloadState != "Downloading" }
+        return Menu("Actions (\(selected.count))") {
+            if selected.count < rows.count {
+                Button("Select All") { selection = Set(rows.map(\.id)) }
+            }
+            if !selected.isEmpty {
+                Button("Deselect All") { selection.removeAll() }
+            }
+            Divider()
+            if !retryable.isEmpty {
+                Button("Retry (\(retryable.count))", systemImage: "arrow.clockwise") {
+                    for episode in retryable where episode.localFilename == nil && episode.downloadState != "Downloading" {
+                        store.download(episode)
+                    }
+                    finishSelection()
+                }
+            }
+            if !active.isEmpty {
+                Button("Cancel Downloads (\(active.count))", systemImage: "xmark.circle", role: .destructive) {
+                    store.cancelDownloads(active.filter { $0.localFilename == nil && $0.downloadState == "Downloading" })
+                    finishSelection()
+                }
+            }
+            if !files.isEmpty {
+                Button("Remove Downloads (\(files.count))", systemImage: "trash", role: .destructive) {
+                    pendingRemoval = files
                 }
             }
         }
     }
 
-    @ViewBuilder private var metadata: some View {
-        Text(episode.published, format: .dateTime.day().month().year())
-        Text(FileSizeText.format(episode.fileSize))
+    private func finishSelection() {
+        selecting = false
+        selection.removeAll()
     }
 }
 

@@ -38,7 +38,11 @@ extension AppStore {
     }
 
     func cancelDownload(_ episode: Episode) {
-        cancelDownloadWithoutSaving(episode)
+        cancelDownloads([episode])
+    }
+
+    func cancelDownloads(_ selected: [Episode]) {
+        for episode in selected { cancelDownloadWithoutSaving(episode) }
         persist()
     }
 

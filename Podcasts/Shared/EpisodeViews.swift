@@ -3,7 +3,7 @@ import UIKit
 import WebKit
 
 struct EpisodeRow: View {
-    enum Style { case compact, inbox, queue }
+    enum Style { case compact, inbox, queue, downloads }
     enum PublishDateStyle { case standard, inbox, queue }
 
     @Environment(AppStore.self) private var store
@@ -22,7 +22,11 @@ struct EpisodeRow: View {
     var body: some View {
         let podcast = store.podcast(for: episode)
         HStack(spacing: 12) {
-            if showsArtwork { EpisodeArtwork(episode: episode, surface: artworkSurface, size: 56) }
+            if style == .downloads {
+                PodcastArtwork(url: podcast?.displayArtworkURL, size: 56)
+            } else if showsArtwork {
+                EpisodeArtwork(episode: episode, surface: artworkSurface, size: 56)
+            }
             ZStack {
                 if style != .compact {
                     VStack(alignment: .leading, spacing: 2) {
@@ -45,10 +49,21 @@ struct EpisodeRow: View {
                             Text(podcast?.displayTitle ?? "Podcast").font(rowFont(subheadlineFontSize)).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Text(episode.title).font(rowFont(headlineFontSize, weight: .bold)).lineLimit(2).truncationMode(.tail)
-                        Text(metadata)
-                            .font(rowFont(subheadlineFontSize))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        Group {
+                            if style == .downloads {
+                                ViewThatFits(in: .horizontal) {
+                                    Text("\(metadata) • \(FileSizeText.format(episode.fileSize))").lineLimit(1)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(metadata)
+                                        Text(FileSizeText.format(episode.fileSize))
+                                    }
+                                }
+                            } else {
+                                Text(metadata).lineLimit(1)
+                            }
+                        }
+                        .font(rowFont(subheadlineFontSize))
+                        .foregroundStyle(.secondary)
                     }
                     if style == .compact &&
                         (episode.downloadState == "Downloading" || episode.localFilename != nil || episode.placement == .history) {
@@ -69,7 +84,7 @@ struct EpisodeRow: View {
             }
         }
         .contentShape(Rectangle())
-        .accessibilityValue("Downloaded", isEnabled: style == .inbox && episode.localFilename != nil)
+        .accessibilityValue("Downloaded", isEnabled: (style == .inbox || style == .downloads) && episode.localFilename != nil)
     }
 
     private func rowFont(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
@@ -81,11 +96,14 @@ struct EpisodeRow: View {
             let progress = episode.downloadProgress.isFinite ? min(max(episode.downloadProgress, 0), 1) : 0
             return String(localized: "Downloading... \(Int((progress * 100).rounded()))%")
         }
+        if style == .downloads && episode.downloadState != "Downloaded" {
+            return episode.downloadState
+        }
         let published = episode.published == .distantPast
             ? "Publish date unknown"
             : publishedDate
         let duration = TimeText.listDuration(episode)
-        if episode.localFilename == nil {
+        if style != .downloads && episode.localFilename == nil {
             return "\(published) • \(duration) • \(FileSizeText.format(episode.fileSize))"
         }
         return "\(published) • \(duration)"

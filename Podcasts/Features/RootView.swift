@@ -386,7 +386,7 @@ private struct PlaybackToolbarButton: View {
     }
 }
 
-private extension View {
+extension View {
     func episodeListRow(currentEpisode: Episode? = nil) -> some View {
         listRowSeparator(.hidden)
             .episodeRowInsets()
