@@ -499,12 +499,42 @@ private actor RefreshLoader {
         02:00 Advert: Custodian
         06:40 Outro
         """
-        let (chapters, demoted) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript, duration: 410)
+        let (chapters, demoted, _) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript, duration: 410)
         XCTAssertEqual(chapters.map(\.kind), [.content, .advert, .content, .content, .content, .outro])
         XCTAssertEqual(chapters.map(\.displayTitle), ["Topic", "Advert: Shopify", "Unconfirmed advert: Custodian",
                                                       "Unconfirmed promotion", "Unconfirmed advert: Custodian", "Outro"])
         XCTAssertEqual(demoted.count, 3)
         XCTAssertNil(EpisodeRules.chapterSkip(at: 60, chapters: chapters, bypassIDs: []))
+    }
+
+    func testImportCorrectsEvidenceReturnLinesAndIntroPieces() throws {
+        let lines = ["BJ's gifting event.", "Visit bjs.com.", "A lorry wafted onto the line.", "Welcome back.",
+                     "Today, looking rich.", "Before that, buy our hoodie.", "Anyway, should we get straight into it?",
+                     "Rule one.", "Shopify trial at shopify.co.uk.", "So back to the podcast.", "Taylor's story.", "Bye."]
+        let starts: [Double] = [0, 20, 30, 40, 46, 60, 100, 110, 400, 470, 480, 600]
+        let transcript = lines.indices.map {
+            TranscriptSegment(id: $0, start: starts[$0], end: starts.indices.contains($0 + 1) ? starts[$0 + 1] : 610,
+                              text: lines[$0])
+        }
+        let text = """
+        Evidence 01:00.000 offer buy now | starts 01:00.000 "Before that" | ends 01:40.000 | Promotion: Hoodie
+        Evidence 06:40.000 website shopify.co.uk | starts 06:40.000 "Shopify" | ends 07:50.000 | Advert: Shopify
+        00:00.000 Advert: BJ's
+        00:30.000 Near miss
+        00:40.000 Intro
+        00:46.000 Looking rich
+        06:40.000 Advert: Shopify
+        07:51.000 Taylor
+        10:00.000 Outro
+        """
+        let (chapters, demoted, adjusted) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript,
+                                                                                 duration: 610)
+        XCTAssertEqual(chapters.map(\.displayTitle),
+                       ["Advert: BJ's", "Intro", "Looking rich", "Promotion: Hoodie", "Looking rich", "Advert: Shopify",
+                        "Taylor", "Outro"])
+        XCTAssertEqual(chapters.map(\.start), [0, 30, 46, 60, 100, 400, 470, 600])
+        XCTAssertTrue(demoted.isEmpty)
+        XCTAssertEqual(adjusted.count, 4)
     }
 
     func testShortcutChapterImportRequiresMatchingTranscriptAndPersists() throws {

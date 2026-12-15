@@ -162,11 +162,14 @@ enum ShortcutChapters {
         try checkedChapters(from: text, transcript: transcript, duration: duration).chapters
     }
 
-    /// Each Shortcut start also closes the previous chapter. Unsupported adverts and promotions are kept playable,
-    /// with the reason for each returned for the analysis log.
-    static func checkedChapters(from text: String, transcript: [TranscriptSegment],
-                                duration: Double?) throws -> (chapters: [Chapter], demoted: [String]) {
-        let entries = parse(text).sorted { $0.time < $1.time }
+    /// Each Shortcut start also closes the previous chapter. Breaks the model found in its evidence scan but left out
+    /// of the chapter list are added, return lines and short pieces beside the Intro or Outro are tidied, and
+    /// unsupported adverts and promotions are kept playable. Each change is returned for the analysis log.
+    static func checkedChapters(from text: String, transcript: [TranscriptSegment], duration: Double?) throws
+        -> (chapters: [Chapter], demoted: [String], adjusted: [String]) {
+        var adjusted: [String] = []
+        let entries = addingEvidenceBreaks(to: parse(text).sorted { $0.time < $1.time }, text: text,
+                                           transcript: transcript, adjusted: &adjusted)
         guard !entries.isEmpty else {
             throw AppFailure.message("No chapter timestamps were found. Each line must start with a time, such as 04:15 Topic.")
         }
@@ -189,8 +192,96 @@ enum ShortcutChapters {
                                     marker: entry.kind, imported: true))
         }
         coverOpening(&chapters, firstSpeech: transcript.first?.start)
+        adjusted += moveReturnLines(&chapters, transcript: transcript)
+        adjusted += mergeShortPiecesIntoIntroAndOutro(&chapters)
         let demoted = demoteUnsupportedBreaks(&chapters, transcript: transcript)
-        return (chapters, demoted)
+        return (chapters, demoted, adjusted)
+    }
+
+    /// Reads `Evidence … | starts <time> "…" | ends <time> | Advert: Brand` lines. The ends time is the start of the
+    /// break's last line.
+    static func evidenceBreaks(_ text: String) -> [(start: Double, end: Double, kind: ChapterKind, title: String)] {
+        let pattern = /(?i)^evidence\b.*\|\s*starts\s+([\d:.,]+).*\|\s*ends\s+([\d:.,]+)[^|]*\|([^|]*)$/
+        return text.split(whereSeparator: \.isNewline).compactMap { line in
+            let cleaned = line.replacing("**", with: "").trimmingCharacters(in: .whitespaces)
+            guard let match = cleaned.wholeMatch(of: pattern), let start = seconds(String(match.1)),
+                  let end = seconds(String(match.2)), end >= start else { return nil }
+            let (kind, title) = classify(String(match.3))
+            guard kind == .advert || kind == .promotion else { return nil }
+            return (start, end, kind, title)
+        }
+    }
+
+    /// Adds an advert or promotion from the evidence scan when the chapter list has nothing between its first line and
+    /// the line after it, and resumes the preceding editorial chapter afterwards.
+    static func addingEvidenceBreaks(to entries: [Entry], text: String, transcript: [TranscriptSegment],
+                                     adjusted: inout [String]) -> [Entry] {
+        var entries = entries
+        func line(at time: Double) -> Int? {
+            transcript.indices.min { abs(transcript[$0].start - time) < abs(transcript[$1].start - time) }
+                .flatMap { abs(transcript[$0].start - time) <= 0.5 ? $0 : nil }
+        }
+        for evidence in evidenceBreaks(text) {
+            guard let first = line(at: evidence.start), let last = line(at: evidence.end), last >= first else { continue }
+            let start = transcript[first].start
+            let resume = transcript.indices.contains(last + 1) ? transcript[last + 1].start : nil
+            guard !entries.contains(where: { $0.time >= start - 0.5 && $0.time < (resume ?? .infinity) }) else { continue }
+            let previous = entries.last { $0.time < start }
+            entries.append(Entry(time: start, kind: evidence.kind, title: evidence.title))
+            if let resume {
+                let title = previous?.kind == .content ? previous?.title ?? "" : ""
+                entries.append(Entry(time: resume, kind: .content, title: title))
+            }
+            entries.sort { $0.time < $1.time }
+            adjusted.append("\(timestamp(start)) added \(evidence.kind.rawValue) \(evidence.title) from evidence"
+                            + (resume.map { ", editorial resumes \(timestamp($0))" } ?? ""))
+        }
+        return entries
+    }
+
+    /// A return such as "So back to the podcast" belongs to the editorial chapter after the break, not the break.
+    static func moveReturnLines(_ chapters: inout [Chapter], transcript: [TranscriptSegment]) -> [String] {
+        let returnLine = /(?i)\bback to (the )?(podcast|show|episode|programme|program|conversation|interview|chat)\b|\bwhere were we\b|^(anyway|anyways|right|okay|ok|so|alright|all right)\W+(should we|let's|lets) (get|crack|move|carry|jump)/
+        var moved: [String] = []
+        for i in chapters.indices.dropLast() where chapters[i].kind == .advert || chapters[i].kind == .promotion {
+            let inside = transcript.filter { $0.start >= chapters[i].start - 0.0005 && $0.start < chapters[i].end }
+            guard inside.count > 1, let last = inside.last, last.text.firstMatch(of: returnLine) != nil else { continue }
+            chapters[i].end = last.start
+            chapters[i + 1].start = last.start
+            moved.append("\(timestamp(last.start)) return line \"\(last.text)\" moved out of \(chapters[i].kind.rawValue) \(chapters[i].title)")
+        }
+        return moved
+    }
+
+    static let shortPieceDuration: Double = 20
+
+    /// A brief editorial piece between the episode edge or a break and the Intro or Outro, such as a cold-open teaser
+    /// or a final goodbye, belongs to the Intro or Outro rather than standing alone.
+    static func mergeShortPiecesIntoIntroAndOutro(_ chapters: inout [Chapter]) -> [String] {
+        var merged: [String] = []
+        func isShortPiece(_ i: Int) -> Bool {
+            chapters.indices.contains(i) && chapters[i].kind == .content
+                && chapters[i].end - chapters[i].start < shortPieceDuration
+        }
+        func isEdgeOrBreak(_ i: Int) -> Bool {
+            !chapters.indices.contains(i) || chapters[i].kind == .advert || chapters[i].kind == .promotion
+        }
+        var i = 0
+        while i < chapters.count {
+            if chapters[i].kind == .intro, isShortPiece(i - 1), isEdgeOrBreak(i - 2) {
+                merged.append("\(timestamp(chapters[i - 1].start)) \"\(chapters[i - 1].title)\" merged into Intro")
+                chapters[i].start = chapters[i - 1].start
+                chapters.remove(at: i - 1)
+                continue
+            }
+            if chapters[i].kind == .outro, isShortPiece(i + 1), isEdgeOrBreak(i + 2) {
+                merged.append("\(timestamp(chapters[i + 1].start)) \"\(chapters[i + 1].title)\" merged into Outro")
+                chapters[i].end = chapters[i + 1].end
+                chapters.remove(at: i + 1)
+            }
+            i += 1
+        }
+        return merged
     }
 
     private static let brandStopWords: Set = ["the", "and", "for", "with", "from", "podcast", "show"]
@@ -542,6 +633,10 @@ extension AppStore {
             let checked = try ShortcutChapters.checkedChapters(from: text, transcript: episode.savedTranscript,
                                                                duration: episode.duration)
             imported = checked.chapters
+            if !checked.adjusted.isEmpty {
+                AppLog.chapters.notice("Adjusted \(checked.adjusted.count, privacy: .public) imported chapter boundaries: \(episode.id.uuidString, privacy: .public)")
+                AnalysisLog.append("ADJUSTED:\n" + checked.adjusted.map { "  " + $0 }.joined(separator: "\n"), to: logID)
+            }
             if !checked.demoted.isEmpty {
                 AppLog.chapters.notice("Kept \(checked.demoted.count, privacy: .public) unsupported imported breaks playable: \(episode.id.uuidString, privacy: .public)")
                 AnalysisLog.append("DEMOTED TO PLAYABLE:\n" + checked.demoted.map { "  " + $0 }.joined(separator: "\n"), to: logID)
