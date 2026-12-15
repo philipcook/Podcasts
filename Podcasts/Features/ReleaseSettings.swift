@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 
 struct PlayerPreferences: View {
@@ -185,28 +186,78 @@ struct PrivacyPolicyView: View {
 }
 
 private struct DownloadsView: View {
+    private enum SortOrder: String {
+        case date, fileSize
+
+        func precedes(_ lhs: Episode, _ rhs: Episode) -> Bool {
+            if self == .fileSize {
+                let left = max(lhs.fileSize ?? 0, 0)
+                let right = max(rhs.fileSize ?? 0, 0)
+                if left != right { return left > right }
+            }
+            return lhs.published > rhs.published
+        }
+    }
+
     @Environment(AppStore.self) private var store
+    @AppStorage("downloads.sortOrder") private var sortOrder = SortOrder.date
+
     var body: some View {
         let rows = store.episodes.filter { $0.localFilename != nil || $0.downloadState != "Not downloaded" }
-            .sorted { $0.published > $1.published }
+            .sorted(by: sortOrder.precedes)
         List {
             if rows.isEmpty { Text("No downloads") }
             ForEach(rows) { episode in
-                VStack(alignment: .leading) {
-                    Text(episode.title)
-                    Text(episode.downloadState).font(.caption)
-                    if episode.localFilename != nil {
-                        if let bytes = episode.fileSize { Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)).font(.caption) }
-                        Button("Remove Download", role: .destructive) { store.removeDownloadedAudio(episode) }
-                    } else if episode.downloadState == "Downloading" {
-                        ProgressView(value: episode.downloadProgress)
-                        Button("Cancel") { store.cancelDownload(episode) }
-                    } else {
-                        Button("Retry") { store.download(episode) }
-                    }
+                DownloadRow(episode: episode)
+            }
+        }
+        .navigationTitle("Manage Downloads")
+        .toolbar {
+            Menu("Sort By", systemImage: "arrow.up.arrow.down") {
+                Picker("Sort By", selection: $sortOrder) {
+                    Text("Date").tag(SortOrder.date)
+                    Text("File Size").tag(SortOrder.fileSize)
                 }
             }
-        }.navigationTitle("Manage Downloads")
+            .accessibilityValue(sortOrder == .date ? Text("Date") : Text("File Size"))
+        }
+        .onChange(of: sortOrder) { _, order in
+            AppLog.ui.notice("Downloads sorted by \(order.rawValue, privacy: .public)")
+        }
+    }
+}
+
+private struct DownloadRow: View {
+    @Environment(AppStore.self) private var store
+    let episode: Episode
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            PodcastArtwork(url: store.podcast(for: episode)?.displayArtworkURL, size: 44)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(episode.title)
+                Text(episode.downloadState).font(.caption)
+                ViewThatFits(in: .horizontal) {
+                    HStack { metadata }
+                    VStack(alignment: .leading) { metadata }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                if episode.localFilename != nil {
+                    Button("Remove Download", role: .destructive) { store.removeDownloadedAudio(episode) }
+                } else if episode.downloadState == "Downloading" {
+                    ProgressView(value: episode.downloadProgress)
+                    Button("Cancel") { store.cancelDownload(episode) }
+                } else {
+                    Button("Retry") { store.download(episode) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var metadata: some View {
+        Text(episode.published, format: .dateTime.day().month().year())
+        Text(FileSizeText.format(episode.fileSize))
     }
 }
 
