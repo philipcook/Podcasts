@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import WebKit
 
-private struct PlayButtonForeground: ShapeStyle {
+private struct ActionButtonForeground: ShapeStyle {
     let tint: Color
 
     func resolve(in environment: EnvironmentValues) -> Color {
@@ -19,6 +19,7 @@ struct EpisodeDetail: View {
     @AppStorage(PodcastArtworkBackgroundSetting.key(for: .episode))
     private var backgroundStyle = PodcastBackgroundStyle.none
     let episode: Episode
+    @State private var selectedPodcast: Podcast?
 
     private var showNotesSection: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -28,25 +29,17 @@ struct EpisodeDetail: View {
         }
     }
 
-    private func actionIcon(_ symbol: String) -> some View {
-        Image(systemName: symbol)
-            .font(.title)
-            .frame(width: 44, height: 44)
-            .background {
-                if backgroundStyle != .none {
-                    Circle().fill(.black.opacity(0.55))
-                }
-            }
+    private var actionControls: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { actions }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading) { actions }
+        }
     }
 
-    private var actionControls: some View {
-        let playTint = backgroundStyle == .none ? store.accentColor : Color.white
-        return HStack {
+    @ViewBuilder private var actions: some View {
+        let tint = backgroundStyle == .none ? store.accentColor : Color.white
+        Group {
             Button("Play", systemImage: "play.fill") { store.play(episode) }
-                .buttonStyle(.borderedProminent)
-                .tint(playTint)
-                .foregroundStyle(PlayButtonForeground(tint: playTint))
-                .fontWeight(.semibold)
             if episode.localFilename == nil {
                 if episode.downloadState == "Downloading" {
                     ProgressView(value: episode.downloadProgress)
@@ -54,29 +47,31 @@ struct EpisodeDetail: View {
                         .frame(width: 44, height: 44)
                         .accessibilityLabel("Downloading")
                 } else {
-                    Button {
+                    Button("Download", systemImage: EpisodeAction.download.systemImage) {
                         store.download(episode)
-                    } label: {
-                        actionIcon(EpisodeAction.download.systemImage)
                     }
-                    .accessibilityLabel("Download")
                 }
             }
-            Button {
-                EpisodeAction.archive.perform(episode, store: store, inbox: episode.placement == .inbox,
-                                              onGoToPodcast: nil)
-            } label: {
-                actionIcon(episode.placement == .history ? "tray.and.arrow.up" : EpisodeAction.archive.systemImage)
-            }
-            .accessibilityLabel(EpisodeAction.archive.title(for: episode))
-            Menu {
-                EpisodeActions(episode: episode, inbox: episode.placement == .inbox,
-                               excludedActions: [.download, .archive])
-            } label: {
-                actionIcon("ellipsis.circle")
-            }
-            .accessibilityLabel("Episode actions")
         }
+        .buttonStyle(.borderedProminent)
+        .tint(tint)
+        .foregroundStyle(ActionButtonForeground(tint: tint))
+        .fontWeight(.semibold)
+
+        Menu {
+            EpisodeActions(episode: episode, inbox: episode.placement == .inbox,
+                           isEpisodeDetail: true, onGoToPodcast: { selectedPodcast = $0 })
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.title)
+                .frame(width: 44, height: 44)
+                .background {
+                    if backgroundStyle != .none {
+                        Circle().fill(.black.opacity(0.55))
+                    }
+                }
+        }
+        .accessibilityLabel("Episode actions")
     }
 
     @ViewBuilder
@@ -135,6 +130,7 @@ struct EpisodeDetail: View {
         }
         .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
         .tint(backgroundStyle == .none ? Color.accentColor : Color.white)
+        .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
         .navigationTitle("Episode")
         .navigationBarTitleDisplayMode(.inline)
     }

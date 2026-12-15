@@ -75,9 +75,10 @@ struct PlayerView: View {
     private var backgroundStyle = PodcastBackgroundStyle.none
     @State private var destination: PlayerDestination?
     @State private var scrubPosition: Double?
-    enum PlayerDestination: String, Identifiable {
+    enum PlayerDestination: Hashable, Identifiable {
         case chapters, transcript, showNotes, episode
-        var id: String { rawValue }
+        case podcast(Podcast)
+        var id: Self { self }
     }
 
     @ViewBuilder
@@ -87,6 +88,7 @@ struct PlayerView: View {
         case .transcript: TranscriptView(episode: episode)
         case .showNotes: ShowNotesView(episode: episode)
         case .episode: EpisodeDetail(episode: episode)
+        case .podcast(let podcast): PodcastDetail(podcast: podcast)
         }
     }
 
@@ -126,7 +128,8 @@ struct PlayerView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             PlayerPreferences(episode: episode)
-                            EpisodeActions(episode: episode)
+                            Divider()
+                            EpisodeActions(episode: episode, onGoToPodcast: { destination = .podcast($0) })
                         } label: { Image(systemName: "ellipsis") }
                             .accessibilityLabel("Episode actions")
                     }
@@ -154,11 +157,16 @@ struct PlayerView: View {
             VStack(spacing: 24) {
                 EpisodeArtwork(episode: episode, surface: .nowPlaying, size: 280)
                 VStack(spacing: 6) {
-                    Text(store.podcast(for: episode)?.displayTitle ?? "")
+                    if let podcast = store.podcast(for: episode) {
+                        Button { destination = .podcast(podcast) } label: {
+                            Text(podcast.displayTitle)
+                                .multilineTextAlignment(.center)
+                        }
+                        .buttonStyle(.plain)
                         .foregroundStyle(backgroundStyle == .none
                                          ? Color(uiColor: .secondaryLabel)
                                          : .white.opacity(0.72))
-                        .multilineTextAlignment(.center)
+                    }
                     Button { destination = .episode } label: { Text(episode.title).font(.title2.bold()).multilineTextAlignment(.center) }
                         .buttonStyle(.plain)
                     if let title = playback.currentChapterTitle(for: episode) {

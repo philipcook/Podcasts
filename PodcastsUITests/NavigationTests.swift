@@ -234,15 +234,32 @@ import XCTest
         let episode = app.staticTexts["Episode 2"].firstMatch
         XCTAssertTrue(episode.waitForExistence(timeout: 10))
         episode.press(forDuration: 1.2)
-        for action in ["Podcast", "Play", "Play Next", "Play Last", "Archive", "Move to Inbox", "Move to Someday", "Mark Played", "Generate Chapters"] {
+        for action in ["Podcast", "Play", "Play Next", "Play Last", "Archive", "Move to Inbox", "Move to Someday", "Mark Played"] {
             XCTAssertTrue(app.buttons[action].firstMatch.exists, "Missing \(action)")
         }
 
+        XCTAssertFalse(app.buttons["Generate Chapters"].exists)
         app.buttons["Move to Inbox"].tap()
         app.tabBars.buttons["Inbox"].tap()
         XCTAssertTrue(app.staticTexts["Episode 2"].waitForExistence(timeout: 5))
         app.staticTexts["Episode 3"].firstMatch.press(forDuration: 1.2)
+        XCTAssertFalse(app.buttons["Generate Chapters"].exists)
         XCTAssertTrue(app.buttons["Download"].firstMatch.exists)
+    }
+
+    func testEpisodeDetailActionsAndPodcastNavigation() {
+        let app = launch()
+        app.tabBars.buttons["Inbox"].tap()
+        let episode = app.staticTexts["Episode 3"].firstMatch
+        XCTAssertTrue(episode.waitForExistence(timeout: 5))
+        episode.tap()
+        XCTAssertTrue(app.buttons["Download"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Archive"].exists)
+        app.buttons["Episode actions"].tap()
+        XCTAssertTrue(app.buttons["Archive"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Generate Chapters"].exists)
+        app.buttons["Podcast"].tap()
+        XCTAssertTrue(app.buttons["Filter episodes"].waitForExistence(timeout: 5))
     }
 
     func testArchiveFromInboxKeepsEpisodeInLibrary() {
@@ -358,9 +375,10 @@ import XCTest
             XCTAssertTrue(saved.waitForExistence(timeout: 5))
             saved.press(forDuration: 1.2)
             for action in ["Podcast", "Play", "Play Next", "Play Last", "Archive",
-                           "Move to Inbox", "Mark Played", "Generate Chapters"] {
+                           "Move to Inbox", "Mark Played"] {
                 XCTAssertTrue(app.buttons[action].firstMatch.exists, "Missing \(action)")
             }
+            XCTAssertFalse(app.buttons["Generate Chapters"].exists)
             XCTAssertFalse(app.buttons["Download"].exists)
             app.buttons["Play Last"].firstMatch.tap()
             XCTAssertFalse(app.staticTexts[title].exists)
@@ -499,10 +517,11 @@ import XCTest
         if !episode.isHittable { app.swipeUp() }
         XCTAssertTrue(episode.waitForExistence(timeout: 5))
         episode.press(forDuration: 1.2)
-        for action in ["Play", "Play Next", "Play Last", "Archive",
-                       "Move to Inbox", "Move to Someday", "Mark Unplayed", "Generate Chapters"] {
+        for action in ["Play", "Play Next", "Play Last", "Unarchive",
+                       "Move to Inbox", "Move to Someday", "Mark Unplayed"] {
             XCTAssertTrue(app.buttons[action].firstMatch.exists, "Missing \(action)")
         }
+        XCTAssertFalse(app.buttons["Generate Chapters"].exists)
         XCTAssertTrue(app.buttons["Mark Unplayed"].firstMatch.exists)
         XCTAssertFalse(app.buttons["Mark Played"].exists)
         app.buttons["Mark Unplayed"].tap()
@@ -548,6 +567,25 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Show Notes"].waitForExistence(timeout: 5))
     }
 
+    func testNowPlayingOpensPodcastFromShowNameAndMenu() {
+        let app = launch()
+        let player = app.buttons["Open player"]
+        XCTAssertTrue(player.waitForExistence(timeout: 10))
+        player.tap()
+
+        let showName = app.buttons["Example Podcast"]
+        XCTAssertTrue(showName.waitForExistence(timeout: 5))
+        showName.tap()
+        let podcast = app.navigationBars["Example Podcast"]
+        XCTAssertTrue(podcast.waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(podcast.waitForNonExistence(timeout: 5))
+
+        app.buttons["Episode actions"].tap()
+        app.buttons["Podcast"].tap()
+        XCTAssertTrue(podcast.waitForExistence(timeout: 5))
+    }
+
     func testGoToPodcastFromQueueAndInbox() {
         let app = launch()
         for (tab, title) in [("Queue", "Episode 1"), ("Queue", "Episode 2"), ("Inbox", "Episode 3")] {
@@ -582,6 +620,7 @@ import XCTest
 
         miniPlayer.tap()
         app.buttons["Episode actions"].tap()
+        XCTAssertFalse(app.buttons["Generate Chapters"].exists)
         app.buttons["Move to Inbox"].tap()
         app.buttons["Close"].tap()
         XCTAssertTrue(miniPlayer.waitForNonExistence(timeout: 5))

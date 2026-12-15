@@ -338,63 +338,33 @@ struct EpisodeActions: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
     var inbox: Bool = false
-    var excludedActions: Set<EpisodeAction> = []
+    var isEpisodeDetail = false
     var onGoToPodcast: ((Podcast) -> Void)?
 
-    private var contextActions: [EpisodeAction?] {
-        if inbox || episode.placement == .inbox {
-            return [
-                .goToPodcast, nil,
-                .download, .play, .playNext, .playLast, nil,
-                .moveToSomeday, nil,
-                .markPlayed, .archive, nil,
-                .generateChapters
-            ]
-        }
-        if episode.placement == .queued || episode.placement == .current {
-            return [
-                .goToPodcast, nil,
-                .play, .playNext, .playLast, nil,
-                .moveToInbox, .moveToSomeday, nil,
-                .markPlayed, .archive, nil,
-                .generateChapters
-            ]
-        }
-        if episode.placement == .someday {
-            return [
-                .goToPodcast, nil,
-                .play, .playNext, .playLast, nil,
-                .moveToInbox, nil,
-                .markPlayed, .archive, nil,
-                .generateChapters
-            ]
-        }
-        if episode.placement == .history {
-            return [
-                .play, .playNext, .playLast, nil,
-                .moveToInbox, .moveToSomeday, nil,
-                .markUnplayed, .archive, nil,
-                .generateChapters
-            ]
-        }
-        return EpisodeAction.allCases.map(Optional.some)
-    }
-
-    private static let playbackRow: [EpisodeAction] = [.play, .playNext, .playLast]
-
     var body: some View {
-        ForEach(Array(contextActions.enumerated()), id: \.offset) { _, action in
-            if let action {
-                if action == .play {
-                    ControlGroup {
-                        ForEach(Self.playbackRow) { button(for: $0) }
-                    }
-                } else if !Self.playbackRow.contains(action) {
-                    button(for: action)
-                }
-            } else {
-                Divider()
-            }
+        if onGoToPodcast != nil, store.podcast(for: episode) != nil {
+            button(for: .goToPodcast)
+            Divider()
+        }
+        if !isEpisodeDetail {
+            button(for: .download)
+        }
+        ControlGroup {
+            button(for: .play)
+            button(for: .playNext)
+            button(for: .playLast)
+        }
+        Divider()
+        button(for: .moveToInbox)
+        if episode.placement != .someday {
+            button(for: .moveToSomeday)
+        }
+        Divider()
+        button(for: episode.played ? .markUnplayed : .markPlayed)
+        button(for: .archive)
+        if isEpisodeDetail {
+            Divider()
+            button(for: .generateChapters)
         }
         Divider()
         Button("Share Episode", systemImage: "square.and.arrow.up") {
@@ -404,8 +374,7 @@ struct EpisodeActions: View {
     }
 
     @ViewBuilder private func button(for action: EpisodeAction) -> some View {
-        if !excludedActions.contains(action),
-           action.isVisible(for: episode, inbox: inbox,
+        if action.isVisible(for: episode, inbox: inbox,
                             canGoToPodcast: onGoToPodcast != nil && store.podcast(for: episode) != nil) {
             Button {
                 action.perform(episode, store: store, inbox: inbox, onGoToPodcast: onGoToPodcast)
