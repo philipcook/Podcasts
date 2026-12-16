@@ -84,7 +84,10 @@ import UserNotifications
         BackgroundWork.register()
         let notificationCenter = UNUserNotificationCenter.current()
         notificationCenter.delegate = self
-        notificationCenter.setNotificationCategories([EpisodeAlert.category])
+        notificationCenter.setNotificationCategories([
+            EpisodeAlert.category,
+            UNNotificationCategory(identifier: ChapterAutomation.category, actions: [], intentIdentifiers: [], options: [])
+        ])
         if Self.monitorOnLaunch, let store = Self.store {
             store.feedMonitor.start(store.podcasts)
         }
@@ -163,7 +166,7 @@ import UserNotifications
             }
             guard let episodeID, let episode = store.episode(withID: episodeID) else { return }
             switch action {
-            case EpisodeAlert.downloadActionIdentifier: store.download(episode)
+            case EpisodeAlert.downloadActionIdentifier: store.generate(episode)
             case EpisodeAlert.playActionIdentifier: store.play(episode)
             case EpisodeAlert.nextActionIdentifier: store.enqueue(episode, first: true)
             case EpisodeAlert.lastActionIdentifier: store.enqueue(episode, first: false)
