@@ -149,8 +149,8 @@ HTTP URL through the subscribe route. Avoid publishing links containing private 
 - Auto-Download downloads newly received Inbox episodes for that podcast. Turning it on does not
   download episodes already in Inbox. Moving an episode to Inbox also follows the setting.
   Turning it off cancels outstanding automatic Inbox downloads recorded by this version.
-  Manual requests, Queue and Someday moves and existing audio are preserved. Streaming and
-  player restoration do not request missing audio for chapter generation with Auto-Download off.
+  Manual requests, Queue and Someday moves and existing audio are preserved. Playing an episode
+  requests a download for chapter generation; player restoration alone does not.
   The filled download icon in Inbox indicates a local copy. Some feeds omit the file size.
 - Settings › Notifications selects shows for new episode alerts. Individual Podcast Settings
   use the same switch. All shows start selected. Feed Monitoring and New Episode Alerts
@@ -163,11 +163,8 @@ HTTP URL through the subscribe route. Avoid publishing links containing private 
 
 ### Transcription, chapters, and ads
 
-**Settings › Chapters › Automatically Analyze Downloads** is on by default. In **Podcast
-Settings › Analyze Downloads**, each show can follow the app default or override it. Turning off
-automatic analysis prevents new automatic jobs without changing saved chapters or jobs already
-queued. **Generate Chapters** and explicit Shortcut requests still work on demand and download
-audio if needed.
+Every completed download is queued for chapter generation. **Generate Chapters** and explicit
+Shortcut requests also work on demand and download audio if needed.
 Apple Speech saves the timestamped transcript to the episode as soon as transcription finishes.
 Open **Transcript** in the player to read it while chapters are being generated, while Apple
 Intelligence is unavailable, or after a chapter error. Tapping a timestamp requires the matching download.
@@ -236,8 +233,8 @@ The app provides these actions in Shortcuts without opening its interface:
 
 Turn on **Settings › Chapters › Chapters from Shortcut** to use a cloud model, such as ChatGPT through the
 Shortcuts **Use Model** action, instead of on-device classification. Downloads are still transcribed
-on the iPhone, but the app does not classify them. Downloads with automatic analysis enabled, and
-episodes requested with **Generate Chapters**, join a persistent FIFO queue. The app posts one silent notification
+on the iPhone, but the app does not classify them. Downloads and episodes requested with
+**Generate Chapters** join a persistent FIFO queue. The app posts one silent notification
 titled **Transcript Available** at a time after its transcript is ready, whose text is an opaque request URL for this transcript and download. Allow notifications
 for the app so these can be delivered. A successful **Import Chapters** advances the queue.
 

@@ -70,7 +70,7 @@ extension AppStore {
         playbackMessage = nil
         logger.notice("Play \(episode.id.uuidString, privacy: .public) [\(episode.id.uuidString, privacy: .public)]")
         if current?.id == episode.id {
-            preparePlaybackChapters(episode)
+            preparePlaybackChapters(episode, downloadForPlayback: true)
             playback.resume()
             return
         }
@@ -121,7 +121,7 @@ extension AppStore {
         episode.lastActivity = .now
         persist()
         if let movedToQueue { preparePlaybackChapters(movedToQueue) }
-        preparePlaybackChapters(episode)
+        preparePlaybackChapters(episode, downloadForPlayback: true)
         refreshAccentColor()
         playback.load(episode, autoplay: true, preparedAsset: asset)
     }

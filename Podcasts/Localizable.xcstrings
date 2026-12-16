@@ -61,42 +61,12 @@
         }
       }
     },
-    "Analyze Downloads" : {
-      "localizations" : {
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Analyse Downloads"
-          }
-        }
-      }
-    },
     "Auto-Download" : {
       "localizations" : {
         "en-GB" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Auto-Download"
-          }
-        }
-      }
-    },
-    "Auto-Download downloads new Inbox episodes. Moving an episode to Queue or Someday downloads it regardless of this setting. Analyze Downloads controls whether downloads are transcribed and queued for chapters." : {
-      "localizations" : {
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Auto-Download downloads new Inbox episodes. Moving an episode to Queue or Someday downloads it regardless of this setting. Analyse Downloads controls whether downloads are transcribed and queued for chapters."
-          }
-        }
-      }
-    },
-    "Automatically Analyze Downloads" : {
-      "localizations" : {
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Automatically Analyse Downloads"
           }
         }
       }

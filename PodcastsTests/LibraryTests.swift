@@ -1247,7 +1247,7 @@ private actor RefreshLoader {
         try store.subscribe(feed())
         let existing = try XCTUnwrap(store.podcasts.first)
         existing.title = "My Show Name"
-        store.setAutomaticDownloadAnalysisOverride(false, for: existing)
+        existing.automaticDownloadAnalysisOverride = false
         let originalEpisodes = store.episodes.count
         try store.save()
 
@@ -1286,8 +1286,9 @@ private actor RefreshLoader {
         var secondFeed = feed()
         secondFeed.url = "https://example.com/other"
         try store.subscribe(secondFeed)
-        store.setAutomaticDownloadAnalysisOverride(false, for: store.podcasts[0])
-        store.setAutomaticDownloadAnalysisOverride(true, for: store.podcasts[1])
+        store.podcasts[0].automaticDownloadAnalysisOverride = false
+        store.podcasts[1].automaticDownloadAnalysisOverride = true
+        try store.save()
         let reloaded = try AppStore(context: ModelContext(store.context.container), defaults: store.defaults)
         XCTAssertEqual(reloaded.podcasts.first { $0.feedURL == firstFeed.url }?.automaticDownloadAnalysisOverride, false)
         XCTAssertEqual(reloaded.podcasts.first { $0.feedURL == secondFeed.url }?.automaticDownloadAnalysisOverride, true)
@@ -1736,12 +1737,14 @@ private actor RefreshLoader {
         episode.downloadToken = nil
         XCTAssertFalse(try store.acceptDownload(id: episode.id, token: "new", filename: "new.mp3", duration: 100))
     }
-    func testDownloadAnalysisUsesPodcastOverrideAndPreservesNotificationAndShortcutRequests() throws {
+    func testEveryDownloadQueuesAnalysisDespiteLegacyOptOuts() throws {
         let defaults = testDefaults()
         defaults.set(true, forKey: ChapterAutomation.settingKey)
+        defaults.set(false, forKey: "chapters.automaticDownloadAnalysis")
         let store = try store(defaults: defaults)
         try store.subscribe(feed(episodeCount: 5))
         let podcast = try XCTUnwrap(store.podcasts.first)
+        podcast.automaticDownloadAnalysisOverride = false
         // Subscribing places only the newest episode in Inbox.
         for episode in store.episodes { episode.placement = .inbox }
         let episodes = store.inbox
@@ -1757,23 +1760,21 @@ private actor RefreshLoader {
                                                    filename: "\(episode.id).mp3", duration: 100))
         }
 
-        store.automaticallyAnalyzeDownloads = false
         startDownload(episodes[0])
         try finishDownload(episodes[0])
-        XCTAssertFalse(episodes[0].pendingGeneration)
-        XCTAssertFalse(store.shortcutChapterJobs.contains { $0.episodeID == episodes[0].id })
+        XCTAssertTrue(episodes[0].pendingGeneration)
+        XCTAssertTrue(store.shortcutChapterJobs.contains { $0.episodeID == episodes[0].id })
 
-        store.setAutomaticDownloadAnalysisOverride(true, for: podcast)
+        podcast.automaticDownloadAnalysisOverride = true
         startDownload(episodes[1])
         try finishDownload(episodes[1])
         XCTAssertTrue(episodes[1].pendingGeneration)
 
-        store.automaticallyAnalyzeDownloads = true
-        store.setAutomaticDownloadAnalysisOverride(false, for: podcast)
+        podcast.automaticDownloadAnalysisOverride = false
         startDownload(episodes[2])
         try finishDownload(episodes[2])
-        XCTAssertFalse(episodes[2].pendingGeneration)
-        XCTAssertFalse(store.shortcutChapterJobs.contains { $0.episodeID == episodes[2].id })
+        XCTAssertTrue(episodes[2].pendingGeneration)
+        XCTAssertTrue(store.shortcutChapterJobs.contains { $0.episodeID == episodes[2].id })
 
         startDownload(episodes[3])
         store.generate(episodes[3])
@@ -1784,14 +1785,13 @@ private actor RefreshLoader {
         store.requestShortcutTranscript(episodes[4])
         try finishDownload(episodes[4])
         XCTAssertTrue(episodes[4].pendingGeneration)
-        XCTAssertFalse(store.shortcutChapterJobs.contains { $0.episodeID == episodes[4].id })
+        XCTAssertTrue(store.shortcutChapterJobs.contains { $0.episodeID == episodes[4].id && $0.status != .direct })
     }
 
-    func testQueueingUndownloadedEpisodeRequestsChapterGenerationWhenAutomaticDownloadAnalysisIsOff() throws {
+    func testQueueingUndownloadedEpisodeRequestsChapterGeneration() throws {
         let store = try store()
         try store.subscribe(feed())
         let episode = try XCTUnwrap(store.inbox.first)
-        store.automaticallyAnalyzeDownloads = false
         store.updateNetwork(false)
 
         store.enqueue(episode, first: true)
@@ -1799,6 +1799,45 @@ private actor RefreshLoader {
         XCTAssertEqual(episode.placement, .queued)
         XCTAssertTrue(episode.pendingGeneration)
         XCTAssertEqual(episode.downloadState, "Waiting for connection")
+    }
+
+    func testPlayingUndownloadedInboxEpisodeRequestsDownloadAndChapters() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let episode = try XCTUnwrap(store.inbox.first)
+        XCTAssertFalse(try XCTUnwrap(store.podcasts.first).autoDownload)
+
+        store.preparePlaybackChapters(episode)
+        XCTAssertFalse(episode.pendingGeneration)
+        XCTAssertEqual(episode.downloadState, "Not downloaded")
+
+        store.performInteraction { store.play(episode) }
+        XCTAssertEqual(store.current?.id, episode.id)
+        XCTAssertTrue(episode.pendingGeneration)
+        store.updateNetwork(false)
+        store.finishInteractionWork()
+        XCTAssertEqual(episode.downloadState, "Waiting for connection")
+        let reloaded = try AppStore(context: ModelContext(store.container), defaults: store.defaults)
+        XCTAssertTrue(try XCTUnwrap(reloaded.episode(withID: episode.id)).pendingGeneration)
+        store.cancelDownload(episode)
+        store.playback.stop()
+    }
+
+    func testResumingRestoredUndownloadedEpisodeRequestsDownloadAndChapters() throws {
+        let store = try store()
+        try store.subscribe(feed())
+        let episode = try XCTUnwrap(store.inbox.first)
+        episode.placement = .current
+        store.playback.restore()
+        XCTAssertFalse(episode.pendingGeneration)
+
+        store.performInteraction { store.playback.resume() }
+        XCTAssertTrue(episode.pendingGeneration)
+        store.updateNetwork(false)
+        store.finishInteractionWork()
+        XCTAssertEqual(episode.downloadState, "Waiting for connection")
+        store.cancelDownload(episode)
+        store.playback.stop()
     }
 
     func testChangingSkipIntervalsRefreshesRemoteControls() throws {

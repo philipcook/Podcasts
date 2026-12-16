@@ -195,9 +195,6 @@ struct PodcastSettings: View {
     @State private var skipError: String?
     @State private var customizing = false
     @State private var confirmingUnsubscribe = false
-    private var defaultAnalysisLabel: String {
-        String(localized: store.automaticallyAnalyzeDownloads ? "On" : "Off")
-    }
     private var defaultInactiveDaysLabel: String {
         (Inactivity(rawValue: defaultInactiveDays) ?? .never).label
     }
@@ -216,22 +213,8 @@ struct PodcastSettings: View {
                     get: { podcast.autoDownload },
                     set: { store.setAutoDownload($0, for: podcast) }
                 ))
-                Picker("Analyze Downloads", selection: Binding(
-                    get: { podcast.automaticDownloadAnalysisOverride },
-                    set: { store.setAutomaticDownloadAnalysisOverride($0, for: podcast) }
-                )) {
-                    Text("\(defaultAnalysisLabel) (App Default)").tag(Bool?.none)
-                    Text("On").tag(Optional(true))
-                    Text("Off").tag(Optional(false))
-                } currentValueLabel: {
-                    if let override = podcast.automaticDownloadAnalysisOverride {
-                        Text(override ? "On" : "Off")
-                    } else {
-                        Text(defaultAnalysisLabel)
-                    }
-                }
             } footer: {
-                Text("Auto-Download downloads new Inbox episodes. Moving an episode to Queue or Someday downloads it regardless of this setting. Analyze Downloads controls whether downloads are transcribed and queued for chapters.")
+                Text("Auto-Download downloads new Inbox episodes. Playing an episode or moving it to Queue or Someday downloads it regardless of this setting. Downloads are queued for chapters.")
             }
             PodcastPlaybackPreferences(podcast: podcast)
             Section("Playback") {

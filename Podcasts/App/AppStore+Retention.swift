@@ -49,20 +49,6 @@ extension AppStore {
         listeningStats.recordAutoArchived(matches.count)
         if !matches.isEmpty { refreshAccentColor() }
     }
-    func setAutomaticDownloadAnalysisOverride(_ enabled: Bool?, for podcast: Podcast) {
-        let previous = podcast.automaticDownloadAnalysisOverride
-        guard previous != enabled else { return }
-        podcast.automaticDownloadAnalysisOverride = enabled
-        do {
-            try save()
-            let setting = enabled.map { $0 ? "on" : "off" } ?? "app default"
-            AppLog.chapters.notice("Automatic download analysis for \(podcast.id.uuidString, privacy: .public): \(setting, privacy: .public)")
-        } catch {
-            podcast.automaticDownloadAnalysisOverride = previous
-            report(error)
-        }
-    }
-
     func maintainLibrary() {
         guard maintenanceTask == nil else { return }
         maintenanceTask = Task(priority: .utility) {

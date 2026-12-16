@@ -351,6 +351,9 @@ import UIKit
             catch { store.playbackMessage = error.localizedDescription }
             return
         }
+        if let store, let current = store.current {
+            store.preparePlaybackChapters(current, downloadForPlayback: true)
+        }
         if loading {
             playWhenReady = true
             store?.widgets.publishPlayback()

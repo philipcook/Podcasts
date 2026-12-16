@@ -413,7 +413,7 @@ extension AppStore {
             do { try save() }
             catch { report(error) }
         }
-        guard shortcutChapterAutomationEnabled, let mediaID = episode.localFilename, !requestedByShortcut else { return }
+        guard shortcutChapterAutomationEnabled, let mediaID = episode.localFilename else { return }
         guard !shortcutChapterJobs.contains(where: { $0.episodeID == episode.id && $0.mediaID == mediaID }) else { return }
         let job = ShortcutChapterJob(episodeID: episode.id, mediaID: mediaID,
                                      order: (shortcutChapterJobs.map(\.order).max() ?? 0) + 1)

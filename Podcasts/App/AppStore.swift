@@ -136,7 +136,6 @@ enum EpisodeList: String {
     private static let rewindIntervalKey = "playback.rewindInterval"
     private static let forwardIntervalKey = "playback.forwardInterval"
     private static let queueCustomOrderKey = "queue.customOrder"
-    private static let automaticDownloadAnalysisKey = "chapters.automaticDownloadAnalysis"
     private static let showChapterTitleKey = "playback.showChapterTitle"
     private static let swipeActionsKey = "episode.swipeActions"
     private(set) var swipeActions: [String: String]
@@ -160,13 +159,6 @@ enum EpisodeList: String {
             defaults.set(forwardInterval.rawValue, forKey: Self.forwardIntervalKey)
             AppLog.playback.notice("Forward interval: \(self.forwardInterval.rawValue, privacy: .public)s")
             playback.refreshRemoteSkipIntervals()
-        }
-    }
-    var automaticallyAnalyzeDownloads: Bool {
-        didSet {
-            guard automaticallyAnalyzeDownloads != oldValue else { return }
-            defaults.set(automaticallyAnalyzeDownloads, forKey: Self.automaticDownloadAnalysisKey)
-            AppLog.chapters.notice("Automatic download analysis: \(self.automaticallyAnalyzeDownloads, privacy: .public)")
         }
     }
     var showChapterTitle: Bool {
@@ -278,7 +270,6 @@ enum EpisodeList: String {
         chapterRules = defaults.dictionary(forKey: Self.chapterRulesKey) as? [String: String] ?? [:]
         rewindInterval = PlaybackSkipInterval(rawValue: defaults.integer(forKey: Self.rewindIntervalKey)) ?? .thirty
         forwardInterval = PlaybackSkipInterval(rawValue: defaults.integer(forKey: Self.forwardIntervalKey)) ?? .sixty
-        automaticallyAnalyzeDownloads = defaults.object(forKey: Self.automaticDownloadAnalysisKey) as? Bool ?? true
         showChapterTitle = defaults.bool(forKey: Self.showChapterTitleKey)
         container = context.container
         context.autosaveEnabled = false
@@ -434,6 +425,11 @@ enum EpisodeList: String {
         downloads.reconnect()
         for episode in episodes where episode.placement == .queued || episode.placement == .current {
             preparePlaybackChapters(episode)
+        }
+        if shortcutChapterAutomationEnabled {
+            for episode in episodes where episode.pendingGeneration && episode.localFilename != nil {
+                enqueueShortcutChapters(episode, dispatch: false)
+            }
         }
         dispatchShortcutChapters()
         maintainLibrary()

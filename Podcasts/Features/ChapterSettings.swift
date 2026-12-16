@@ -6,10 +6,8 @@ struct ChapterSettings: View {
     @AppStorage(AnalysisLog.settingKey) private var recordAnalysisLog = false
 
     var body: some View {
-        @Bindable var store = store
         Form {
             Section {
-                Toggle("Automatically Analyze Downloads", isOn: $store.automaticallyAnalyzeDownloads)
                 Toggle("Chapters from Shortcut", isOn: $shortcutChapters)
                     .onChange(of: shortcutChapters) { _, enabled in
                         AppLog.chapters.notice("Shortcut chapters \(enabled ? "enabled" : "disabled", privacy: .public)")
@@ -27,7 +25,7 @@ struct ChapterSettings: View {
             } header: {
                 Text("Chapter Generation")
             } footer: {
-                Text("Automatically generate chapters for new downloads. Individual podcasts can override this default. You can also generate chapters on demand.")
+                Text("Chapters are generated for downloaded episodes. You can also regenerate chapters on demand.")
             }
             if shortcutChapters {
                 Section {

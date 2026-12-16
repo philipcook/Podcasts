@@ -139,7 +139,7 @@ struct SupportView: View {
                 Text("Open Settings → Downloads & Storage → Manage Downloads before going offline. Episodes marked Downloaded are available locally.")
             }
             Section("Chapter Generation") {
-                Text("Open Settings → Chapters to choose automatic analysis and which chapter types play by default.")
+                Text("Open Settings → Chapters to choose how chapters are generated and which chapter types play by default.")
                 NavigationLink("Shortcut Automation") { ShortcutSetupView() }
             }
             Section("Troubleshooting") {

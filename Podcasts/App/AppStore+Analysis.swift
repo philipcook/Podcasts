@@ -46,11 +46,13 @@ extension AppStore {
         }
     }
 
-    func preparePlaybackChapters(_ episode: Episode) {
-        // Restoring the player or streaming must not silently request an offline copy.
-        guard episode.localFilename != nil || podcast(for: episode)?.autoDownload == true else { return }
-        if !ensureChapterGeneration(episode), episode.pendingGeneration, episode.localFilename == nil {
-            startRequestedDownload(episode)
+    func preparePlaybackChapters(_ episode: Episode, downloadForPlayback: Bool = false) {
+        // Player restoration must not silently request an offline copy.
+        guard downloadForPlayback || episode.localFilename != nil || podcast(for: episode)?.autoDownload == true else { return }
+        if !ensureChapterGeneration(episode), episode.localFilename == nil,
+           downloadForPlayback || episode.pendingGeneration {
+            if downloadForPlayback { download(episode) }
+            else { startRequestedDownload(episode) }
         }
     }
 

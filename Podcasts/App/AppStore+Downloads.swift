@@ -76,8 +76,7 @@ extension AppStore {
         if let fileSize, fileSize > 0 { episode.fileSize = fileSize }
         episode.downloadState = "Downloaded"
         episode.downloadProgress = 1
-        let autoAnalyze = podcast(for: episode)?.automaticDownloadAnalysisOverride ?? automaticallyAnalyzeDownloads
-        episode.pendingGeneration = previouslyPending || autoAnalyze
+        episode.pendingGeneration = true
         do { try save() }
         catch {
             episode.automaticInboxDownload = automatic
@@ -92,11 +91,8 @@ extension AppStore {
         AppLog.downloads.notice("Downloaded \(episode.id.uuidString, privacy: .public): \(Int(duration))s, \(fileSize ?? 0) bytes")
         loadPublisherChapters(for: episode)
         playback.downloadCompleted(for: episode)
-        if episode.pendingGeneration {
-            enqueueShortcutChapters(episode)
-        } else {
-            AppLog.chapters.notice("Downloaded without automatic analysis: \(episode.id.uuidString, privacy: .public)")
-        }
+        AppLog.chapters.notice("Queued analysis for downloaded episode: \(episode.id.uuidString, privacy: .public)")
+        enqueueShortcutChapters(episode)
         return true
     }
     func downloadFailed(id: UUID, token: String, error: Error) {
