@@ -1736,7 +1736,7 @@ private actor RefreshLoader {
         episode.downloadToken = nil
         XCTAssertFalse(try store.acceptDownload(id: episode.id, token: "new", filename: "new.mp3", duration: 100))
     }
-    func testDownloadAnalysisUsesPodcastOverrideAndPreservesExplicitRequests() throws {
+    func testDownloadAnalysisUsesPodcastOverrideAndPreservesNotificationAndShortcutRequests() throws {
         let defaults = testDefaults()
         defaults.set(true, forKey: ChapterAutomation.settingKey)
         let store = try store(defaults: defaults)
