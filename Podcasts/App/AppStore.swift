@@ -140,7 +140,8 @@ enum EpisodeList: String {
     private static let showChapterTitleKey = "playback.showChapterTitle"
     private static let swipeActionsKey = "episode.swipeActions"
     private(set) var swipeActions: [String: String]
-    var includedChapterKinds: Set<ChapterKind>
+    static let chapterRulesKey = "chapters.playbackRules"
+    var chapterRules: [String: String]
     private(set) var queueOldestFirst: Bool
     private(set) var inboxOldestFirst: Bool
     private(set) var somedayOldestFirst: Bool
@@ -274,8 +275,7 @@ enum EpisodeList: String {
         inboxOldestFirst = defaults.bool(forKey: "sort.inbox.oldestFirst")
         somedayOldestFirst = defaults.bool(forKey: "sort.someday.oldestFirst")
         queueUsesCustomOrder = defaults.bool(forKey: Self.queueCustomOrderKey)
-        includedChapterKinds = Set((defaults.stringArray(forKey: Self.includedChapterKindsKey) ?? [])
-            .compactMap(ChapterKind.init(rawValue:)))
+        chapterRules = defaults.dictionary(forKey: Self.chapterRulesKey) as? [String: String] ?? [:]
         rewindInterval = PlaybackSkipInterval(rawValue: defaults.integer(forKey: Self.rewindIntervalKey)) ?? .thirty
         forwardInterval = PlaybackSkipInterval(rawValue: defaults.integer(forKey: Self.forwardIntervalKey)) ?? .sixty
         automaticallyAnalyzeDownloads = defaults.object(forKey: Self.automaticDownloadAnalysisKey) as? Bool ?? true

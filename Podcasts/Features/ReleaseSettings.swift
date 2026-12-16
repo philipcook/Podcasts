@@ -69,31 +69,8 @@ struct PodcastPlaybackPreferences: View {
             .onChange(of: speed) { store.playback.refreshSpeed() }
             SilencePicker(podcastID: podcast.id)
             ForEach([ChapterKind.intro, .advert, .promotion, .outro], id: \.self) { kind in
-                ChapterOverridePicker(podcast: podcast, kind: kind)
+                ChapterRuleMenu(kind: kind, podcastID: podcast.id)
             }
-        }
-    }
-}
-
-private struct ChapterOverridePicker: View {
-    @Environment(AppStore.self) private var store
-    let kind: ChapterKind
-    @AppStorage private var value: Bool?
-    init(podcast: Podcast, kind: ChapterKind) {
-        self.kind = kind
-        _value = AppStorage("chapter.\(podcast.id).\(kind.rawValue)")
-    }
-    private var defaultValueLabel: String {
-        String(localized: store.includedChapterKinds.contains(kind) ? "Include" : "Skip")
-    }
-    var body: some View {
-        Picker(kind.label ?? kind.rawValue, selection: $value) {
-            Text("\(defaultValueLabel) (App Default)").tag(Bool?.none)
-            Text("Include").tag(Optional(true))
-            Text("Skip").tag(Optional(false))
-        } currentValueLabel: {
-            if let value { Text(value ? "Include" : "Skip") }
-            else { Text(defaultValueLabel) }
         }
     }
 }

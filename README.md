@@ -182,9 +182,12 @@ transcript input. On iOS 26.4 and later the app also counts the instructions, pr
 against the model's context window and reserves space for the response.
 
 All four marker types are deselected initially; editorial and unclassified speech is selected.
-In **Settings › Chapters › Chapter Defaults**, turn on Intro, Advert, Promotion or Outro to include that type
-in playback for newly generated or imported chapters. Changing these defaults does not alter saved
-chapter selections.
+In **Settings › Chapters › Chapter Defaults**, choose **Include**, **Skip** or **Skip If Shorter Than…**
+for Intro and Outro independently. Enter a positive number of whole seconds. With a 30-second limit,
+a 29-second intro is skipped and a 30-second intro plays. Turn on Advert or Promotion to include those
+chapters. Override each rule in a podcast’s **Playback Preferences**, or choose **App Default** to
+follow the app-wide setting. Changes apply to newly generated or imported chapters and leave saved
+selections unchanged.
 Use the chapter checkboxes on the episode page or in the player's **Chapters** sheet to choose what plays.
 Excluding editorial speech requires a matching transcript and skips only its speech intervals, not gaps.
 The player dims chapters that have ended at the current playback position. Tap any chapter title

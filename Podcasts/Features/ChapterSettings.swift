@@ -41,9 +41,11 @@ struct ChapterSettings: View {
             }
             Section {
                 ForEach([ChapterKind.intro, .advert, .promotion, .outro], id: \.self) { kind in
-                    if let label = kind.label {
+                    if kind == .intro || kind == .outro {
+                        ChapterRuleMenu(kind: kind)
+                    } else if let label = kind.label {
                         Toggle(label, isOn: Binding(
-                            get: { store.includedChapterKinds.contains(kind) },
+                            get: { store.chapterDefault(kind) == .include },
                             set: { store.setChapterIncludedByDefault($0, kind: kind) }
                         ))
                     }
@@ -51,7 +53,7 @@ struct ChapterSettings: View {
             } header: {
                 Text("Chapter Defaults")
             } footer: {
-                Text("Turn on a chapter type to play it by default when chapters are generated or imported. This does not change saved selections.")
+                Text("Choose which chapters play when generated or imported. Each podcast can override these defaults. Saved selections stay the same.")
             }
             Section("Processing") { ChapterQueueLink() }
             Section {
@@ -67,6 +69,79 @@ struct ChapterSettings: View {
             }
         }
         .navigationTitle("Chapters")
+    }
+}
+
+struct ChapterRuleMenu: View {
+    @Environment(AppStore.self) private var store
+    let kind: ChapterKind
+    var podcastID: UUID? = nil
+    @State private var editingDuration = false
+    @State private var duration = ""
+
+    private var selection: ChapterPlaybackRule? {
+        if let podcastID { return store.chapterOverride(kind, podcastID: podcastID) }
+        return store.chapterDefault(kind)
+    }
+
+    private var seconds: Int? {
+        guard let value = Int(duration), value > 0 else { return nil }
+        return value
+    }
+
+    private func label(for rule: ChapterPlaybackRule) -> String {
+        switch rule {
+        case .include: String(localized: "Include")
+        case .skip: String(localized: "Skip")
+        case .skipUnder(let seconds): String(localized: "Skip under \(seconds) s")
+        }
+    }
+
+    var body: some View {
+        let fallback = store.chapterDefault(kind)
+        let effective = selection ?? fallback
+        let title = kind.label ?? kind.rawValue
+        Menu {
+            Picker(title, selection: Binding(
+                get: { selection },
+                set: { store.setChapterRule($0, kind: kind, podcastID: podcastID) }
+            )) {
+                if podcastID != nil {
+                    Text("\(label(for: fallback)) (App Default)").tag(ChapterPlaybackRule?.none)
+                }
+                Text("Include").tag(Optional(ChapterPlaybackRule.include))
+                Text("Skip").tag(Optional(ChapterPlaybackRule.skip))
+                if case .skipUnder = selection {
+                    Text(label(for: effective)).tag(selection)
+                }
+            }
+            .pickerStyle(.inline)
+            if kind == .intro || kind == .outro {
+                Button(durationAction) {
+                    if case .skipUnder(let value) = effective { duration = String(value) }
+                    else { duration = "" }
+                    editingDuration = true
+                }
+            }
+        } label: {
+            LabeledContent(title, value: label(for: effective))
+        }
+        .alert(kind == .intro ? "Skip Intro If Shorter Than" : "Skip Outro If Shorter Than",
+               isPresented: $editingDuration) {
+            TextField("Seconds", text: $duration).keyboardType(.numberPad)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                if let seconds { store.setChapterRule(.skipUnder(seconds), kind: kind, podcastID: podcastID) }
+            }
+            .disabled(seconds == nil)
+        } message: {
+            Text("Enter a positive number of whole seconds. Chapters of this length or longer will play.")
+        }
+    }
+
+    private var durationAction: LocalizedStringKey {
+        if case .skipUnder = selection { return "Edit Duration…" }
+        return "Skip If Shorter Than…"
     }
 }
 

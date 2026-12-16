@@ -347,6 +347,45 @@ private struct FixtureAnalysisEngine: AnalysisEngine {
         XCTAssertFalse(episode.chapters.contains { $0.unclassified == true })
     }
 
+    func testChapterDurationDefaultsUseStrictCutoffsAndPreserveSelections() throws {
+        let (store, episode) = try episodeFixture()
+        store.setChapterRule(.skipUnder(30), kind: .intro)
+        store.setChapterRule(.skipUnder(15), kind: .outro)
+        store.setChapterRule(.skipUnder(10), kind: .advert)
+        func marker(_ kind: ChapterKind, _ length: Double, choice: Bool? = nil) -> Chapter {
+            Chapter(id: UUID().uuidString, title: "", start: 100, end: 100 + length,
+                    isAdvertisement: false, marker: kind, inclusionOverride: choice)
+        }
+        let chapters = [marker(.intro, 29.9), marker(.intro, 30), marker(.outro, 14.9),
+                        marker(.outro, 15), marker(.outro, 20), marker(.intro, 5, choice: true),
+                        marker(.outro, 40, choice: false), marker(.advert, 60), marker(.content, 1)]
+        let result = store.applyingChapterDefaults(to: chapters, podcastID: episode.podcastID)
+        XCTAssertEqual(result.map(\.isIncluded), [false, true, false, true, true, true, false, false, true])
+    }
+
+    func testPodcastChapterRulesPersistAndCanReturnToAppDefaults() throws {
+        let defaults = isolatedDefaults()
+        defaults.set(["intro"], forKey: AppStore.includedChapterKindsKey)
+        let (store, episode) = try episodeFixture(defaults: defaults)
+        let id = episode.podcastID
+        defaults.set(false, forKey: "chapter.\(id).intro")
+        XCTAssertEqual(store.chapterDefault(.intro), .include)
+        XCTAssertEqual(store.chapterDefault(.intro, podcastID: id), .skip)
+        store.setChapterRule(.skipUnder(30), kind: .intro)
+        store.setChapterRule(.skipUnder(10), kind: .intro, podcastID: id)
+        store.setChapterRule(.skipUnder(20), kind: .outro)
+        store.setChapterRule(.include, kind: .outro, podcastID: id)
+
+        let reopened = try AppStore(context: ModelContext(store.container), defaults: defaults)
+        XCTAssertEqual(reopened.chapterDefault(.intro, podcastID: id), .skipUnder(10))
+        XCTAssertEqual(reopened.chapterDefault(.intro, podcastID: UUID()), .skipUnder(30))
+        XCTAssertEqual(reopened.chapterDefault(.outro, podcastID: id), .include)
+        reopened.setChapterRule(nil, kind: .intro, podcastID: id)
+        XCTAssertEqual(reopened.chapterDefault(.intro, podcastID: id), .skipUnder(30))
+        reopened.setChapterRule(.skip, kind: .outro, podcastID: id)
+        XCTAssertEqual(reopened.chapterDefault(.outro, podcastID: id), .skip)
+    }
+
     func testChapterDefaultsApplyToNewMarkersWithoutChangingUnchangedMarkersOnRetry() async throws {
         let domain = "PodcastsTests.chapterDefaults.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
