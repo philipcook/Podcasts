@@ -527,6 +527,33 @@ private actor RefreshLoader {
         XCTAssertEqual(demoted.count, 1)
     }
 
+    func testEvidenceBreakAtPreviousBreakResumeIsAdded() throws {
+        let transcript = [
+            TranscriptSegment(id: 0, start: 0, end: 10, text: "Welcome to the programme."),
+            TranscriptSegment(id: 1, start: 10, end: 15, text: "PWC helps businesses grow."),
+            TranscriptSegment(id: 2, start: 15, end: 20, text: "PWC, terms apply."),
+            TranscriptSegment(id: 3, start: 20, end: 25, text: "Etsy helps makers sell."),
+            TranscriptSegment(id: 4, start: 25, end: 30, text: "Visit Etsy.com."),
+            TranscriptSegment(id: 5, start: 30, end: 60, text: "Back to the story.")
+        ]
+        let text = """
+        Evidence 00:10.000 brand PWC | starts 00:10.000 "PWC helps businesses grow" | ends 00:15.000 | Advert: PWC
+        Evidence 00:20.000 brand Etsy | starts 00:20.000 "Etsy helps makers sell" | ends 00:25.000 | Advert: Etsy
+        00:00.000 Intro
+        00:30.000 Discussion
+        """
+
+        let (chapters, demoted, adjusted) = try ShortcutChapters.checkedChapters(
+            from: text, transcript: transcript, duration: 60
+        )
+
+        XCTAssertEqual(chapters.map(\.start), [0, 10, 20, 30])
+        XCTAssertEqual(chapters.map(\.kind), [.intro, .advert, .advert, .content])
+        XCTAssertEqual(chapters.map(\.displayTitle), ["Intro", "Advert: PWC", "Advert: Etsy", "Discussion"])
+        XCTAssertTrue(demoted.isEmpty)
+        XCTAssertEqual(adjusted.count, 2)
+    }
+
     func testImportCorrectsEvidenceReturnLinesAndIntroPieces() throws {
         let lines = ["BJ's gifting event.", "Visit bjs.com.", "A lorry wafted onto the line.", "Welcome back.",
                      "Today, looking rich.", "Before that, buy our hoodie.", "Anyway, should we get straight into it?",

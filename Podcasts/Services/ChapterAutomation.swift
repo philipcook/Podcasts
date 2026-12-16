@@ -217,6 +217,8 @@ enum ShortcutChapters {
     static func addingEvidenceBreaks(to entries: [Entry], text: String, transcript: [TranscriptSegment],
                                      adjusted: inout [String]) -> [Entry] {
         var entries = entries
+        let originalEntries = entries
+        var addedRanges: [Range<Double>] = []
         func line(at time: Double) -> Int? {
             transcript.indices.min { abs(transcript[$0].start - time) < abs(transcript[$1].start - time) }
                 .flatMap { abs(transcript[$0].start - time) <= 0.5 ? $0 : nil }
@@ -225,13 +227,23 @@ enum ShortcutChapters {
             guard let first = line(at: evidence.start), let last = line(at: evidence.end), last >= first else { continue }
             let start = transcript[first].start
             let resume = transcript.indices.contains(last + 1) ? transcript[last + 1].start : nil
-            guard !entries.contains(where: { $0.time >= start - 0.5 && $0.time < (resume ?? .infinity) }) else { continue }
+            let range = start ..< (resume ?? transcript[last].end)
+            guard !originalEntries.contains(where: { $0.time >= start - 0.5 && $0.time < range.upperBound }),
+                  !addedRanges.contains(where: { $0.overlaps(range) }) else { continue }
             let previous = entries.last { $0.time < start }
-            entries.append(Entry(time: start, kind: evidence.kind, title: evidence.title))
-            if let resume {
-                let title = previous?.kind == .content ? previous?.title ?? "" : ""
-                entries.append(Entry(time: resume, kind: .content, title: title))
+            let chapter = Entry(time: start, kind: evidence.kind, title: evidence.title)
+            if let resumeEntry = entries.firstIndex(where: { $0.time == start && $0.kind == .content }) {
+                entries[resumeEntry] = chapter
+            } else {
+                entries.append(chapter)
             }
+            if let resume {
+                if !entries.contains(where: { $0.time == resume }) {
+                    let title = previous?.kind == .content ? previous?.title ?? "" : ""
+                    entries.append(Entry(time: resume, kind: .content, title: title))
+                }
+            }
+            addedRanges.append(range)
             entries.sort { $0.time < $1.time }
             adjusted.append("\(timestamp(start)) added \(evidence.kind.rawValue) \(evidence.title) from evidence"
                             + (resume.map { ", editorial resumes \(timestamp($0))" } ?? ""))
