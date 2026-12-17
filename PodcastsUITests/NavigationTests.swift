@@ -47,8 +47,17 @@ import XCTest
         app.tabBars.buttons["Queue"].tap()
         app.cells.containing(.staticText, identifier: "Episode 1").firstMatch.staticTexts["Episode 1"].tap()
         XCTAssertTrue(app.buttons["Chapters"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Show Notes"].exists)
-        XCTAssertTrue(app.buttons["Previous chapter"].exists)
+        let player = app.buttons["Now Playing"]
+        XCTAssertTrue(player.isSelected)
+        for title in ["Chapters", "Show Notes", "Transcript"] {
+            let tab = app.buttons[title]
+            tab.tap()
+            XCTAssertTrue(tab.isSelected)
+            XCTAssertFalse(app.buttons["Previous chapter"].exists)
+        }
+        XCTAssertTrue(app.buttons["Copy Transcript"].exists)
+        player.tap()
+        XCTAssertTrue(app.buttons["Previous chapter"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Next chapter"].exists)
     }
 

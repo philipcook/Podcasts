@@ -26,7 +26,7 @@ struct RootView: View {
                     }
 
                 }
-                .sheet(isPresented: $store.showPlayer) { PlayerView() }
+                .fullScreenCover(isPresented: $store.showPlayer) { PlayerView() }
                 .sheet(item: $store.subscriptionSheet) { request in
                     if let url = request.url {
                         SubscriptionPreview(url: url).id(request.id)

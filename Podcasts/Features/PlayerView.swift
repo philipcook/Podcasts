@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import UIKit
 
@@ -75,8 +76,23 @@ struct PlayerView: View {
     private var backgroundStyle = PodcastBackgroundStyle.none
     @State private var destination: PlayerDestination?
     @State private var scrubPosition: Double?
+    @State private var selection = PlayerTab.nowPlaying
+
+    private enum PlayerTab: String, CaseIterable {
+        case nowPlaying, chapters, showNotes, transcript
+
+        var title: LocalizedStringKey {
+            switch self {
+            case .nowPlaying: "Now Playing"
+            case .chapters: "Chapters"
+            case .showNotes: "Show Notes"
+            case .transcript: "Transcript"
+            }
+        }
+    }
+
     enum PlayerDestination: Hashable, Identifiable {
-        case chapters, transcript, showNotes, episode
+        case episode
         case podcast(Podcast)
         var id: Self { self }
     }
@@ -84,70 +100,122 @@ struct PlayerView: View {
     @ViewBuilder
     private func destinationView(for episode: Episode, destination: PlayerDestination) -> some View {
         switch destination {
-        case .chapters: ChaptersView(episode: episode)
-        case .transcript: TranscriptView(episode: episode)
-        case .showNotes: ShowNotesView(episode: episode)
         case .episode: EpisodeDetail(episode: episode)
         case .podcast(let podcast): PodcastDetail(podcast: podcast)
         }
     }
 
     var body: some View {
-        NavigationStack {
-            if let episode = store.current {
-                VStack(spacing: 0) {
-                    if let message = store.playbackMessage { Text(message).font(.caption).padding(.horizontal) }
+        if let episode = store.current {
+            VStack(spacing: 0) {
+                header(for: episode)
+                if let message = store.playbackMessage {
+                    Text(message).font(.caption).padding(.horizontal)
+                }
+                switch selection {
+                case .nowPlaying:
                     GeometryReader { viewport in
                         ScrollView {
                             playerContent(for: episode)
-                                .padding([.top, .horizontal])
+                                .padding(.horizontal)
                                 .frame(minHeight: viewport.size.height)
                         }
+                        .scrollBounceBehavior(.basedOnSize)
                     }
-                    HStack(spacing: 24) {
-                        Button { destination = .chapters } label: { Label("Chapters", systemImage: "list.bullet.rectangle") }
-                        Button { destination = .transcript } label: { Label("Transcript", systemImage: "text.bubble") }
-                        Button { destination = .showNotes } label: { Label("Show Notes", systemImage: "note.text") }
-                    }
-                    .font(.subheadline).buttonStyle(.plain)
-                    .foregroundStyle(store.accentColor)
-                    .padding([.horizontal, .bottom])
+                case .chapters:
+                    ChaptersView(episode: episode, embeddedInPlayer: true)
+                case .showNotes:
+                    ShowNotesView(episode: episode)
+                case .transcript:
+                    TranscriptView(episode: episode)
                 }
-                .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
-                .tint(backgroundStyle == .none ? Color.accentColor : Color.white)
-                .task(id: episode.localFilename) { store.loadPublisherChapters(for: episode) }
-                .navigationTitle("Now Playing")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .principal) {
-                        Text("Now Playing")
-                            .font(.headline)
-                            .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
-                    }
-                    ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "chevron.down") { dismiss() } }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            PlayerPreferences(episode: episode)
-                            Divider()
-                            EpisodeActions(episode: episode, showGenerateChapters: true,
-                                           onGoToPodcast: { destination = .podcast($0) })
-                        } label: { Image(systemName: "ellipsis") }
-                            .accessibilityLabel("Episode actions")
-                    }
+            }
+            .foregroundStyle(usesArtwork ? Color.white : Color(uiColor: .label))
+            .tint(usesArtwork ? Color.white : Color.accentColor)
+            .task(id: episode.localFilename) { store.loadPublisherChapters(for: episode) }
+            .sheet(item: $destination) { item in
+                NavigationStack {
+                    destinationView(for: episode, destination: item)
+                        .toolbar { Button("Done") { destination = nil } }
                 }
-                .sheet(item: $destination) { item in
-                    NavigationStack {
-                        destinationView(for: episode, destination: item)
-                            .toolbar { Button("Done") { destination = nil } }
-                    }
-                }
-                .background {
+            }
+            .background {
+                if usesArtwork {
                     PodcastArtworkBackground(url: store.podcast(for: episode)?.displayArtworkURL,
                                              surface: .nowPlaying, episode: episode)
                 }
-            } else {
+            }
+        } else {
+            NavigationStack {
                 ContentUnavailableView("Nothing Playing", systemImage: "play.circle")
                     .toolbar { Button("Close") { dismiss() } }
+            }
+        }
+    }
+
+    private var usesArtwork: Bool {
+        selection == .nowPlaying && backgroundStyle != .none
+    }
+
+    private func header(for episode: Episode) -> some View {
+        HStack(spacing: 0) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.down").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Close")
+            ViewThatFits(in: .horizontal) {
+                tabs(padding: 8).font(.subheadline)
+                tabs(padding: 5).font(.footnote)
+                tabs(padding: 4).font(.caption)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
+                        tabs(padding: 8).font(.subheadline)
+                    }
+                    .scrollIndicators(.hidden)
+                    .onChange(of: selection, initial: true) {
+                        proxy.scrollTo(selection, anchor: .center)
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
+            Menu {
+                PlayerPreferences(episode: episode)
+                Divider()
+                EpisodeActions(episode: episode, showGenerateChapters: true,
+                               onGoToPodcast: { destination = .podcast($0) })
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Episode actions")
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 4)
+    }
+
+    private func tabs(padding: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            ForEach(PlayerTab.allCases, id: \.self) { tab in
+                let selected = tab == selection
+                Button {
+                    selection = tab
+                    AppLog.ui.notice("Selected player tab: \(tab.rawValue, privacy: .public)")
+                } label: {
+                    Text(tab.title)
+                        .fontWeight(.semibold)
+                        .fixedSize()
+                        .padding(.horizontal, padding)
+                        .padding(.vertical, 8)
+                        .background {
+                            if selected {
+                                Capsule().fill((usesArtwork ? Color.white : .primary).opacity(0.14))
+                            }
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .id(tab)
             }
         }
     }
@@ -155,44 +223,45 @@ struct PlayerView: View {
     private func playerContent(for episode: Episode) -> some View {
         let playback = store.playback
         return VStack(spacing: 0) {
-            VStack(spacing: 24) {
-                EpisodeArtwork(episode: episode, surface: .nowPlaying, size: 280)
-                VStack(spacing: 6) {
-                    if let podcast = store.podcast(for: episode) {
-                        Button { destination = .podcast(podcast) } label: {
-                            Text(podcast.displayTitle)
-                                .multilineTextAlignment(.center)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(backgroundStyle == .none
-                                         ? Color(uiColor: .secondaryLabel)
-                                         : .white.opacity(0.72))
-                    }
-                    Button { destination = .episode } label: { Text(episode.title).font(.title2.bold()).multilineTextAlignment(.center) }
-                        .buttonStyle(.plain)
-                    if let title = playback.currentChapterTitle(for: episode) {
-                        Text(title)
-                            .foregroundStyle(backgroundStyle == .none
-                                             ? Color(uiColor: .secondaryLabel)
-                                             : .white.opacity(0.72))
+            Spacer(minLength: 12)
+            EpisodeArtwork(episode: episode, surface: .nowPlaying, size: 280)
+            Spacer(minLength: 20)
+            VStack(spacing: 6) {
+                if let podcast = store.podcast(for: episode) {
+                    Button { destination = .podcast(podcast) } label: {
+                        Text(podcast.displayTitle)
                             .multilineTextAlignment(.center)
                     }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(backgroundStyle == .none
+                                     ? Color(uiColor: .secondaryLabel)
+                                     : .white.opacity(0.72))
                 }
-                if playback.loading { ProgressView("Loading audio…") }
-                VStack {
-                    Slider(value: Binding(get: { scrubPosition ?? playback.position }, set: { scrubPosition = $0 }),
-                           in: 0...max(1, playback.duration)) { editing in
-                        if !editing, let value = scrubPosition { playback.seek(value); scrubPosition = nil }
-                    }.accessibilityLabel("Playback position")
-                    HStack {
-                        Text(TimeText.clock(scrubPosition ?? playback.position))
-                        Spacer()
-                        Text("-" + TimeText.clock(max(0, playback.duration - (scrubPosition ?? playback.position))))
-                    }.font(.caption.monospacedDigit())
+                Button { destination = .episode } label: { Text(episode.title).font(.title2.bold()).multilineTextAlignment(.center) }
+                    .buttonStyle(.plain)
+                if let title = playback.currentChapterTitle(for: episode) {
+                    Text(title)
                         .foregroundStyle(backgroundStyle == .none
                                          ? Color(uiColor: .secondaryLabel)
                                          : .white.opacity(0.72))
+                        .multilineTextAlignment(.center)
                 }
+            }
+            if playback.loading { ProgressView("Loading audio…") }
+            Spacer(minLength: 20)
+            VStack {
+                Slider(value: Binding(get: { scrubPosition ?? playback.position }, set: { scrubPosition = $0 }),
+                       in: 0...max(1, playback.duration)) { editing in
+                    if !editing, let value = scrubPosition { playback.seek(value); scrubPosition = nil }
+                }.accessibilityLabel("Playback position")
+                HStack {
+                    Text(TimeText.clock(scrubPosition ?? playback.position))
+                    Spacer()
+                    Text("-" + TimeText.clock(max(0, playback.duration - (scrubPosition ?? playback.position))))
+                }.font(.caption.monospacedDigit())
+                    .foregroundStyle(backgroundStyle == .none
+                                     ? Color(uiColor: .secondaryLabel)
+                                     : .white.opacity(0.72))
             }
             Spacer(minLength: 24)
             HStack(spacing: 0) {
@@ -233,8 +302,6 @@ struct ShowNotesView: View {
                 .padding(.horizontal)
                 .padding(.vertical, 8)
         }
-        .navigationTitle("Show Notes")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -242,11 +309,13 @@ struct ChaptersView: View {
     @Environment(AppStore.self) private var store
     @AppStorage(AnalysisLog.settingKey) private var recordAnalysisLog = false
     let episode: Episode
+    var embeddedInPlayer = false
 
     var body: some View {
         let chapters = ChapterGroup.groups(for: episode.chapters)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
+                if embeddedInPlayer && canCopyLog { copyLogButton }
                 if episode.chapters.isEmpty || episode.pendingGeneration || episode.analysisError != nil {
                     AnalysisStatus(episode: episode)
                 }
@@ -267,25 +336,32 @@ struct ChaptersView: View {
         .navigationTitle("Chapters")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if recordAnalysisLog || AnalysisLog.exists(for: episode.id) {
+            if !embeddedInPlayer && canCopyLog {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Copy Analysis Log", systemImage: "doc.text.magnifyingglass") {
-                        let log = AnalysisLog.contents(for: episode.id)
-                            ?? "No analysis has been recorded for this episode since the log was turned on. Generate or import chapters again to record one."
-                        UIPasteboard.general.string = """
-                        \(log)
-
-                        ==== Current chapters
-                        \(AnalysisLog.describe(episode.chapters))
-
-                        ==== Transcript
-                        \(ShortcutChapters.transcriptText(episode.savedTranscript))
-                        """
-                        AppLog.chapters.notice("Copied analysis log: \(episode.id.uuidString, privacy: .public)")
-                    }
-                    .labelStyle(.iconOnly)
+                    copyLogButton.labelStyle(.iconOnly)
                 }
             }
+        }
+    }
+
+    private var canCopyLog: Bool {
+        recordAnalysisLog || AnalysisLog.exists(for: episode.id)
+    }
+
+    private var copyLogButton: some View {
+        Button("Copy Analysis Log", systemImage: "doc.text.magnifyingglass") {
+            let log = AnalysisLog.contents(for: episode.id)
+                ?? "No analysis has been recorded for this episode since the log was turned on. Generate or import chapters again to record one."
+            UIPasteboard.general.string = """
+            \(log)
+
+            ==== Current chapters
+            \(AnalysisLog.describe(episode.chapters))
+
+            ==== Transcript
+            \(ShortcutChapters.transcriptText(episode.savedTranscript))
+            """
+            AppLog.chapters.notice("Copied analysis log: \(episode.id.uuidString, privacy: .public)")
         }
     }
 }
@@ -327,6 +403,11 @@ struct TranscriptView: View {
         let paragraphs = content?.paragraphs ?? []
         let canSeek = store.playback.canSeekTranscript(for: episode)
         List {
+            Button("Copy Transcript", systemImage: "doc.on.doc") {
+                guard let content else { return }
+                UIPasteboard.general.string = content.copyText
+            }
+            .disabled(paragraphs.isEmpty)
             if input.segments.isEmpty { AnalysisStatus(episode: episode) }
             else if content == nil { ProgressView() }
             ForEach(paragraphs) { segment in
@@ -344,17 +425,6 @@ struct TranscriptView: View {
             let prepared = await Self.prepare(input.segments)
             guard !Task.isCancelled else { return }
             presentation = (input, prepared)
-        }
-        .navigationTitle("Transcript")
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button("Copy Transcript", systemImage: "doc.on.doc") {
-                    guard let content else { return }
-                    UIPasteboard.general.string = content.copyText
-                }
-                .labelStyle(.iconOnly)
-                .disabled(paragraphs.isEmpty)
-            }
         }
     }
 }
