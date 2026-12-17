@@ -113,6 +113,7 @@ struct PlayerView: View {
             VStack(spacing: 0) {
                 Group {
                     header(for: episode)
+                        .modifier(PlayerSwipeDismiss())
                     if let message = store.playbackMessage {
                         Text(message).font(.caption).padding(.horizontal)
                     }
@@ -127,17 +128,21 @@ struct PlayerView: View {
                         }
                         .scrollBounceBehavior(.basedOnSize)
                         .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
+                        .modifier(PlayerSwipeDismiss())
                         .tag(PlayerTab.nowPlaying)
 
                         ChaptersView(episode: episode, embeddedInPlayer: true, usesArtworkBackground: usesArtwork,
                                      isSelected: selection == .chapters)
                             .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
+                            .modifier(PlayerSwipeDismiss())
                             .tag(PlayerTab.chapters)
                         ShowNotesView(episode: episode, usesArtworkBackground: usesArtwork)
                             .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
+                            .modifier(PlayerSwipeDismiss())
                             .tag(PlayerTab.showNotes)
                         TranscriptView(episode: episode)
                             .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
+                            .modifier(PlayerSwipeDismiss())
                             .tag(PlayerTab.transcript)
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
@@ -323,6 +328,36 @@ struct PlayerView: View {
             }.frame(maxWidth: .infinity).buttonStyle(.plain)
             Spacer(minLength: 24)
         }
+    }
+}
+
+private struct PlayerSwipeDismiss: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+    @State private var atTop = true
+    @GestureState private var startedAtTop: Bool?
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top <= 1
+            } action: { _, isAtTop in
+                atTop = isAtTop
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 12, coordinateSpace: .global)
+                    .updating($startedAtTop) { _, startedAtTop, _ in
+                        // Reaching the top during a normal scroll must not close the player.
+                        if startedAtTop == nil { startedAtTop = atTop }
+                    }
+                    .onEnded { drag in
+                        let distance = drag.translation.height
+                        guard startedAtTop == true, distance > abs(drag.translation.width) * 1.5,
+                              distance > 100 || (distance > 44 && drag.predictedEndTranslation.height > 180)
+                        else { return }
+                        AppLog.ui.notice("Dismissed player with a downward swipe")
+                        dismiss()
+                    }
+            )
     }
 }
 

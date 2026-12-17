@@ -62,6 +62,9 @@ import XCTest
         }
         XCTAssertTrue(app.buttons["Previous chapter"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Next chapter"].exists)
+        app.swipeDown()
+        XCTAssertTrue(app.buttons["Open player"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Close"].waitForNonExistence(timeout: 5))
     }
 
     func testShowNotesScrollWithEpisodePage() {
