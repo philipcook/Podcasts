@@ -224,6 +224,7 @@ struct PlayerView: View {
     @State private var destination: PlayerDestination?
     @State private var scrubPosition: Double?
     @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var tabHighlight
     @State private var selection = PlayerTab.nowPlaying
     @State private var hasMoreTabs = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -402,7 +403,10 @@ struct PlayerView: View {
                         .padding(.vertical, 8)
                         .background {
                             if selected {
-                                Capsule().fill(.tint.opacity(0.14))
+                                Capsule()
+                                    .fill(.tint.opacity(0.14))
+                                    .matchedGeometryEffect(id: "selection", in: tabHighlight)
+                                    .transition(.identity)
                             }
                         }
                         .frame(minHeight: 44)
@@ -412,6 +416,7 @@ struct PlayerView: View {
                 .id(tab)
             }
         }
+        .animation(pageAnimation, value: selection)
     }
 
     private func playerContent(for episode: Episode, availableHeight: CGFloat) -> some View {
