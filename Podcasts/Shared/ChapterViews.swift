@@ -75,9 +75,15 @@ struct ChapterPlaybackRows: View {
         let position = store.current?.id == episode.id && store.playback.canUseTimeline(for: episode)
             ? store.playback.position : nil
         let state = ChapterPlaybackState(chapters: chapters, position: position)
-        ForEach(chapters) { chapter in
-            ChapterSelectionRow(episode: episode, chapter: chapter, replayOnTitleTap: replayOnTitleTap,
-                                playbackState: state)
+        if !chapters.isEmpty {
+            LazyVStack(spacing: 6) {
+                ForEach(chapters) { chapter in
+                    ChapterSelectionRow(episode: episode, chapter: chapter, replayOnTitleTap: replayOnTitleTap,
+                                        playbackState: state)
+                }
+            }
+            .padding(8)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         }
     }
 }

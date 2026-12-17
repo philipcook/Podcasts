@@ -397,7 +397,7 @@ struct ChaptersView: View {
         let ready = isSelected && !chapters.isEmpty && store.playback.canUseTimeline(for: episode)
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
                     if embeddedInPlayer && canCopyLog { copyLogButton }
                     if episode.chapters.isEmpty || episode.pendingGeneration || episode.analysisError != nil {
                         AnalysisStatus(episode: episode)
