@@ -129,7 +129,8 @@ struct PlayerView: View {
                         .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
                         .tag(PlayerTab.nowPlaying)
 
-                        ChaptersView(episode: episode, embeddedInPlayer: true, usesArtworkBackground: usesArtwork)
+                        ChaptersView(episode: episode, embeddedInPlayer: true, usesArtworkBackground: usesArtwork,
+                                     isSelected: selection == .chapters)
                             .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
                             .tag(PlayerTab.chapters)
                         ShowNotesView(episode: episode, usesArtworkBackground: usesArtwork)
@@ -344,30 +345,40 @@ struct ChaptersView: View {
     let episode: Episode
     var embeddedInPlayer = false
     var usesArtworkBackground = false
+    var isSelected = false
 
     var body: some View {
         let chapters = ChapterGroup.groups(for: episode.chapters)
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                if embeddedInPlayer && canCopyLog { copyLogButton }
-                if episode.chapters.isEmpty || episode.pendingGeneration || episode.analysisError != nil {
-                    AnalysisStatus(episode: episode)
+        let ready = isSelected && !chapters.isEmpty && store.playback.canUseTimeline(for: episode)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if embeddedInPlayer && canCopyLog { copyLogButton }
+                    if episode.chapters.isEmpty || episode.pendingGeneration || episode.analysisError != nil {
+                        AnalysisStatus(episode: episode)
+                    }
+                    if !episode.chapters.isEmpty, !store.playback.canUseTimeline(for: episode) {
+                        Text("These chapters do not match the current audio. Play the analyzed download or generate chapters for this version before seeking.")
+                            .font(.footnote).foregroundStyle(.orange)
+                    }
+                    ChapterPlaybackRows(episode: episode, chapters: chapters, replayOnTitleTap: true,
+                                        usesArtworkBackground: usesArtworkBackground, embeddedInPlayer: embeddedInPlayer)
+                    if !episode.chapters.isEmpty && (episode.analysisMediaID == nil ||
+                        episode.savedTranscriptMediaID != episode.analysisMediaID || episode.savedTranscript.isEmpty) {
+                        Text("A matching transcript is required to exclude editorial chapters.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
-                if !episode.chapters.isEmpty, !store.playback.canUseTimeline(for: episode) {
-                    Text("These chapters do not match the current audio. Play the analyzed download or generate chapters for this version before seeking.")
-                        .font(.footnote).foregroundStyle(.orange)
-                }
-                ChapterPlaybackRows(episode: episode, chapters: chapters, replayOnTitleTap: true,
-                                    usesArtworkBackground: usesArtworkBackground, embeddedInPlayer: embeddedInPlayer)
-                if !episode.chapters.isEmpty && (episode.analysisMediaID == nil ||
-                    episode.savedTranscriptMediaID != episode.analysisMediaID || episode.savedTranscript.isEmpty) {
-                    Text("A matching transcript is required to exclude editorial chapters.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
+                .padding(.vertical, embeddedInPlayer ? 8 : 16)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal)
-            .padding(.vertical, embeddedInPlayer ? 8 : 16)
+            .onChange(of: ready ? episode.id : nil, initial: true) { _, episodeID in
+                guard episodeID != nil,
+                      let current = ChapterGroup.current(in: chapters, at: store.playback.position) else { return }
+                // No anchor means SwiftUI moves only as far as needed to reveal the row.
+                proxy.scrollTo(current.id)
+            }
         }
         .navigationTitle("Chapters")
         .navigationBarTitleDisplayMode(.inline)
