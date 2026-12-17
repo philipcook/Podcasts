@@ -2,6 +2,58 @@ import OSLog
 import SwiftUI
 import UIKit
 
+private struct PlaybackSkipButton: View {
+    enum Direction { case backward, forward }
+
+    @Environment(AppStore.self) private var store
+    let direction: Direction
+    var compact = false
+
+    var body: some View {
+        let playback = store.playback
+        let forward = direction == .forward
+        let seconds = forward ? store.forwardInterval.rawValue : store.rewindInterval.rawValue
+        let label: LocalizedStringKey = forward ? "Forward \(seconds) seconds" : "Rewind \(seconds) seconds"
+        let chapterLabel: LocalizedStringKey = forward ? "Next chapter" : "Restart or go to previous chapter"
+        let canNavigate = forward ? playback.canGoToNextChapter : playback.canGoToPreviousChapter
+
+        Button {
+            if forward { playback.skipForward() } else { playback.skipBackward() }
+        } label: {
+            Image(systemName: forward ? "goforward.\(seconds)" : "gobackward.\(seconds)")
+                .font(compact ? .title3 : .system(size: 48))
+                .frame(minWidth: 44, maxWidth: compact ? 44 : .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(SkipGestureStyle(onHold: navigate))
+        .accessibilityLabel(label)
+        .accessibilityActions {
+            if canNavigate {
+                Button(action: navigate) { Text(chapterLabel) }
+            }
+        }
+    }
+
+    private func navigate() {
+        if direction == .forward { store.playback.nextChapter() }
+        else { store.playback.previousChapter() }
+    }
+
+    private struct SkipGestureStyle: PrimitiveButtonStyle {
+        let onHold: () -> Void
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .gesture(LongPressGesture().exclusively(before: TapGesture()).onEnded { result in
+                    switch result {
+                    case .first: onHold()
+                    case .second: configuration.trigger()
+                    }
+                })
+        }
+    }
+}
+
 struct MiniPlayer: View {
     @Environment(AppStore.self) private var store
     @AppStorage(PodcastArtworkBackgroundSetting.key(for: .miniPlayer))
@@ -47,12 +99,19 @@ struct MiniPlayer: View {
                 .frame(minHeight: 62)
                 .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("Open player")
-            Button { store.playback.toggle() } label: {
-                Image(systemName: store.playback.playing ? "pause.fill" : "play.fill").font(.title3)
-            }.buttonStyle(.borderless).foregroundStyle(.tint).accessibilityLabel(store.playback.playing ? "Pause" : "Play")
-            Button { store.playback.skipForward() } label: {
-                Image(systemName: "goforward.\(store.forwardInterval.rawValue)").font(.title3)
-            }.buttonStyle(.borderless).foregroundStyle(.tint).accessibilityLabel("Forward \(store.forwardInterval.rawValue) seconds")
+            HStack(spacing: 0) {
+                PlaybackSkipButton(direction: .backward, compact: true)
+                Button { store.playback.toggle() } label: {
+                    Image(systemName: store.playback.playing ? "pause.fill" : "play.fill")
+                        .font(.title3)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(store.playback.playing ? "Pause" : "Play")
+                PlaybackSkipButton(direction: .forward, compact: true)
+            }
+            .foregroundStyle(.tint)
         }
         .padding(.horizontal)
         .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
@@ -303,28 +362,15 @@ struct PlayerView: View {
             }
             Spacer(minLength: 24)
             HStack(spacing: 0) {
-                Button { playback.previousChapter() } label: { Image(systemName: "backward.end.fill").font(.title2) }
-                    .accessibilityLabel("Previous chapter")
-                    .disabled(!playback.canGoToPreviousChapter)
-                    .frame(maxWidth: .infinity)
-                Button { playback.skipBackward() } label: {
-                    Image(systemName: "gobackward.\(store.rewindInterval.rawValue)").font(.largeTitle)
-                }
-                .accessibilityLabel("Rewind \(store.rewindInterval.rawValue) seconds")
-                .frame(maxWidth: .infinity)
+                PlaybackSkipButton(direction: .backward)
                 Button { playback.toggle() } label: {
-                    Image(systemName: playback.playing ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 72))
-                }.accessibilityLabel(playback.playing ? "Pause" : "Play")
-                    .frame(maxWidth: .infinity)
-                Button { playback.skipForward() } label: {
-                    Image(systemName: "goforward.\(store.forwardInterval.rawValue)").font(.largeTitle)
+                    Image(systemName: playback.playing ? "pause.circle.fill" : "play.circle.fill")
+                        .font(.system(size: 88))
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
                 }
-                .accessibilityLabel("Forward \(store.forwardInterval.rawValue) seconds")
-                .frame(maxWidth: .infinity)
-                Button { playback.nextChapter() } label: { Image(systemName: "forward.end.fill").font(.title2) }
-                    .accessibilityLabel("Next chapter")
-                    .disabled(!playback.canGoToNextChapter)
-                    .frame(maxWidth: .infinity)
+                .accessibilityLabel(playback.playing ? "Pause" : "Play")
+                PlaybackSkipButton(direction: .forward)
             }.frame(maxWidth: .infinity).buttonStyle(.plain)
             Spacer(minLength: 24)
         }

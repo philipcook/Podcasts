@@ -90,7 +90,8 @@ final class AnalysisPolicyTests: XCTestCase {
         XCTAssertEqual(EpisodeRules.chapterSkip(at: 40, chapters: chapters, bypassIDs: [])?.target, 51)
         XCTAssertEqual(EpisodeRules.chapterSkip(at: 40, chapters: chapters, bypassIDs: ["d"])?.target, 45.5)
         XCTAssertNil(EpisodeRules.chapterSkip(at: 45.25, chapters: chapters, bypassIDs: []))
-        XCTAssertEqual(EpisodeRules.previousChapter(at: 54, chapters: chapters)?.id, "b")
+        XCTAssertEqual(EpisodeRules.previousChapter(at: 54, chapters: chapters)?.id, "e")
+        XCTAssertEqual(EpisodeRules.previousChapter(at: 51, chapters: chapters)?.id, "b")
     }
 
     func testSparseMarkersPreserveEditorialAndUntranscribedGaps() throws {

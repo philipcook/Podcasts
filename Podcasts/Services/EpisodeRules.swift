@@ -76,12 +76,14 @@ enum EpisodeRules {
         Array(Set(chapters.filter { !$0.isIncluded && $0.end - $0.start > 0.05 }.map(\.start))).sorted()
     }
 
-    static func previousChapter(at time: Double, chapters: [Chapter]) -> ChapterGroup? {
+    static func previousChapter(at time: Double, chapters: [Chapter], recentStart: Double? = nil) -> ChapterGroup? {
         guard time.isFinite else { return nil }
         let included = ChapterGroup.groups(for: chapters).filter(\.isIncluded)
         guard let first = included.first else { return nil }
         let currentID = chapters.first(where: { $0.isIncluded && $0.start <= time && time < $0.end })?.id
         if let currentID, let current = included.firstIndex(where: { $0.memberIDs.contains(currentID) }) {
+            let group = included[current]
+            if time > group.start && recentStart != group.start { return group }
             return included[max(0, current - 1)]
         }
         return included.last(where: { $0.start <= time }) ?? first

@@ -60,11 +60,17 @@ import XCTest
             app.swipeRight()
             XCTAssertTrue(app.buttons[title].wait(for: \.isSelected, toEqual: true, timeout: 5))
         }
-        XCTAssertTrue(app.buttons["Previous chapter"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Next chapter"].exists)
+        let rewind = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Rewind '")).firstMatch
+        let forward = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Forward '")).firstMatch
+        XCTAssertTrue(rewind.waitForExistence(timeout: 5))
+        XCTAssertTrue(forward.exists)
+        XCTAssertFalse(app.buttons["Previous chapter"].exists)
+        XCTAssertFalse(app.buttons["Next chapter"].exists)
         app.swipeDown()
         XCTAssertTrue(app.buttons["Open player"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Close"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(rewind.isHittable)
+        XCTAssertTrue(forward.isHittable)
     }
 
     func testShowNotesScrollWithEpisodePage() {

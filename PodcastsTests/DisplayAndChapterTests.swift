@@ -158,7 +158,11 @@ final class DisplayAndChapterTests: XCTestCase {
             Chapter(id: "1", title: "Ad", start: 30, end: 60, isAdvertisement: true),
             Chapter(id: "2", title: "Last", start: 60, end: 90, isAdvertisement: false, imported: true)
         ]
-        XCTAssertEqual(EpisodeRules.previousChapter(at: 75, chapters: chapters)?.id, "0")
+        let restart = EpisodeRules.previousChapter(at: 75, chapters: chapters)
+        XCTAssertEqual(restart?.start, 60)
+        XCTAssertEqual(EpisodeRules.previousChapter(at: 61, chapters: chapters)?.id, "2")
+        XCTAssertEqual(EpisodeRules.previousChapter(at: 61, chapters: chapters, recentStart: restart?.start)?.id, "0")
+        XCTAssertEqual(EpisodeRules.previousChapter(at: 61, chapters: chapters, recentStart: 0)?.id, "2")
         XCTAssertEqual(EpisodeRules.previousChapter(at: 60, chapters: chapters)?.id, "0")
         XCTAssertEqual(EpisodeRules.previousChapter(at: 45, chapters: chapters)?.id, "0")
         XCTAssertEqual(EpisodeRules.previousChapter(at: 10, chapters: chapters)?.id, "0")

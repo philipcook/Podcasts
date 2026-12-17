@@ -84,11 +84,12 @@ Now Playing, episode, podcast and mini-player backgrounds. Gradient and Color Wa
 podcast artwork's colour; existing Accent selections become Color Wash.
 
 The mini-player stays above the tab bar while an episode is in Now Playing. Tap its artwork or title
-to open the full player. Full player controls (previous chapter, rewind,
-play/pause, forward, and next chapter) sit between the seek bar and the bottom
-row with **Chapters**, **Transcript**, and **Up Next**. Chapter generation status is shown in detail views.
-**Settings › Playback** sets the rewind and forward intervals independently (30 and 60 seconds by
-default). The player, mini-player forward button, and remote time skips use the same intervals.
+to open the full player. Both players have rewind, play/pause and forward controls.
+Tap rewind or forward to skip by the intervals set in **Settings › Playback** (30 and 60 seconds
+by default). Remote time skips use the same intervals.
+Hold forward to go to the next selected chapter or finish the episode from the last selected chapter.
+Hold rewind to restart the current chapter. Hold again within three seconds, or while at the
+chapter start, to go to the previous selected chapter. VoiceOver offers chapter actions on both skip buttons.
 **Headphone Controls** chooses between time skips and chapter navigation.
 The full player shows the current chapter below the episode title when matching chapters are available.
 **Show Chapter Title in Mini-Player** is off by default; when enabled, the current chapter replaces

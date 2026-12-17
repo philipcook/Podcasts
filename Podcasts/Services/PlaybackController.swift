@@ -49,6 +49,7 @@ import UIKit
     @ObservationIgnored private var deferredAudio: (AVAsset, SilenceTimeline)?
     private(set) var advancing = false
     @ObservationIgnored private var seekGeneration = 0
+    @ObservationIgnored private var chapterBack: (generation: Int, start: Double, expiry: ContinuousClock.Instant)?
     @ObservationIgnored private var lastSaved: Double = 0
     @ObservationIgnored private var interruptionWasPlaying = false
     @ObservationIgnored private var audioSessionActive = false
@@ -574,10 +575,16 @@ import UIKit
         return loadedID == current.id
     }
     func previousChapter() {
-        guard let episode = store?.current, !loading, !loadFailed, canUseTimeline(for: episode),
-              let chapter = EpisodeRules.previousChapter(at: position, chapters: episode.chapters) else { return }
-        AppLog.playback.notice("Previous chapter: \(chapter.id, privacy: .public)")
+        guard let episode = store?.current, !loading, !loadFailed, canUseTimeline(for: episode) else { return }
+        // Allow another hold while playback advances, unless a different seek intervened.
+        let recentStart: Double? = chapterBack.flatMap { back in
+            back.generation == seekGeneration && ContinuousClock.now < back.expiry ? back.start : nil
+        }
+        guard let chapter = EpisodeRules.previousChapter(at: position, chapters: episode.chapters,
+                                                        recentStart: recentStart) else { return }
+        AppLog.playback.notice("Chapter back to \(chapter.id, privacy: .public)")
         seek(chapter.start)
+        chapterBack = (seekGeneration, chapter.start, .now.advanced(by: .seconds(3)))
     }
     func nextChapter() {
         guard let episode = store?.current, !loading, !loadFailed, canUseTimeline(for: episode),
