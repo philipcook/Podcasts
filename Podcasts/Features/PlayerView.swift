@@ -215,7 +215,7 @@ struct PlayerView: View {
             Menu {
                 PlayerPreferences(episode: episode)
                 Divider()
-                EpisodeActions(episode: episode, showGenerateChapters: true,
+                EpisodeActions(episode: episode, isNowPlaying: true,
                                onGoToPodcast: { destination = .podcast($0) })
             } label: {
                 Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
