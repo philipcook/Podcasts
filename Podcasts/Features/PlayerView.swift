@@ -206,6 +206,8 @@ struct PlayerView: View {
             } label: {
                 Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
             }
+            .foregroundStyle(Color.primary)
+            .artworkMenuAppearance(backgroundStyle)
             .accessibilityLabel("Episode actions")
         }
         .buttonStyle(.plain)

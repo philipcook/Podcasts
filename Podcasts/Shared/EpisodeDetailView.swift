@@ -71,6 +71,8 @@ struct EpisodeDetail: View {
                     }
                 }
         }
+        .foregroundStyle(Color.primary)
+        .artworkMenuAppearance(backgroundStyle)
         .accessibilityLabel("Episode actions")
     }
 

@@ -21,17 +21,20 @@ struct SelectableEpisodeList<Content: View, Options: View, Trailing: View>: View
     @Environment(AppStore.self) private var store
     @Binding var selecting: Bool
     let rows: [Episode]
+    let menuBackground: PodcastBackgroundStyle
     @ViewBuilder let content: () -> Content
     @ViewBuilder let options: () -> Options
     @ViewBuilder let trailing: () -> Trailing
     @State private var selection: Set<UUID> = []
     @State private var pending: Confirmation?
 
-    init(selecting: Binding<Bool>, rows: [Episode], @ViewBuilder content: @escaping () -> Content,
+    init(selecting: Binding<Bool>, rows: [Episode], menuBackground: PodcastBackgroundStyle = .none,
+         @ViewBuilder content: @escaping () -> Content,
          @ViewBuilder options: @escaping () -> Options,
          @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
         _selecting = selecting
         self.rows = rows
+        self.menuBackground = menuBackground
         self.content = content
         self.options = options
         self.trailing = trailing
@@ -51,7 +54,7 @@ struct SelectableEpisodeList<Content: View, Options: View, Trailing: View>: View
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if selecting {
-                        actions
+                        actions.artworkMenuAppearance(menuBackground)
                         Button("Cancel Selection", systemImage: "xmark") { finish() }
                             .labelStyle(.iconOnly)
                     } else {
@@ -69,6 +72,7 @@ struct SelectableEpisodeList<Content: View, Options: View, Trailing: View>: View
                             .disabled(rows.isEmpty)
                         }
                         .labelStyle(.iconOnly)
+                        .artworkMenuAppearance(menuBackground)
                         trailing()
                     }
                 }

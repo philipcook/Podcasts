@@ -57,6 +57,7 @@ struct PodcastDetail: View {
     private func episodeRow(_ episode: Episode) -> some View {
         EpisodeRow(episode: episode, artworkSurface: .library, style: .queue, showsPodcastName: false)
             .selectable(selecting, section: .library) { selectedEpisode = episode }
+            .artworkMenuAppearance(backgroundStyle)
             .listRowSeparator(.hidden)
             .episodeRowInsets()
     }
@@ -87,7 +88,7 @@ struct PodcastDetail: View {
 
     var body: some View {
         let rows = visibleEpisodes
-        SelectableEpisodeList(selecting: $selecting, rows: rows) {
+        SelectableEpisodeList(selecting: $selecting, rows: rows, menuBackground: backgroundStyle) {
             Section {
                 VStack(spacing: 12) {
                     podcastArtworkView

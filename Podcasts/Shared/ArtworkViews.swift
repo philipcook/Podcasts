@@ -74,6 +74,15 @@ struct EpisodeArtwork: View {
     }
 }
 
+extension View {
+    // Artwork backgrounds use white controls. Keep their symbols legible on native menu glass.
+    func artworkMenuAppearance(_ background: PodcastBackgroundStyle) -> some View {
+        transformEnvironment(\.colorScheme) { scheme in
+            if background != .none { scheme = .dark }
+        }
+    }
+}
+
 struct PodcastArtworkBackground: View {
     let url: String?
     let surface: PodcastBackgroundSurface
