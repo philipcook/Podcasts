@@ -129,7 +129,7 @@ struct PlayerView: View {
                         .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
                         .tag(PlayerTab.nowPlaying)
 
-                        ChaptersView(episode: episode, embeddedInPlayer: true, usesArtworkBackground: usesArtwork,
+                        ChaptersView(episode: episode, embeddedInPlayer: true,
                                      isSelected: selection == .chapters)
                             .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
                             .tag(PlayerTab.chapters)
@@ -390,7 +390,6 @@ struct ChaptersView: View {
     @AppStorage(AnalysisLog.settingKey) private var recordAnalysisLog = false
     let episode: Episode
     var embeddedInPlayer = false
-    var usesArtworkBackground = false
     var isSelected = false
 
     var body: some View {
@@ -407,8 +406,7 @@ struct ChaptersView: View {
                         Text("These chapters do not match the current audio. Play the analyzed download or generate chapters for this version before seeking.")
                             .font(.footnote).foregroundStyle(.orange)
                     }
-                    ChapterPlaybackRows(episode: episode, chapters: chapters, replayOnTitleTap: true,
-                                        usesArtworkBackground: usesArtworkBackground)
+                    ChapterPlaybackRows(episode: episode, chapters: chapters, replayOnTitleTap: true)
                     if !episode.chapters.isEmpty && (episode.analysisMediaID == nil ||
                         episode.savedTranscriptMediaID != episode.analysisMediaID || episode.savedTranscript.isEmpty) {
                         Text("A matching transcript is required to exclude editorial chapters.")

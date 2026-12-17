@@ -70,7 +70,6 @@ struct ChapterPlaybackRows: View {
     let episode: Episode
     let chapters: [ChapterGroup]
     var replayOnTitleTap = false
-    var usesArtworkBackground = false
 
     var body: some View {
         let position = store.current?.id == episode.id && store.playback.canUseTimeline(for: episode)
@@ -78,7 +77,7 @@ struct ChapterPlaybackRows: View {
         let state = ChapterPlaybackState(chapters: chapters, position: position)
         ForEach(chapters) { chapter in
             ChapterSelectionRow(episode: episode, chapter: chapter, replayOnTitleTap: replayOnTitleTap,
-                                playbackState: state, usesArtworkBackground: usesArtworkBackground)
+                                playbackState: state)
         }
     }
 }
@@ -90,7 +89,6 @@ struct ChapterSelectionRow: View {
     let chapter: ChapterGroup
     var replayOnTitleTap = false
     var playbackState: ChapterPlaybackState?
-    var usesArtworkBackground = false
 
     var body: some View {
         let canReplay = replayOnTitleTap && store.playback.canUseTimeline(for: episode)
@@ -135,13 +133,7 @@ struct ChapterSelectionRow: View {
                 .allowsHitTesting(false)
             }
         }
-        .background {
-            if usesArtworkBackground {
-                Capsule().fill(.black.opacity(0.55))
-            } else {
-                Capsule().fill(.quaternary)
-            }
-        }
+        .background(.quaternary, in: Capsule())
         .overlay {
             if isCurrentChapter {
                 Capsule().strokeBorder(store.accentColor, lineWidth: 1)

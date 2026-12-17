@@ -96,8 +96,7 @@ struct EpisodeDetail: View {
                         }
                     }
                 }
-                ChapterPlaybackRows(episode: episode, chapters: chapters,
-                                    usesArtworkBackground: backgroundStyle != .none)
+                ChapterPlaybackRows(episode: episode, chapters: chapters)
                 if episode.analysisMediaID == nil ||
                     episode.savedTranscriptMediaID != episode.analysisMediaID ||
                     episode.savedTranscript.isEmpty {
