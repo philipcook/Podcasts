@@ -224,7 +224,6 @@ struct PlayerView: View {
     @State private var destination: PlayerDestination?
     @State private var scrubPosition: Double?
     @Environment(\.colorScheme) private var colorScheme
-    @Namespace private var tabHighlight
     @State private var selection = PlayerTab.nowPlaying
     @State private var hasMoreTabs = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -401,14 +400,7 @@ struct PlayerView: View {
                         .fixedSize()
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background {
-                            if selected {
-                                Capsule()
-                                    .fill(.tint.opacity(0.14))
-                                    .matchedGeometryEffect(id: "selection", in: tabHighlight)
-                                    .transition(.identity)
-                            }
-                        }
+                        .anchorPreference(key: TabBounds.self, value: .bounds) { selected ? $0 : nil }
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -416,7 +408,28 @@ struct PlayerView: View {
                 .id(tab)
             }
         }
-        .animation(pageAnimation, value: selection)
+        .backgroundPreferenceValue(TabBounds.self) { anchor in
+            GeometryReader { proxy in
+                if let anchor {
+                    let bounds = proxy[anchor]
+                    Capsule()
+                        .fill(.tint.opacity(0.14))
+                        .frame(height: bounds.height)
+                        .modifier(TabEdge(edge: .leading, inset: bounds.minX))
+                        .modifier(TabEdge(edge: .trailing, inset: proxy.size.width - bounds.maxX))
+                        .frame(maxHeight: .infinity)
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    private struct TabBounds: PreferenceKey {
+        static var defaultValue: Anchor<CGRect>? { nil }
+
+        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+            value = value ?? nextValue()
+        }
     }
 
     private func playerContent(for episode: Episode, availableHeight: CGFloat, accent: Color) -> some View {
@@ -472,6 +485,31 @@ struct PlayerView: View {
             .foregroundStyle(playerForeground)
             Spacer(minLength: 16)
         }
+    }
+}
+
+// The edge expanding towards the new tab moves first, whichever direction we travel.
+private struct TabEdge: ViewModifier {
+    let edge: Edge.Set
+    let inset: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var displayedInset: CGFloat
+
+    init(edge: Edge.Set, inset: CGFloat) {
+        self.edge = edge
+        self.inset = inset
+        _displayedInset = State(initialValue: inset)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .padding(edge, displayedInset)
+            .onChange(of: inset) { old, new in
+                let animation = Animation.easeInOut(duration: 0.30).delay(new < old ? 0 : 0.09)
+                withAnimation(reduceMotion ? nil : animation) {
+                    displayedInset = new
+                }
+            }
     }
 }
 
