@@ -554,6 +554,36 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Show Notes"].waitForExistence(timeout: 5))
     }
 
+    func testNowPlayingUsesSavedToolbarOrderAcrossTabs() {
+        let app = XCUIApplication()
+        app.launchArguments = ["UI_TESTING", "-AppleLanguages", "(en-GB)",
+                               "-player.toolbarOrder", "timer,speed,silence,goToPodcast"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Open player"].waitForExistence(timeout: 10))
+        app.buttons["Open player"].tap()
+        let more = app.buttons["Episode actions"]
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        let buttons = ["Sleep Timer", "Playback Speed", "Trim Silence", "Podcast", "Episode actions"]
+            .map { app.buttons[$0] }
+        for button in buttons {
+            XCTAssertTrue(button.isHittable)
+            XCTAssertEqual(button.frame.midY, more.frame.midY, accuracy: 2)
+        }
+        XCTAssertEqual(buttons.map { $0.frame.midX }, buttons.map { $0.frame.midX }.sorted())
+        XCTAssertGreaterThan(more.frame.midY, app.sliders["Playback position"].frame.maxY)
+        XCTAssertFalse(app.buttons["Archive"].exists)
+        app.buttons["Chapters"].tap()
+        XCTAssertTrue(app.buttons["Sleep Timer"].isHittable)
+        more.tap()
+        XCTAssertTrue(app.buttons["Archive"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Generate Chapters"].exists)
+        app.buttons["Customise Toolbar"].tap()
+        XCTAssertTrue(app.navigationBars["Customise Toolbar"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        app.buttons["Podcast"].tap()
+        XCTAssertTrue(app.navigationBars["Example Podcast"].waitForExistence(timeout: 5))
+    }
+
     func testNowPlayingOpensPodcastFromShowNameAndMenu() {
         let app = launch()
         let player = app.buttons["Open player"]
@@ -606,8 +636,8 @@ import XCTest
         XCTAssertLessThanOrEqual(miniPlayer.frame.maxY, settingsTab.frame.minY)
 
         miniPlayer.tap()
-        app.buttons["Episode actions"].tap()
-        XCTAssertTrue(app.buttons["Generate Chapters"].exists)
+        XCTAssertTrue(app.buttons["Move to Inbox"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Generate Chapters"].exists)
         app.buttons["Move to Inbox"].tap()
         app.buttons["Close"].tap()
         XCTAssertTrue(miniPlayer.waitForNonExistence(timeout: 5))

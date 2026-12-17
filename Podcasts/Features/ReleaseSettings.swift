@@ -1,46 +1,6 @@
 import OSLog
 import SwiftUI
 
-struct PlayerPreferences: View {
-    @Environment(AppStore.self) private var store
-    @AppStorage("playback.speed") private var speed = 1.0
-    let episode: Episode
-    var body: some View {
-        Menu("Playback Speed", systemImage: "speedometer") {
-            Picker(selection: $speed) {
-                ForEach(PlaybackController.speeds, id: \.self) { Text("\($0.formatted())×").tag($0) }
-            } label: {
-                Label("Default Playback Speed", systemImage: "speedometer")
-            }
-            .pickerStyle(.inline)
-        }
-        .labelStyle(.titleAndIcon)
-        .onChange(of: speed) { store.playback.refreshSpeed() }
-        Menu("Trim Silence", systemImage: "waveform.path") {
-            SilencePicker(podcastID: episode.podcastID)
-                .id(episode.podcastID)
-                .pickerStyle(.inline)
-            if episode.localFilename == nil {
-                Text("Requires a downloaded episode")
-            } else if store.playback.preparingSilence {
-                Text("Preparing audio…")
-            } else if store.playback.silenceUnavailable {
-                Text("Trimming unavailable for this download")
-            }
-        }
-        .labelStyle(.titleAndIcon)
-        Menu("Sleep Timer", systemImage: "moon.zzz") {
-            Button("Off") { store.playback.setTimer(minutes: nil) }
-            Button("End of Episode") { store.playback.setTimer(minutes: nil, episode: episode.id) }
-            ForEach([10, 15, 30, 45, 60], id: \.self) { minutes in
-                Button("\(minutes) minutes") { store.playback.setTimer(minutes: minutes) }
-            }
-        }
-        .labelStyle(.titleAndIcon)
-        .accessibilityValue(store.playback.timerLabel)
-    }
-}
-
 struct PodcastPlaybackPreferences: View {
     let podcast: Podcast
     @Environment(AppStore.self) private var store

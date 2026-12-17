@@ -181,7 +181,7 @@ struct PlayerView: View {
             let usesArtwork = backgroundStyle != .none
             VStack(spacing: 0) {
                 Group {
-                    header(for: episode)
+                    header
                     if let message = store.playbackMessage {
                         Text(message).font(.caption).padding(.horizontal)
                     }
@@ -190,34 +190,30 @@ struct PlayerView: View {
                 GeometryReader { page in
                     TabView(selection: $selection) {
                         ScrollView {
-                            playerContent(for: episode)
+                            playerContent(for: episode, availableHeight: page.size.height)
                                 .padding(.horizontal)
                                 .frame(minHeight: page.size.height)
                         }
                         .scrollBounceBehavior(.basedOnSize)
-                        .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
                         .tag(PlayerTab.nowPlaying)
 
                         ChaptersView(episode: episode, embeddedInPlayer: true,
                                      isSelected: selection == .chapters)
-                            .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
                             .tag(PlayerTab.chapters)
                         ShowNotesView(episode: episode, usesArtworkBackground: usesArtwork)
-                            .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
                             .tag(PlayerTab.showNotes)
                         TranscriptView(episode: episode)
-                            .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
                             .tag(PlayerTab.transcript)
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
-                    // Let rows scroll behind the home indicator while keeping the last row reachable.
-                    .ignoresSafeArea(.container, edges: .bottom)
                 }
                 .podcastForeground(backgroundStyle)
                 .tint(usesArtwork ? Color.white : Color.accentColor)
                 .transformEnvironment(\.colorScheme) { scheme in
                     if usesArtwork { scheme = .dark }
                 }
+                PlayerToolbar(episode: episode) { destination = .podcast($0) }
+                    .artworkMenuAppearance(backgroundStyle)
             }
             .contentShape(Rectangle())
             .gesture(PlayerSwipeDismiss {
@@ -250,7 +246,7 @@ struct PlayerView: View {
         backgroundStyle == .none ? Color(uiColor: .label) : .white
     }
 
-    private func header(for episode: Episode) -> some View {
+    private var header: some View {
         HStack(spacing: 0) {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.down").frame(width: 44, height: 44).contentShape(Rectangle())
@@ -282,17 +278,7 @@ struct PlayerView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity)
-            Menu {
-                PlayerPreferences(episode: episode)
-                Divider()
-                EpisodeActions(episode: episode, isNowPlaying: true,
-                               onGoToPodcast: { destination = .podcast($0) })
-            } label: {
-                Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .foregroundStyle(Color.primary)
-            .artworkMenuAppearance(backgroundStyle)
-            .accessibilityLabel("Episode actions")
+            .padding(.trailing, 8)
         }
         .buttonStyle(.plain)
         .padding(.vertical, 4)
@@ -328,12 +314,14 @@ struct PlayerView: View {
         }
     }
 
-    private func playerContent(for episode: Episode) -> some View {
+    private func playerContent(for episode: Episode, availableHeight: CGFloat) -> some View {
         let playback = store.playback
+        // Give titles, the scrubber and transport controls room before scrolling on shorter screens.
+        let artworkSize = min(280, max(112, availableHeight - 364))
         return VStack(spacing: 0) {
             Spacer(minLength: 12)
-            EpisodeArtwork(episode: episode, surface: .nowPlaying, size: 280)
-            Spacer(minLength: 20)
+            EpisodeArtwork(episode: episode, surface: .nowPlaying, size: artworkSize)
+            Spacer(minLength: 16)
             VStack(spacing: 6) {
                 if let podcast = store.podcast(for: episode) {
                     Button { destination = .podcast(podcast) } label: {
@@ -352,7 +340,7 @@ struct PlayerView: View {
                 }
             }
             if playback.loading { ProgressView("Loading audio…") }
-            Spacer(minLength: 20)
+            Spacer(minLength: 16)
             VStack {
                 Slider(value: Binding(get: { scrubPosition ?? playback.position }, set: { scrubPosition = $0 }),
                        in: 0...max(1, playback.duration)) { editing in
@@ -365,7 +353,7 @@ struct PlayerView: View {
                 }.font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 24)
+            Spacer(minLength: 16)
             HStack(spacing: 22) {
                 PlaybackSkipButton(direction: .backward)
                 Button { playback.toggle() } label: {
@@ -382,7 +370,7 @@ struct PlayerView: View {
             .buttonStyle(.plain)
             .symbolRenderingMode(.monochrome)
             .foregroundStyle(playerForeground)
-            Spacer(minLength: 24)
+            Spacer(minLength: 16)
         }
     }
 }

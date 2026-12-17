@@ -87,6 +87,12 @@ podcast artwork's colour; existing Accent selections become Color Wash.
 
 The mini-player stays above the tab bar while an episode is in Now Playing. Tap its artwork or title
 to open the full player. Both players have rewind, play/pause and forward controls.
+
+The full player's bottom toolbar starts with Share Episode, Move to Inbox, Archive and Mark Played.
+Open **… › Customise Toolbar** and drag actions into your preferred order. The first four appear
+as icons on every player tab. The remaining actions stay in **…** in the order you chose.
+Your order is saved on this device.
+
 Tap rewind or forward to skip by the intervals set in **Settings › Playback** (30 and 60 seconds
 by default). Remote time skips use the same intervals.
 Hold forward to go to the next selected chapter or finish the episode from the last selected chapter.

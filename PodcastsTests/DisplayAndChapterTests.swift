@@ -9,6 +9,19 @@ import XCTest
 @testable import Podcasts
 
 final class DisplayAndChapterTests: XCTestCase {
+    func testPlayerToolbarKeepsFourShortcutsAndRecoversMissingActions() {
+        let defaults = PlayerAction.ordered("", played: false)
+        XCTAssertEqual(Array(defaults.prefix(PlayerAction.visibleCount)),
+                       [.share, .episode(.moveToInbox), .episode(.archive), .episode(.markPlayed)])
+        let restored = PlayerAction.ordered("timer,obsolete,speed,timer,played,silence", played: true)
+        XCTAssertEqual(Array(restored.prefix(PlayerAction.visibleCount)),
+                       [.timer, .speed, .episode(.markUnplayed), .silence])
+        XCTAssertEqual(Array(restored.dropFirst(PlayerAction.visibleCount)),
+                       [.share, .episode(.moveToInbox), .episode(.archive), .episode(.goToPodcast),
+                        .episode(.moveToSomeday), .episode(.generateChapters)])
+        XCTAssertEqual(restored.map(\.id).sorted(), defaults.map(\.id).sorted())
+    }
+
     @MainActor func testArtworkBackdropDimsHighlightsLocallyAndPreservesDarkColour() async throws {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { context in
             UIColor.white.setFill()

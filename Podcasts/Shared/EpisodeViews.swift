@@ -358,7 +358,6 @@ struct EpisodeActions: View {
     let episode: Episode
     var inbox: Bool = false
     var isEpisodeDetail = false
-    var isNowPlaying = false
     var onGoToPodcast: ((Podcast) -> Void)?
 
     var body: some View {
@@ -369,14 +368,12 @@ struct EpisodeActions: View {
         if !isEpisodeDetail {
             button(for: .download)
         }
-        if !isNowPlaying {
-            ControlGroup {
-                button(for: .play)
-                button(for: .playNext)
-                button(for: .playLast)
-            }
-            Divider()
+        ControlGroup {
+            button(for: .play)
+            button(for: .playNext)
+            button(for: .playLast)
         }
+        Divider()
         button(for: .moveToInbox)
         if episode.placement != .someday {
             button(for: .moveToSomeday)
@@ -384,7 +381,7 @@ struct EpisodeActions: View {
         Divider()
         button(for: episode.played ? .markUnplayed : .markPlayed)
         button(for: .archive)
-        if isEpisodeDetail || isNowPlaying {
+        if isEpisodeDetail {
             Divider()
             button(for: .generateChapters)
         }

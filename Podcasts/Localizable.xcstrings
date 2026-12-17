@@ -21,6 +21,16 @@
         }
       }
     },
+    "Customize Toolbar" : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Customise Toolbar"
+          }
+        }
+      }
+    },
     "Color Wash" : {
       "localizations" : {
         "en-GB" : {
