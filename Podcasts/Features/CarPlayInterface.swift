@@ -14,19 +14,19 @@ import UIKit
         case queue, inbox, someday, upNext
     }
 
-    private enum EpisodeAction {
+    private enum CarPlayAction {
         case play, playNext, playLast, moveToInbox, moveToSomeday, archive, markPlayed, download
 
-        var title: String {
+        var label: (title: String, action: EpisodeAction) {
             switch self {
-            case .play: String(localized: "Play")
-            case .playNext: String(localized: "Play Next")
-            case .playLast: String(localized: "Play Last")
-            case .moveToInbox: String(localized: "Move to Inbox")
-            case .moveToSomeday: String(localized: "Move to Someday")
-            case .archive: String(localized: "Archive")
-            case .markPlayed: String(localized: "Mark Played")
-            case .download: String(localized: "Download")
+            case .play: (String(localized: "Play"), .play)
+            case .playNext: (String(localized: "Play Next"), .playNext)
+            case .playLast: (String(localized: "Play Last"), .playLast)
+            case .moveToInbox: (String(localized: "Move to Inbox"), .moveToInbox)
+            case .moveToSomeday: (String(localized: "Move to Someday"), .moveToSomeday)
+            case .archive: (String(localized: "Archive"), .archive)
+            case .markPlayed: (String(localized: "Mark Played"), .markPlayed)
+            case .download: (String(localized: "Download"), .download)
             }
         }
     }
@@ -231,7 +231,7 @@ import UIKit
             showPlaybackError("Episode No Longer Available")
             return
         }
-        var actions: [EpisodeAction]
+        var actions: [CarPlayAction]
         switch kind {
         case .inbox:
             actions = [.play, .playNext, .playLast, .moveToSomeday, .archive, .markPlayed]
@@ -245,21 +245,38 @@ import UIKit
         case .someday:
             actions = [.play, .playNext, .moveToInbox, .archive, .markPlayed]
         }
-        let choices = actions.map { action in
-            CPAlertAction(title: action.title, style: .default) { [weak self] _ in
-                self?.perform(action, for: episodeID)
+        let list = CPListTemplate(title: String(localized: "Episode Actions"), sections: [])
+        func row(_ title: String, symbol: String, action: CarPlayAction?) -> CPListItem {
+            let item = CPListItem(text: title, detailText: nil, image: UIImage(systemName: symbol))
+            item.handler = { [weak self, weak list] _, complete in
+                complete()
+                guard let self, let list, let controller = self.controller,
+                      controller.topTemplate === list else { return }
+                // Return to the source list before Play navigates to Now Playing.
+                controller.popTemplate(animated: true) { [weak self] success, error in
+                    Self.logTemplateResult(success, error)
+                    guard success, let self, self.controller != nil else { return }
+                    if let action {
+                        self.perform(action, for: episodeID)
+                    } else {
+                        AppLog.ui.notice("CarPlay episode actions cancelled")
+                    }
+                }
             }
+            return item
         }
-        // Short displays may show only the first three actions. Keep dismissal first.
-        let cancel = CPAlertAction(title: String(localized: "Cancel"), style: .default) { _ in
-            AppLog.ui.notice("CarPlay episode actions cancelled")
+
+        // Reserve the last row for Cancel even when the vehicle limits list length.
+        var items = actions.prefix(max(0, CPListTemplate.maximumItemCount - 1)).map { action in
+            let label = action.label
+            return row(label.title, symbol: label.action.systemImage, action: action)
         }
-        let sheet = CPActionSheetTemplate(title: String(localized: "Episode Actions"),
-                                          message: episode.title, actions: [cancel] + choices)
-        controller.presentTemplate(sheet, animated: true, completion: Self.logTemplateResult)
+        items.append(row(String(localized: "Cancel"), symbol: "xmark", action: nil))
+        list.updateSections([CPListSection(items: items, header: episode.title, sectionIndexTitle: nil)])
+        controller.pushTemplate(list, animated: true, completion: Self.logTemplateResult)
     }
 
-    private func perform(_ action: EpisodeAction, for episodeID: UUID) {
+    private func perform(_ action: CarPlayAction, for episodeID: UUID) {
         guard let episode = store.episode(withID: episodeID) else { return }
         switch action {
         case .play: select(episodeID, complete: {})

@@ -306,7 +306,9 @@ provisions the App Group for the app and for the widget (`org.philipcook.Podcast
 ### CarPlay
 
 CarPlay opens to **Queue**, with **Inbox** and **Someday** available alongside it. Select an
-episode to play it in Apple's **Now Playing**. CarPlay prefers a readable download, otherwise
+episode to open **Episode Actions**. Choose **Play** to open Apple's **Now Playing**, or use
+Back or **Cancel** at the bottom of the list to return without making changes.
+CarPlay prefers a readable download, otherwise
 it streams through the same player as the iPhone. Both screens use the same queue, progress,
 and saved chapter skip rules. Episode rows display podcast artwork. Now Playing provides
 previous and next chapter, chapter browsing, and mark as played; chapter seeking requires
