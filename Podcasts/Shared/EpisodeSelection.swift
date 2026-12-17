@@ -55,10 +55,13 @@ struct SelectableEpisodeList<Content: View, Options: View, Trailing: View>: View
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if selecting {
                         actions.artworkMenuAppearance(menuBackground)
+                            .tint(store.accentColor)
                         Button("Cancel Selection", systemImage: "xmark") { finish() }
                             .labelStyle(.iconOnly)
+                            .foregroundStyle(store.accentColor)
+                            .tint(store.accentColor)
                     } else {
-                        Menu("Episode options", systemImage: "ellipsis.circle") {
+                        Menu {
                             options()
                             Menu("Select", systemImage: "checklist") {
                                 Button("Select Episodes", systemImage: "checkmark.circle") {
@@ -70,10 +73,16 @@ struct SelectableEpisodeList<Content: View, Options: View, Trailing: View>: View
                                 }
                             }
                             .disabled(rows.isEmpty)
+                        } label: {
+                            Label("Episode options", systemImage: "ellipsis.circle")
+                                .labelStyle(.iconOnly)
+                                .foregroundStyle(store.accentColor)
                         }
-                        .labelStyle(.iconOnly)
+                        .tint(store.accentColor)
                         .artworkMenuAppearance(menuBackground)
                         trailing()
+                            .foregroundStyle(store.accentColor)
+                            .tint(store.accentColor)
                     }
                 }
             }
@@ -113,6 +122,7 @@ struct SelectableEpisodeList<Content: View, Options: View, Trailing: View>: View
         } label: {
             Label("Actions (\(selected.count))", systemImage: "ellipsis.circle")
                 .labelStyle(.iconOnly)
+                .foregroundStyle(store.accentColor)
         }
     }
 
