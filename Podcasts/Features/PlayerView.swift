@@ -271,7 +271,7 @@ struct PlayerView: View {
                 GeometryReader { page in
                     TabView(selection: $selection) {
                         ScrollView {
-                            playerContent(for: episode, availableHeight: page.size.height)
+                            playerContent(for: episode, availableHeight: page.size.height, accent: accent)
                                 .padding(.horizontal)
                                 .frame(minHeight: page.size.height)
                         }
@@ -419,7 +419,7 @@ struct PlayerView: View {
         .animation(pageAnimation, value: selection)
     }
 
-    private func playerContent(for episode: Episode, availableHeight: CGFloat) -> some View {
+    private func playerContent(for episode: Episode, availableHeight: CGFloat, accent: Color) -> some View {
         let playback = store.playback
         // Give titles, the scrubber and transport controls room before scrolling on shorter screens.
         let artworkSize = min(280, max(112, availableHeight - 364))
@@ -450,7 +450,9 @@ struct PlayerView: View {
                 Slider(value: Binding(get: { scrubPosition ?? playback.position }, set: { scrubPosition = $0 }),
                        in: 0...max(1, playback.duration)) { editing in
                     if !editing, let value = scrubPosition { playback.seek(value); scrubPosition = nil }
-                }.accessibilityLabel("Playback position")
+                }
+                .tint(accent)
+                .accessibilityLabel("Playback position")
                 HStack {
                     Text(TimeText.clock(scrubPosition ?? playback.position))
                     Spacer()

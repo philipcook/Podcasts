@@ -313,7 +313,7 @@ private struct AppearanceSettings: View {
             } header: {
                 Text("Now Playing")
             } footer: {
-                Text("Applies to tab names and bottom toolbar buttons.")
+                Text("Applies to tab names, the progress bar and bottom toolbar buttons.")
             }
             Section("Mini-Player") {
                 Toggle("Show Chapter Title", isOn: $store.showChapterTitle)
