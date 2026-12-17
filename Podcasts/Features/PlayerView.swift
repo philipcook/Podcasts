@@ -454,6 +454,7 @@ struct TranscriptView: View {
             }
             .listRowBackground(usesArtworkBackground ? Color.black.opacity(0.28) : nil)
         }
+        .contentMargins(.horizontal, 16, for: .scrollContent)
         .scrollContentBackground(usesArtworkBackground ? .hidden : .automatic)
         .task(id: input) {
             let prepared = await Self.prepare(input.segments)
