@@ -49,6 +49,7 @@ import XCTest
         XCTAssertTrue(app.buttons["Chapters"].waitForExistence(timeout: 5))
         let player = app.buttons["Now Playing"]
         XCTAssertTrue(player.isSelected)
+        XCTAssertFalse(app.buttons["Close"].exists)
         app.buttons["Chapters"].tap()
         XCTAssertTrue(app.buttons["Chapters"].isSelected)
         for title in ["Show Notes", "Transcript"] {
@@ -68,7 +69,7 @@ import XCTest
         XCTAssertFalse(app.buttons["Next chapter"].exists)
         app.swipeDown()
         XCTAssertTrue(app.buttons["Open player"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Close"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(player.waitForNonExistence(timeout: 5))
         XCTAssertTrue(rewind.isHittable)
         XCTAssertTrue(forward.isHittable)
     }

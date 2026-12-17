@@ -216,6 +216,7 @@ struct PlayerView: View {
     private var backgroundStyle = PodcastBackgroundStyle.none
     @State private var destination: PlayerDestination?
     @State private var scrubPosition: Double?
+    @Environment(\.colorScheme) private var colorScheme
     @State private var selection = PlayerTab.nowPlaying
     @State private var hasMoreTabs = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -250,9 +251,10 @@ struct PlayerView: View {
     var body: some View {
         if let episode = store.current {
             let usesArtwork = backgroundStyle != .none
+            let accent = playerAccent
             VStack(spacing: 0) {
                 Group {
-                    header
+                    header.tint(accent)
                     if let message = store.playbackMessage {
                         Text(message).font(.caption).padding(.horizontal)
                     }
@@ -284,9 +286,11 @@ struct PlayerView: View {
                     if usesArtwork { scheme = .dark }
                 }
                 PlayerToolbar(episode: episode) { destination = .podcast($0) }
+                    .tint(accent)
                     .artworkMenuAppearance(backgroundStyle)
             }
             .contentShape(Rectangle())
+            .accessibilityAction(.escape) { dismiss() }
             .gesture(PlayerSwipeDismiss {
                 AppLog.ui.notice("Dismissed player with a downward swipe")
                 dismiss()
@@ -317,40 +321,56 @@ struct PlayerView: View {
         backgroundStyle == .none ? Color(uiColor: .label) : .white
     }
 
-    private var header: some View {
-        HStack(spacing: 0) {
-            Button { dismiss() } label: {
-                Image(systemName: "chevron.down").frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel("Close")
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal) {
-                    tabs.font(.headline)
-                }
-                .scrollIndicators(.hidden)
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    geometry.visibleRect.maxX < geometry.contentSize.width - 1
-                } action: { _, more in
-                    hasMoreTabs = more
-                }
-                .mask {
-                    HStack(spacing: 0) {
-                        Rectangle()
-                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: hasMoreTabs ? 36 : 0)
-                    }
-                }
-                .onChange(of: selection) {
-                    withAnimation(pageAnimation) {
-                        proxy.scrollTo(selection, anchor: .center)
-                    }
-                    AppLog.ui.notice("Selected player tab: \(self.selection.rawValue, privacy: .public)")
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity)
-            .padding(.trailing, 8)
+    private var playerAccent: Color {
+        // Preserve the artwork hue while keeping labels legible on the selected capsule and glass.
+        let accent = store.accentColor
+        let rgb = accent.resolve(in: EnvironmentValues())
+        let luminance = 0.2126 * rgb.linearRed + 0.7152 * rgb.linearGreen + 0.0722 * rgb.linearBlue
+        let dark = backgroundStyle != .none || colorScheme == .dark
+        let scale: Float
+        let offset: Float
+        if dark && luminance < 0.32 {
+            offset = (0.32 - luminance) / (1 - luminance)
+            scale = 1 - offset
+        } else if !dark && luminance > 0.13 {
+            offset = 0
+            scale = 0.13 / luminance
+        } else {
+            return accent
         }
+        return Color(.sRGBLinear, red: Double(rgb.linearRed * scale + offset),
+                     green: Double(rgb.linearGreen * scale + offset),
+                     blue: Double(rgb.linearBlue * scale + offset))
+    }
+
+    private var header: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                tabs.font(.headline)
+            }
+            .scrollIndicators(.hidden)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.visibleRect.maxX < geometry.contentSize.width - 1
+            } action: { _, more in
+                hasMoreTabs = more
+            }
+            .mask {
+                HStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: hasMoreTabs ? 36 : 0)
+                }
+            }
+            .onChange(of: selection) {
+                withAnimation(pageAnimation) {
+                    proxy.scrollTo(selection, anchor: .center)
+                }
+                AppLog.ui.notice("Selected player tab: \(self.selection.rawValue, privacy: .public)")
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 8)
         .buttonStyle(.plain)
         .padding(.vertical, 4)
     }
@@ -367,13 +387,14 @@ struct PlayerView: View {
                     withAnimation(pageAnimation) { selection = tab }
                 } label: {
                     Text(tab.title)
+                        .foregroundStyle(.tint)
                         .fontWeight(.semibold)
                         .fixedSize()
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .background {
                             if selected {
-                                Capsule().fill(playerForeground.opacity(0.14))
+                                Capsule().fill(.tint.opacity(0.14))
                             }
                         }
                         .frame(minHeight: 44)

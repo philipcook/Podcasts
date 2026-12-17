@@ -87,7 +87,7 @@ struct PlayerToolbar: View {
             .font(.title2)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .symbolRenderingMode(.monochrome)
-            .foregroundStyle(.primary)
+            .foregroundStyle(.tint)
             .frame(maxWidth: .infinity, minHeight: 52)
             .contentShape(Rectangle())
     }
