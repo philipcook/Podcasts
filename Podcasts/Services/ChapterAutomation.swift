@@ -195,7 +195,7 @@ enum ShortcutChapters {
         adjusted += moveReturnLines(&chapters, transcript: transcript)
         adjusted += mergeShortPiecesIntoIntroAndOutro(&chapters)
         let demoted = demoteUnsupportedBreaks(&chapters, transcript: transcript)
-        return (chapters, demoted, adjusted)
+        return (ChapterValidation.leadingIntoMarkers(chapters, transcript: transcript), demoted, adjusted)
     }
 
     /// Reads `Evidence … | starts <time> "…" | ends <time> | Advert: Brand` lines. The ends time is the start of the

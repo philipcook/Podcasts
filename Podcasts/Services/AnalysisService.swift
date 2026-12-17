@@ -326,7 +326,9 @@ struct OnDeviceAnalysisEngine: AnalysisEngine {
             episode.completedChunks = index + 1
             try store.save()
         }
-        let reconciled = try await ChapterValidation.reconcileForPublication(episode.workingChapters)
+        let reconciled = ChapterValidation.leadingIntoMarkers(
+            try await ChapterValidation.reconcileForPublication(episode.workingChapters), transcript: speech
+        )
         try checkCurrentJob(episode, mediaID: mediaID)
         try publish(reconciled, for: episode, mediaID: mediaID, preserveChoices: retryingUnclassified, store: store)
     }

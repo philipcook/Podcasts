@@ -605,6 +605,26 @@ private actor RefreshLoader {
         XCTAssertEqual(adjusted.count, 1)
     }
 
+    func testMarkersStartEarlyWithoutCuttingPrecedingSpeech() {
+        let transcript = [
+            TranscriptSegment(id: 0, start: 0, end: 50, text: "Not horror."),
+            TranscriptSegment(id: 1, start: 53, end: 60, text: "This episode is sponsored by Google."),
+            TranscriptSegment(id: 2, start: 60, end: 99.6, text: "Let us now turn to my column."),
+            TranscriptSegment(id: 3, start: 100, end: 110, text: "You've been listening.")
+        ]
+        let chapters = [
+            Chapter(id: "a", title: "Topic", start: 0, end: 53, isAdvertisement: false, marker: .content),
+            Chapter(id: "b", title: "Google", start: 53, end: 60, isAdvertisement: true, marker: .advert),
+            Chapter(id: "c", title: "Column", start: 60, end: 100, isAdvertisement: false, marker: .content),
+            Chapter(id: "d", title: "", start: 100, end: 110, isAdvertisement: false, marker: .outro)
+        ]
+
+        let led = ChapterValidation.leadingIntoMarkers(chapters, transcript: transcript)
+
+        XCTAssertEqual(led.map(\.start), [0, 52, 60, 99.6])
+        XCTAssertEqual(led.map(\.end), [52, 60, 99.6, 110])
+    }
+
     func testImportCorrectsEvidenceReturnLinesAndIntroPieces() throws {
         let lines = ["BJ's gifting event.", "Visit bjs.com.", "A lorry wafted onto the line.", "Welcome back.",
                      "Today, looking rich.", "Before that, buy our hoodie.", "Anyway, should we get straight into it?",
