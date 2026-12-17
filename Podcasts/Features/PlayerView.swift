@@ -113,7 +113,6 @@ struct PlayerView: View {
             VStack(spacing: 0) {
                 Group {
                     header(for: episode)
-                        .modifier(PlayerSwipeDismiss())
                     if let message = store.playbackMessage {
                         Text(message).font(.caption).padding(.horizontal)
                     }
@@ -128,21 +127,17 @@ struct PlayerView: View {
                         }
                         .scrollBounceBehavior(.basedOnSize)
                         .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
-                        .modifier(PlayerSwipeDismiss())
                         .tag(PlayerTab.nowPlaying)
 
                         ChaptersView(episode: episode, embeddedInPlayer: true, usesArtworkBackground: usesArtwork,
                                      isSelected: selection == .chapters)
                             .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
-                            .modifier(PlayerSwipeDismiss())
                             .tag(PlayerTab.chapters)
                         ShowNotesView(episode: episode, usesArtworkBackground: usesArtwork)
                             .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
-                            .modifier(PlayerSwipeDismiss())
                             .tag(PlayerTab.showNotes)
                         TranscriptView(episode: episode)
                             .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
-                            .modifier(PlayerSwipeDismiss())
                             .tag(PlayerTab.transcript)
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
@@ -155,6 +150,11 @@ struct PlayerView: View {
                     if usesArtwork { scheme = .dark }
                 }
             }
+            .contentShape(Rectangle())
+            .gesture(PlayerSwipeDismiss {
+                AppLog.ui.notice("Dismissed player with a downward swipe")
+                dismiss()
+            })
             .task(id: episode.localFilename) { store.loadPublisherChapters(for: episode) }
             .sheet(item: $destination) { item in
                 NavigationStack {
@@ -331,33 +331,44 @@ struct PlayerView: View {
     }
 }
 
-private struct PlayerSwipeDismiss: ViewModifier {
-    @Environment(\.dismiss) private var dismiss
-    @State private var atTop = true
-    @GestureState private var startedAtTop: Bool?
+private struct PlayerSwipeDismiss: UIGestureRecognizerRepresentable {
+    let onDismiss: () -> Void
 
-    func body(content: Content) -> some View {
-        content
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top <= 1
-            } action: { _, isAtTop in
-                atTop = isAtTop
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UISwipeGestureRecognizer {
+        let swipe = UISwipeGestureRecognizer()
+        swipe.direction = .down
+        swipe.cancelsTouchesInView = false
+        swipe.delegate = context.coordinator
+        return swipe
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UISwipeGestureRecognizer, context: Context) {
+        if recognizer.state == .recognized { onDismiss() }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            // Check before scrolling starts so a swipe back to the top never dismisses the player.
+            var view = touch.view
+            while let current = view {
+                if let scroll = current as? UIScrollView,
+                   scroll.contentOffset.y + scroll.adjustedContentInset.top > 1 {
+                    return false
+                }
+                if current === gestureRecognizer.view { break }
+                view = current.superview
             }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 12, coordinateSpace: .global)
-                    .updating($startedAtTop) { _, startedAtTop, _ in
-                        // Reaching the top during a normal scroll must not close the player.
-                        if startedAtTop == nil { startedAtTop = atTop }
-                    }
-                    .onEnded { drag in
-                        let distance = drag.translation.height
-                        guard startedAtTop == true, distance > abs(drag.translation.width) * 1.5,
-                              distance > 100 || (distance > 44 && drag.predictedEndTranslation.height > 180)
-                        else { return }
-                        AppLog.ui.notice("Dismissed player with a downward swipe")
-                        dismiss()
-                    }
-            )
+            return true
+        }
     }
 }
 
@@ -397,7 +408,7 @@ struct ChaptersView: View {
                             .font(.footnote).foregroundStyle(.orange)
                     }
                     ChapterPlaybackRows(episode: episode, chapters: chapters, replayOnTitleTap: true,
-                                        usesArtworkBackground: usesArtworkBackground, embeddedInPlayer: embeddedInPlayer)
+                                        usesArtworkBackground: usesArtworkBackground)
                     if !episode.chapters.isEmpty && (episode.analysisMediaID == nil ||
                         episode.savedTranscriptMediaID != episode.analysisMediaID || episode.savedTranscript.isEmpty) {
                         Text("A matching transcript is required to exclude editorial chapters.")
@@ -405,8 +416,7 @@ struct ChaptersView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal)
-                .padding(.vertical, embeddedInPlayer ? 8 : 16)
+                .padding()
             }
             .onChange(of: ready ? episode.id : nil, initial: true) { _, episodeID in
                 guard episodeID != nil,
