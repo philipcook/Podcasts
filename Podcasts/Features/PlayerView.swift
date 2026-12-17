@@ -77,6 +77,8 @@ struct PlayerView: View {
     @State private var destination: PlayerDestination?
     @State private var scrubPosition: Double?
     @State private var selection = PlayerTab.nowPlaying
+    @State private var hasMoreTabs = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum PlayerTab: String, CaseIterable {
         case nowPlaying, chapters, showNotes, transcript
@@ -108,12 +110,14 @@ struct PlayerView: View {
     var body: some View {
         if let episode = store.current {
             VStack(spacing: 0) {
-                header(for: episode)
-                if let message = store.playbackMessage {
-                    Text(message).font(.caption).padding(.horizontal)
+                Group {
+                    header(for: episode)
+                    if let message = store.playbackMessage {
+                        Text(message).font(.caption).padding(.horizontal)
+                    }
                 }
-                switch selection {
-                case .nowPlaying:
+                .foregroundStyle(playerForeground)
+                TabView(selection: $selection) {
                     GeometryReader { viewport in
                         ScrollView {
                             playerContent(for: episode)
@@ -122,16 +126,21 @@ struct PlayerView: View {
                         }
                         .scrollBounceBehavior(.basedOnSize)
                     }
-                case .chapters:
+                    .foregroundStyle(playerForeground)
+                    .tint(backgroundStyle == .none ? Color.accentColor : Color.white)
+                    .tag(PlayerTab.nowPlaying)
+
                     ChaptersView(episode: episode, embeddedInPlayer: true)
-                case .showNotes:
+                        .background(Color(uiColor: .systemBackground))
+                        .tag(PlayerTab.chapters)
                     ShowNotesView(episode: episode)
-                case .transcript:
+                        .background(Color(uiColor: .systemBackground))
+                        .tag(PlayerTab.showNotes)
                     TranscriptView(episode: episode)
+                        .tag(PlayerTab.transcript)
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
             }
-            .foregroundStyle(usesArtwork ? Color.white : Color(uiColor: .label))
-            .tint(usesArtwork ? Color.white : Color.accentColor)
             .task(id: episode.localFilename) { store.loadPublisherChapters(for: episode) }
             .sheet(item: $destination) { item in
                 NavigationStack {
@@ -140,7 +149,7 @@ struct PlayerView: View {
                 }
             }
             .background {
-                if usesArtwork {
+                if backgroundStyle != .none {
                     PodcastArtworkBackground(url: store.podcast(for: episode)?.displayArtworkURL,
                                              surface: .nowPlaying, episode: episode)
                 }
@@ -153,8 +162,8 @@ struct PlayerView: View {
         }
     }
 
-    private var usesArtwork: Bool {
-        selection == .nowPlaying && backgroundStyle != .none
+    private var playerForeground: Color {
+        backgroundStyle == .none ? Color(uiColor: .label) : .white
     }
 
     private func header(for episode: Episode) -> some View {
@@ -163,18 +172,28 @@ struct PlayerView: View {
                 Image(systemName: "chevron.down").frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("Close")
-            ViewThatFits(in: .horizontal) {
-                tabs(padding: 8).font(.subheadline)
-                tabs(padding: 5).font(.footnote)
-                tabs(padding: 4).font(.caption)
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal) {
-                        tabs(padding: 8).font(.subheadline)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    tabs.font(.headline)
+                }
+                .scrollIndicators(.hidden)
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.visibleRect.maxX < geometry.contentSize.width - 1
+                } action: { _, more in
+                    hasMoreTabs = more
+                }
+                .mask {
+                    HStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: hasMoreTabs ? 36 : 0)
                     }
-                    .scrollIndicators(.hidden)
-                    .onChange(of: selection, initial: true) {
+                }
+                .onChange(of: selection) {
+                    withAnimation(pageAnimation) {
                         proxy.scrollTo(selection, anchor: .center)
                     }
+                    AppLog.ui.notice("Selected player tab: \(self.selection.rawValue, privacy: .public)")
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -193,22 +212,25 @@ struct PlayerView: View {
         .padding(.vertical, 4)
     }
 
-    private func tabs(padding: CGFloat) -> some View {
+    private var pageAnimation: Animation? {
+        reduceMotion ? nil : .snappy
+    }
+
+    private var tabs: some View {
         HStack(spacing: 0) {
             ForEach(PlayerTab.allCases, id: \.self) { tab in
                 let selected = tab == selection
                 Button {
-                    selection = tab
-                    AppLog.ui.notice("Selected player tab: \(tab.rawValue, privacy: .public)")
+                    withAnimation(pageAnimation) { selection = tab }
                 } label: {
                     Text(tab.title)
                         .fontWeight(.semibold)
                         .fixedSize()
-                        .padding(.horizontal, padding)
+                        .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .background {
                             if selected {
-                                Capsule().fill((usesArtwork ? Color.white : .primary).opacity(0.14))
+                                Capsule().fill(playerForeground.opacity(0.14))
                             }
                         }
                         .frame(minHeight: 44)

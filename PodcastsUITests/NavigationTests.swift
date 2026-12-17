@@ -49,14 +49,17 @@ import XCTest
         XCTAssertTrue(app.buttons["Chapters"].waitForExistence(timeout: 5))
         let player = app.buttons["Now Playing"]
         XCTAssertTrue(player.isSelected)
-        for title in ["Chapters", "Show Notes", "Transcript"] {
-            let tab = app.buttons[title]
-            tab.tap()
-            XCTAssertTrue(tab.isSelected)
-            XCTAssertFalse(app.buttons["Previous chapter"].exists)
+        app.buttons["Chapters"].tap()
+        XCTAssertTrue(app.buttons["Chapters"].isSelected)
+        for title in ["Show Notes", "Transcript"] {
+            app.swipeLeft()
+            XCTAssertTrue(app.buttons[title].wait(for: \.isSelected, toEqual: true, timeout: 5))
         }
         XCTAssertTrue(app.buttons["Copy Transcript"].exists)
-        player.tap()
+        for title in ["Show Notes", "Chapters", "Now Playing"] {
+            app.swipeRight()
+            XCTAssertTrue(app.buttons[title].wait(for: \.isSelected, toEqual: true, timeout: 5))
+        }
         XCTAssertTrue(app.buttons["Previous chapter"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Next chapter"].exists)
     }
