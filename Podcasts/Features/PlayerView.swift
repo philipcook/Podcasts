@@ -118,25 +118,31 @@ struct PlayerView: View {
                     }
                 }
                 .foregroundStyle(playerForeground)
-                TabView(selection: $selection) {
-                    GeometryReader { viewport in
+                GeometryReader { page in
+                    TabView(selection: $selection) {
                         ScrollView {
                             playerContent(for: episode)
                                 .padding(.horizontal)
-                                .frame(minHeight: viewport.size.height)
+                                .frame(minHeight: page.size.height)
                         }
                         .scrollBounceBehavior(.basedOnSize)
-                    }
-                    .tag(PlayerTab.nowPlaying)
+                        .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
+                        .tag(PlayerTab.nowPlaying)
 
-                    ChaptersView(episode: episode, embeddedInPlayer: true, usesArtworkBackground: usesArtwork)
-                        .tag(PlayerTab.chapters)
-                    ShowNotesView(episode: episode, usesArtworkBackground: usesArtwork)
-                        .tag(PlayerTab.showNotes)
-                    TranscriptView(episode: episode, usesArtworkBackground: usesArtwork)
-                        .tag(PlayerTab.transcript)
+                        ChaptersView(episode: episode, embeddedInPlayer: true, usesArtworkBackground: usesArtwork)
+                            .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
+                            .tag(PlayerTab.chapters)
+                        ShowNotesView(episode: episode, usesArtworkBackground: usesArtwork)
+                            .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
+                            .tag(PlayerTab.showNotes)
+                        TranscriptView(episode: episode, usesArtworkBackground: usesArtwork)
+                            .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
+                            .tag(PlayerTab.transcript)
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    // Let rows scroll behind the home indicator while keeping the last row reachable.
+                    .ignoresSafeArea(.container, edges: .bottom)
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
                 .foregroundStyle(playerForeground)
                 .tint(usesArtwork ? Color.white : Color.accentColor)
                 .transformEnvironment(\.colorScheme) { scheme in
