@@ -9,6 +9,33 @@ import XCTest
 @testable import Podcasts
 
 final class DisplayAndChapterTests: XCTestCase {
+    @MainActor func testArtworkBackdropDimsHighlightsLocallyAndPreservesDarkColour() async throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 64))
+            UIColor(red: 0.2, green: 0.1, blue: 0.05, alpha: 1).setFill()
+            context.fill(CGRect(x: 32, y: 0, width: 32, height: 64))
+        }
+        let prepared = await ArtworkBackdrop.prepare(image)
+        let backdrop = try XCTUnwrap(prepared?.cgImage)
+        let pixels = try XCTUnwrap(backdrop.dataProvider?.data) as Data
+        let row = backdrop.height / 2 * backdrop.bytesPerRow
+        let bright = row + (backdrop.width / 4) * 4
+        let dark = row + (3 * backdrop.width / 4) * 4
+
+        // Even the lightest area must support the white text on the 14% white selected tab.
+        let grey = Double(pixels[bright]) / 255
+        let tab = 0.14 + 0.86 * grey
+        let luminance = pow((tab + 0.055) / 1.055, 2.4)
+        XCTAssertGreaterThanOrEqual(1.05 / (luminance + 0.05), 4.5)
+        XCTAssertGreaterThan(grey, 0.30)
+        XCTAssertEqual(pixels[bright], pixels[bright + 1])
+        XCTAssertEqual(pixels[bright], pixels[bright + 2])
+        XCTAssertEqual(Double(pixels[dark]) / 255, 0.2, accuracy: 0.02)
+        XCTAssertEqual(Double(pixels[dark + 1]) / 255, 0.1, accuracy: 0.01)
+        XCTAssertEqual(Double(pixels[dark + 2]) / 255, 0.05, accuracy: 0.01)
+    }
+
     func testMonochromeArtworkUsesNeutralGradient() throws {
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32))
         for background in [UIColor.black, .white] {

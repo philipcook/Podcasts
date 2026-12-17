@@ -80,7 +80,9 @@ Controls and accent-coloured labels follow the current or most recently played p
 artwork colour, including Settings picker values when playback switches podcasts.
 
 **Settings › Appearance › Backgrounds** independently selects None, Artwork, Gradient or Color Wash for
-Now Playing, episode, podcast and mini-player backgrounds. Gradient and Color Wash use the
+Now Playing, episode, podcast and mini-player backgrounds. Artwork dims bright areas of the
+blurred background to keep white text and controls readable, with extra dimming when Increase
+Contrast is on. The cover itself stays unchanged. Gradient and Color Wash use the
 podcast artwork's colour; existing Accent selections become Color Wash.
 
 The mini-player stays above the tab bar while an episode is in Now Playing. Tap its artwork or title

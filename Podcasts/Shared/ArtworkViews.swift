@@ -75,6 +75,14 @@ struct EpisodeArtwork: View {
 }
 
 extension View {
+    // Supply both levels so secondary labels remain legible over the brightest part of the blur.
+    func podcastForeground(_ style: PodcastBackgroundStyle) -> some View {
+        foregroundStyle(
+            style == .none ? Color(uiColor: .label) : .white,
+            style == .none ? Color(uiColor: .secondaryLabel) : .white.opacity(style == .artwork ? 0.86 : 0.72)
+        )
+    }
+
     // Artwork backgrounds use white controls. Keep their symbols legible on native menu glass.
     func artworkMenuAppearance(_ background: PodcastBackgroundStyle) -> some View {
         transformEnvironment(\.colorScheme) { scheme in
@@ -87,10 +95,11 @@ struct PodcastArtworkBackground: View {
     let url: String?
     let surface: PodcastBackgroundSurface
     private let episode: Episode?
-    private let artworkSize: CGFloat = 320
     @Environment(AppStore.self) private var store
+    @Environment(\.colorSchemeContrast) private var contrast
     @AppStorage private var style: PodcastBackgroundStyle
     @AppStorage private var episodeArtworkStyle: EpisodeArtworkStyle
+    @State private var backdrop: UIImage?
     @State private var accentColor = Color(uiColor: ArtworkAccent.fallbackColor)
     @State private var gradientColor = Color(uiColor: ArtworkAccent.fallbackColor)
     @State private var washColor = Color(uiColor: ArtworkAccent.fallbackColor)
@@ -119,8 +128,8 @@ struct PodcastArtworkBackground: View {
         }
     }
 
-    private var accentTaskID: AccentTaskID {
-        AccentTaskID(
+    private var backgroundTaskID: BackgroundTaskID {
+        BackgroundTaskID(
             style: style,
             url: effectiveArtworkURL,
             artworkID: effectiveArtworkURL.flatMap { store.refreshedArtwork[$0] }.map(ObjectIdentifier.init)
@@ -129,79 +138,75 @@ struct PodcastArtworkBackground: View {
 
     var body: some View {
         Group {
-            if style == .none {
+            switch style {
+            case .none:
                 EmptyView()
-            } else {
-                switch style {
-                case .none:
-                    EmptyView()
-                case .artwork:
-                    GeometryReader { geometry in
-                        let scale = max(geometry.size.width, geometry.size.height) / artworkSize * 1.25
-                        PodcastArtwork(url: effectiveArtworkURL, size: artworkSize)
-                            .scaleEffect(scale)
-                            .frame(width: geometry.size.width, height: geometry.size.height)
-                            .blur(radius: 52)
-                            .overlay {
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .black.opacity(0.14), location: 0),
-                                        .init(color: .black.opacity(0.18), location: 0.45),
-                                        .init(color: .black.opacity(0.48), location: 1)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            }
-                            .clipped()
+            case .artwork:
+                Color(white: 0.16)
+                    .overlay {
+                        if let backdrop {
+                            Image(uiImage: backdrop)
+                                .resizable()
+                                .scaledToFill()
+                                .scaleEffect(1.25)
+                                .blur(radius: 52, opaque: true)
+                        }
                     }
-                case .gradient:
-                    gradientColor
-                        .overlay {
-                            LinearGradient(
+                    .clipped()
+                    .overlay {
+                        // The image is already brightness-limited. Shade the tabs and controls a little more.
+                        LinearGradient(
+                            colors: [.black.opacity(0.06), .clear, .black.opacity(0.16)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                    .overlay(Color.black.opacity(contrast == .increased ? 0.24 : 0))
+            case .gradient:
+                gradientColor
+                    .overlay {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black.opacity(0.12), location: 0),
+                                .init(color: .black.opacity(0.02), location: 0.48),
+                                .init(color: .black.opacity(0.34), location: 1)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                    .overlay {
+                        GeometryReader { geometry in
+                            let size = geometry.size
+                            RadialGradient(
                                 stops: [
-                                    .init(color: .black.opacity(0.12), location: 0),
-                                    .init(color: .black.opacity(0.02), location: 0.48),
-                                    .init(color: .black.opacity(0.34), location: 1)
+                                    .init(color: .clear, location: 0.35),
+                                    .init(color: .black.opacity(0.24), location: 1)
                                 ],
-                                startPoint: .top,
-                                endPoint: .bottom
+                                center: .center,
+                                startRadius: min(size.width, size.height) * 0.16,
+                                endRadius: max(size.width, size.height) * 0.72
                             )
                         }
-                        .overlay {
-                            GeometryReader { geometry in
-                                let size = geometry.size
-                                RadialGradient(
-                                    stops: [
-                                        .init(color: .clear, location: 0.35),
-                                        .init(color: .black.opacity(0.24), location: 1)
-                                    ],
-                                    center: .center,
-                                    startRadius: min(size.width, size.height) * 0.16,
-                                    endRadius: max(size.width, size.height) * 0.72
-                                )
-                            }
-                        }
-                        .task(id: accentTaskID) {
-                            await loadAccentColor()
-                        }
-                case .colourWash:
-                    LinearGradient(
-                        colors: [accentColor, washColor],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    .task(id: accentTaskID) {
-                        await loadAccentColor()
                     }
-                }
+            case .colourWash:
+                LinearGradient(
+                    colors: [accentColor, washColor],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
             }
+        }
+        .task(id: style == .none ? nil : backgroundTaskID) {
+            guard style != .none else { return }
+            await loadBackground()
         }
         .ignoresSafeArea(edges: surface == .miniPlayer ? [] : .all)
         .accessibilityHidden(true)
     }
 
-    private func loadAccentColor() async {
+    private func loadBackground() async {
+        backdrop = nil
         accentColor = Color(uiColor: ArtworkAccent.fallbackColor)
         gradientColor = Color(uiColor: ArtworkAccent.fallbackColor)
         washColor = Color(uiColor: ArtworkAccent.fallbackColor)
@@ -213,6 +218,12 @@ struct PodcastArtworkBackground: View {
             image = await ArtworkCache.shared.image(for: source, pixelSize: 256)
         }
         guard !Task.isCancelled, let image else { return }
+        if style == .artwork {
+            let processed = await ArtworkBackdrop.prepare(image)
+            guard !Task.isCancelled else { return }
+            backdrop = processed
+            return
+        }
         if let color = ArtworkAccent.gradientBackgroundColor(from: image) {
             gradientColor = Color(uiColor: color)
         }
@@ -221,10 +232,46 @@ struct PodcastArtworkBackground: View {
         washColor = Color(uiColor: ArtworkAccent.relatedBackgroundColor(from: color))
     }
 
-    private struct AccentTaskID: Hashable {
+    private struct BackgroundTaskID: Hashable {
         let style: PodcastBackgroundStyle
         let url: String?
         let artworkID: ObjectIdentifier?
+    }
+}
+
+enum ArtworkBackdrop {
+    // Limit each pixel independently so a bright patch on a dark cover can't wash out a control.
+    // The same multiplier on all channels preserves hue. White becomes 1 / sqrt(8) (~35%),
+    // while dark colours change very little. Only the small copy behind the blur is modified.
+    @concurrent nonisolated static func prepare(_ image: UIImage) async -> UIImage? {
+        guard let source = image.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let side = 128
+        guard let context = CGContext(
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+            space: space, bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
+        ), let data = context.data else { return nil }
+        let bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        context.setFillColor(gray: 0.16, alpha: 1)
+        context.fill(bounds)
+        let scale = CGFloat(side) / CGFloat(min(source.width, source.height))
+        let width = CGFloat(source.width) * scale
+        let height = CGFloat(source.height) * scale
+        context.draw(source, in: CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2,
+                                        width: width, height: height))
+
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
+        for i in stride(from: 0, to: side * side * 4, by: 4) {
+            let r = Double(pixels[i]) / 255
+            let g = Double(pixels[i + 1]) / 255
+            let b = Double(pixels[i + 2]) / 255
+            let brightness = 0.2126 * r * r + 0.7152 * g * g + 0.0722 * b * b
+            let gain = 1 / sqrt(1 + 7 * brightness)
+            for channel in i..<(i + 3) {
+                pixels[channel] = UInt8((Double(pixels[channel]) * gain).rounded())
+            }
+        }
+        guard let result = context.makeImage() else { return nil }
+        return UIImage(cgImage: result)
     }
 }
 

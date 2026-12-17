@@ -132,7 +132,8 @@ struct EpisodeDetail: View {
         .background {
             PodcastArtworkBackground(url: store.podcast(for: episode)?.displayArtworkURL, surface: .episode)
         }
-        .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
+        .podcastForeground(backgroundStyle)
+        .toolbarColorScheme(backgroundStyle == .artwork ? .dark : nil, for: .navigationBar)
         .tint(backgroundStyle == .none ? Color.accentColor : Color.white)
         .navigationDestination(item: $selectedPodcast) { PodcastDetail(podcast: $0) }
         .navigationTitle("Episode")

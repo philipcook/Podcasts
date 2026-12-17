@@ -154,7 +154,8 @@ struct PodcastDetail: View {
         .background {
             PodcastArtworkBackground(url: podcast.displayArtworkURL, surface: .podcast)
         }
-        .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
+        .podcastForeground(backgroundStyle)
+        .toolbarColorScheme(backgroundStyle == .artwork ? .dark : nil, for: .navigationBar)
         .tint(backgroundStyle == .none ? Color.accentColor : Color.white)
         .navigationTitle(podcast.displayTitle)
         .navigationBarTitleDisplayMode(.inline)

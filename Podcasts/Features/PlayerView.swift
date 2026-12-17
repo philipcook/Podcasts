@@ -88,9 +88,7 @@ struct MiniPlayer: View {
                             }
                         }
                         .font(.caption)
-                        .foregroundStyle(backgroundStyle == .none
-                                         ? Color(uiColor: .secondaryLabel)
-                                         : .white.opacity(0.72))
+                        .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
                 }
@@ -114,7 +112,7 @@ struct MiniPlayer: View {
             .foregroundStyle(.tint)
         }
         .padding(.horizontal)
-        .foregroundStyle(backgroundStyle == .none ? Color(uiColor: .label) : .white)
+        .podcastForeground(backgroundStyle)
         .tint(backgroundStyle == .none ? Color.accentColor : Color.white)
         .background {
             PodcastArtworkBackground(
@@ -203,7 +201,7 @@ struct PlayerView: View {
                     // Let rows scroll behind the home indicator while keeping the last row reachable.
                     .ignoresSafeArea(.container, edges: .bottom)
                 }
-                .foregroundStyle(playerForeground)
+                .podcastForeground(backgroundStyle)
                 .tint(usesArtwork ? Color.white : Color.accentColor)
                 .transformEnvironment(\.colorScheme) { scheme in
                     if usesArtwork { scheme = .dark }
@@ -214,6 +212,7 @@ struct PlayerView: View {
                 AppLog.ui.notice("Dismissed player with a downward swipe")
                 dismiss()
             })
+            .preferredColorScheme(backgroundStyle == .artwork ? .dark : nil)
             .task(id: episode.localFilename) { store.loadPublisherChapters(for: episode) }
             .sheet(item: $destination) { item in
                 NavigationStack {
@@ -330,17 +329,13 @@ struct PlayerView: View {
                             .multilineTextAlignment(.center)
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(backgroundStyle == .none
-                                     ? Color(uiColor: .secondaryLabel)
-                                     : .white.opacity(0.72))
+                    .foregroundStyle(.secondary)
                 }
                 Button { destination = .episode } label: { Text(episode.title).font(.title2.bold()).multilineTextAlignment(.center) }
                     .buttonStyle(.plain)
                 if let title = playback.currentChapterTitle(for: episode) {
                     Text(title)
-                        .foregroundStyle(backgroundStyle == .none
-                                         ? Color(uiColor: .secondaryLabel)
-                                         : .white.opacity(0.72))
+                        .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
             }
@@ -356,9 +351,7 @@ struct PlayerView: View {
                     Spacer()
                     Text("-" + TimeText.clock(max(0, playback.duration - (scrubPosition ?? playback.position))))
                 }.font(.caption.monospacedDigit())
-                    .foregroundStyle(backgroundStyle == .none
-                                     ? Color(uiColor: .secondaryLabel)
-                                     : .white.opacity(0.72))
+                    .foregroundStyle(.secondary)
             }
             Spacer(minLength: 24)
             HStack(spacing: 22) {
