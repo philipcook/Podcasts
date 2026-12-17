@@ -109,6 +109,7 @@ struct PlayerView: View {
 
     var body: some View {
         if let episode = store.current {
+            let usesArtwork = backgroundStyle != .none
             VStack(spacing: 0) {
                 Group {
                     header(for: episode)
@@ -126,20 +127,21 @@ struct PlayerView: View {
                         }
                         .scrollBounceBehavior(.basedOnSize)
                     }
-                    .foregroundStyle(playerForeground)
-                    .tint(backgroundStyle == .none ? Color.accentColor : Color.white)
                     .tag(PlayerTab.nowPlaying)
 
-                    ChaptersView(episode: episode, embeddedInPlayer: true)
-                        .background(Color(uiColor: .systemBackground))
+                    ChaptersView(episode: episode, embeddedInPlayer: true, usesArtworkBackground: usesArtwork)
                         .tag(PlayerTab.chapters)
-                    ShowNotesView(episode: episode)
-                        .background(Color(uiColor: .systemBackground))
+                    ShowNotesView(episode: episode, usesArtworkBackground: usesArtwork)
                         .tag(PlayerTab.showNotes)
-                    TranscriptView(episode: episode)
+                    TranscriptView(episode: episode, usesArtworkBackground: usesArtwork)
                         .tag(PlayerTab.transcript)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
+                .foregroundStyle(playerForeground)
+                .tint(usesArtwork ? Color.white : Color.accentColor)
+                .transformEnvironment(\.colorScheme) { scheme in
+                    if usesArtwork { scheme = .dark }
+                }
             }
             .task(id: episode.localFilename) { store.loadPublisherChapters(for: episode) }
             .sheet(item: $destination) { item in
@@ -149,7 +151,7 @@ struct PlayerView: View {
                 }
             }
             .background {
-                if backgroundStyle != .none {
+                if usesArtwork {
                     PodcastArtworkBackground(url: store.podcast(for: episode)?.displayArtworkURL,
                                              surface: .nowPlaying, episode: episode)
                 }
@@ -319,10 +321,11 @@ struct PlayerView: View {
 
 struct ShowNotesView: View {
     let episode: Episode
+    let usesArtworkBackground: Bool
 
     var body: some View {
         ScrollView {
-            ShowNotes(html: episode.notes)
+            ShowNotes(html: episode.notes, usesArtworkBackground: usesArtworkBackground)
                 .padding(.horizontal)
                 .padding(.vertical, 8)
         }
@@ -334,6 +337,7 @@ struct ChaptersView: View {
     @AppStorage(AnalysisLog.settingKey) private var recordAnalysisLog = false
     let episode: Episode
     var embeddedInPlayer = false
+    var usesArtworkBackground = false
 
     var body: some View {
         let chapters = ChapterGroup.groups(for: episode.chapters)
@@ -347,7 +351,8 @@ struct ChaptersView: View {
                     Text("These chapters do not match the current audio. Play the analyzed download or generate chapters for this version before seeking.")
                         .font(.footnote).foregroundStyle(.orange)
                 }
-                ChapterPlaybackRows(episode: episode, chapters: chapters, replayOnTitleTap: true)
+                ChapterPlaybackRows(episode: episode, chapters: chapters, replayOnTitleTap: true,
+                                    usesArtworkBackground: usesArtworkBackground)
                 if !episode.chapters.isEmpty && (episode.analysisMediaID == nil ||
                     episode.savedTranscriptMediaID != episode.analysisMediaID || episode.savedTranscript.isEmpty) {
                     Text("A matching transcript is required to exclude editorial chapters.")
@@ -393,6 +398,7 @@ struct ChaptersView: View {
 struct TranscriptView: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
+    let usesArtworkBackground: Bool
     @State private var presentation: (Input, Presentation)? = nil
 
     private struct Input: Equatable {
@@ -427,24 +433,28 @@ struct TranscriptView: View {
         let paragraphs = content?.paragraphs ?? []
         let canSeek = store.playback.canSeekTranscript(for: episode)
         List {
-            Button("Copy Transcript", systemImage: "doc.on.doc") {
-                guard let content else { return }
-                UIPasteboard.general.string = content.copyText
+            Group {
+                Button("Copy Transcript", systemImage: "doc.on.doc") {
+                    guard let content else { return }
+                    UIPasteboard.general.string = content.copyText
+                }
+                .disabled(paragraphs.isEmpty)
+                if input.segments.isEmpty { AnalysisStatus(episode: episode) }
+                else if content == nil { ProgressView() }
+                ForEach(paragraphs) { segment in
+                    Button {
+                        if store.playback.canSeekTranscript(for: episode) { store.playback.seek(segment.start) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(TimeText.clock(segment.start)).font(.caption.monospacedDigit()).foregroundStyle(.tint)
+                            Text(segment.text).foregroundStyle(.primary).textSelection(.enabled)
+                        }
+                    }.buttonStyle(.plain).disabled(!canSeek)
+                }
             }
-            .disabled(paragraphs.isEmpty)
-            if input.segments.isEmpty { AnalysisStatus(episode: episode) }
-            else if content == nil { ProgressView() }
-            ForEach(paragraphs) { segment in
-                Button {
-                    if store.playback.canSeekTranscript(for: episode) { store.playback.seek(segment.start) }
-                } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(TimeText.clock(segment.start)).font(.caption.monospacedDigit()).foregroundStyle(.tint)
-                        Text(segment.text).foregroundStyle(.primary).textSelection(.enabled)
-                    }
-                }.buttonStyle(.plain).disabled(!canSeek)
-            }
+            .listRowBackground(usesArtworkBackground ? Color.black.opacity(0.28) : nil)
         }
+        .scrollContentBackground(usesArtworkBackground ? .hidden : .automatic)
         .task(id: input) {
             let prepared = await Self.prepare(input.segments)
             guard !Task.isCancelled else { return }
