@@ -198,12 +198,14 @@ enum ChapterValidation {
 
     /// Skipping begins at a marker's first recognised word, so a sting, pause or late word timing before it would
     /// otherwise play. Each Intro, Advert, Promotion or Outro starts up to `markerLeadIn` earlier, but never before the
-    /// end of the preceding speech, which keeps the editorial chapter's last word playable.
+    /// end of the preceding speech, which keeps the editorial chapter's last word playable. Only markers that still
+    /// start at a transcript line move, so applying this again leaves chapters unchanged.
     static func leadingIntoMarkers(_ chapters: [Chapter], transcript: [TranscriptSegment]) -> [Chapter] {
         var chapters = chapters
         for i in chapters.indices.dropFirst()
         where chapters[i].kind != .content && chapters[i].kind != chapters[i - 1].kind {
             let start = chapters[i].start
+            guard transcript.contains(where: { abs($0.start - start) <= 0.0005 }) else { continue }
             let speechEnd = transcript.last { $0.start < start - 0.0005 }?.end ?? 0
             let earliest = max(start - markerLeadIn, speechEnd, chapters[i - 1].start + 0.05)
             guard earliest < start else { continue }

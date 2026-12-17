@@ -132,6 +132,7 @@ enum EpisodeList: String {
     @ObservationIgnored let defaults: UserDefaults
     static let refreshAttemptKey = "library.lastFeedRefreshAttempt"
     private static let episodeArtworkFeedMetadataVersionKey = "feeds.episodeArtworkMetadataVersion"
+    private static let markerLeadInMigrationKey = "chapters.markerLeadInApplied"
     static let includedChapterKindsKey = "chapters.includedKinds"
     private static let rewindIntervalKey = "playback.rewindInterval"
     private static let forwardIntervalKey = "playback.forwardInterval"
@@ -306,6 +307,18 @@ enum EpisodeList: String {
                 let remaining = message[..<suffix.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
                 episode.analysisError = remaining.isEmpty ? nil : remaining
             }
+        }
+        if !defaults.bool(forKey: Self.markerLeadInMigrationKey) {
+            var led = 0
+            for episode in episodes where episode.analysisMediaID != nil &&
+                episode.savedTranscriptMediaID == episode.analysisMediaID {
+                let chapters = ChapterValidation.leadingIntoMarkers(episode.chapters, transcript: episode.savedTranscript)
+                guard chapters != episode.chapters else { continue }
+                episode.chapters = chapters
+                led += 1
+            }
+            defaults.set(true, forKey: Self.markerLeadInMigrationKey)
+            AppLog.chapters.notice("Started saved markers before their first word in \(led, privacy: .public) episodes")
         }
         if context.hasChanges { persist() }
     }

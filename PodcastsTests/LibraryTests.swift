@@ -623,6 +623,7 @@ private actor RefreshLoader {
 
         XCTAssertEqual(led.map(\.start), [0, 52, 60, 99.6])
         XCTAssertEqual(led.map(\.end), [52, 60, 99.6, 110])
+        XCTAssertEqual(ChapterValidation.leadingIntoMarkers(led, transcript: transcript), led)
     }
 
     func testImportCorrectsEvidenceReturnLinesAndIntroPieces() throws {
