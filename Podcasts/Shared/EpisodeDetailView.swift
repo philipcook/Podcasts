@@ -97,6 +97,9 @@ struct EpisodeDetail: View {
                     }
                 }
                 ChapterPlaybackRows(episode: episode, chapters: chapters)
+                    .transformEnvironment(\.colorScheme) { scheme in
+                        if backgroundStyle != .none { scheme = .dark }
+                    }
                 if episode.analysisMediaID == nil ||
                     episode.savedTranscriptMediaID != episode.analysisMediaID ||
                     episode.savedTranscript.isEmpty {

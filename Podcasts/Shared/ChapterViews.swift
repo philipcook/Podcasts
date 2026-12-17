@@ -76,31 +76,31 @@ struct ChapterPlaybackRows: View {
             ? store.playback.position : nil
         let state = ChapterPlaybackState(chapters: chapters, position: position)
         if !chapters.isEmpty {
-            LazyVStack(spacing: 6) {
+            LazyVStack(spacing: 0) {
                 ForEach(chapters) { chapter in
                     ChapterSelectionRow(episode: episode, chapter: chapter, replayOnTitleTap: replayOnTitleTap,
-                                        playbackState: state)
+                                        playbackState: state, isLast: chapter.id == chapters.last?.id)
                 }
             }
-            .padding(8)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         }
     }
 }
 
-struct ChapterSelectionRow: View {
+private struct ChapterSelectionRow: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let episode: Episode
     let chapter: ChapterGroup
-    var replayOnTitleTap = false
-    var playbackState: ChapterPlaybackState?
+    let replayOnTitleTap: Bool
+    let playbackState: ChapterPlaybackState
+    let isLast: Bool
 
     var body: some View {
         let canReplay = replayOnTitleTap && store.playback.canUseTimeline(for: episode)
-        let isPastPlayhead = replayOnTitleTap && (playbackState?.isPast(chapter) ?? false)
-        let isCurrentChapter = replayOnTitleTap && (playbackState?.isCurrent(chapter) ?? false)
-        let progress = playbackState?.progress(for: chapter) ?? 0
+        let isPastPlayhead = playbackState.isPast(chapter)
+        let isCurrentChapter = playbackState.isCurrent(chapter)
+        let progress = playbackState.progress(for: chapter)
         let dimmedOpacity = colorSchemeContrast == .increased ? 0.85 : 0.65
 
         HStack(spacing: 0) {
@@ -121,29 +121,31 @@ struct ChapterSelectionRow: View {
                             .accessibilityHidden(true)
                         chapterLabel
                     }
-                    .contentShape(Capsule())
+                    .contentShape(Rectangle())
                 }
             }
         }
-        .font(.subheadline)
-        .background {
-            if progress > 0 {
-                GeometryReader { geometry in
-                    Rectangle()
-                        .fill(store.backgroundAccentColor)
-                        .frame(width: geometry.size.width * progress)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .clipShape(Capsule())
-                .accessibilityHidden(true)
-                .allowsHitTesting(false)
-            }
-        }
-        .background(.quaternary, in: Capsule())
-        .overlay {
-            if isCurrentChapter {
-                Capsule().strokeBorder(store.accentColor, lineWidth: 1)
+        .font(.subheadline.weight(isCurrentChapter ? .semibold : .medium))
+        .background(alignment: .bottom) {
+            if isCurrentChapter && progress > 0 {
+                Rectangle()
+                    .fill(store.backgroundAccentColor)
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(store.accentColor).frame(height: 2)
+                    }
+                    .scaleEffect(x: progress, y: 1, anchor: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .accessibilityHidden(true)
                     .allowsHitTesting(false)
+            } else if isPastPlayhead && progress > 0 {
+                Rectangle()
+                    .fill(store.accentColor.opacity(0.5))
+                    .frame(height: 1)
+                    .padding(.horizontal, 12)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            } else if !isLast {
+                Divider().padding(.horizontal, 12)
             }
         }
         .opacity(isPastPlayhead ? dimmedOpacity : 1)
@@ -152,14 +154,15 @@ struct ChapterSelectionRow: View {
     private var selectionIcon: some View {
         Image(systemName: chapter.isIncluded ? "checkmark.circle.fill" : "circle")
             .foregroundStyle(chapter.isIncluded ? Color.accentColor : Color.secondary)
-            .padding(.leading, 12)
-            .padding(.trailing, 10)
-            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
     }
 
     private var chapterLabel: some View {
-        HStack(spacing: 8) {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
             VStack(alignment: .leading, spacing: 3) {
                 Text(chapter.displayTitle)
                 if chapter.containsUnclassifiedSpeech {
@@ -168,11 +171,12 @@ struct ChapterSelectionRow: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Spacer(minLength: 4)
-            Text(TimeText.clock(playbackState?.remainingTime(for: chapter) ?? (chapter.end - chapter.start)))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(TimeText.clock(playbackState.remainingTime(for: chapter)))
+                .font(.footnote.monospacedDigit().weight(.medium))
+                .fixedSize()
         }
+        .padding(.vertical, 8)
         .padding(.trailing, 12)
         .frame(maxWidth: .infinity, minHeight: 44)
         .contentShape(Rectangle())
