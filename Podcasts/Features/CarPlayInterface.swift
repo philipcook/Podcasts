@@ -250,9 +250,12 @@ import UIKit
                 self?.perform(action, for: episodeID)
             }
         }
-        let cancel = CPAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in }
+        // Short displays may show only the first three actions. Keep dismissal first.
+        let cancel = CPAlertAction(title: String(localized: "Cancel"), style: .default) { _ in
+            AppLog.ui.notice("CarPlay episode actions cancelled")
+        }
         let sheet = CPActionSheetTemplate(title: String(localized: "Episode Actions"),
-                                          message: episode.title, actions: choices + [cancel])
+                                          message: episode.title, actions: [cancel] + choices)
         controller.presentTemplate(sheet, animated: true, completion: Self.logTemplateResult)
     }
 
