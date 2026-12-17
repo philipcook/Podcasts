@@ -93,13 +93,14 @@ private struct PlaybackSkipButton: View {
 private struct PlayPauseButton: View {
     @Environment(AppStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .title3) private var compactSize: CGFloat = 28
     var compact = false
 
     var body: some View {
         let playing = store.playback.playing
         Button { store.playback.toggle() } label: {
             Symbols(progress: playing ? 1 : 0, reduceMotion: reduceMotion)
-                .font(compact ? .title3 : .system(size: 46))
+                .font(.system(size: compact ? min(compactSize, 42) : 46))
                 .animation(.linear(duration: reduceMotion ? 0.14 : 0.38), value: playing)
                 .frame(width: compact ? 44 : 104, height: compact ? 44 : 104)
                 .compositingGroup()
@@ -136,9 +137,9 @@ private struct PlayPauseButton: View {
         }
 
         private func visibility(_ fraction: Double) -> Double {
-            // Leave the middle 8% of the transition for just the dot.
-            let t = max(0, (fraction - 0.54) / 0.46)
-            return t * t * (3 - 2 * t)
+            // Meet at the dot at full speed and ease only at the full-size icon.
+            let t = max(0, 2 * fraction - 1)
+            return t * (2 - t)
         }
     }
 }
