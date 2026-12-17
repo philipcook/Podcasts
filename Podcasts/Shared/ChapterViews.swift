@@ -101,7 +101,7 @@ private struct ChapterSelectionRow: View {
         let isPastPlayhead = playbackState.isPast(chapter)
         let isCurrentChapter = playbackState.isCurrent(chapter)
         let progress = playbackState.progress(for: chapter)
-        let dimmedOpacity = colorSchemeContrast == .increased ? 0.85 : 0.65
+        let dimmedOpacity = colorSchemeContrast == .increased ? 0.85 : 0.55
 
         HStack(spacing: 0) {
             if replayOnTitleTap {
@@ -135,13 +135,6 @@ private struct ChapterSelectionRow: View {
                     }
                     .scaleEffect(x: progress, y: 1, anchor: .leading)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
-            } else if isPastPlayhead && progress > 0 {
-                Rectangle()
-                    .fill(store.accentColor.opacity(0.5))
-                    .frame(height: 1)
-                    .padding(.horizontal, 12)
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
             } else if !isLast {
