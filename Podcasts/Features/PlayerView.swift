@@ -6,6 +6,9 @@ private struct PlaybackSkipButton: View {
     enum Direction { case backward, forward }
 
     @Environment(AppStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .title3) private var compactSize: CGFloat = 24
+    @State private var turns = 0
     let direction: Direction
     var compact = false
 
@@ -16,26 +19,29 @@ private struct PlaybackSkipButton: View {
         let label: LocalizedStringKey = forward ? "Forward \(seconds) seconds" : "Rewind \(seconds) seconds"
         let chapterLabel: LocalizedStringKey = forward ? "Next chapter" : "Restart or go to previous chapter"
         let canNavigate = forward ? playback.canGoToNextChapter : playback.canGoToPreviousChapter
+        let size = compact ? min(compactSize, 36) : 50
 
         Button {
             if forward { playback.skipForward() } else { playback.skipBackward() }
+            turns += 1
         } label: {
-            Group {
-                if compact {
-                    Image(systemName: forward ? "goforward.\(seconds)" : "gobackward.\(seconds)")
-                        .font(.title3)
-                } else {
-                    Image(systemName: forward ? "goforward" : "gobackward")
-                        .font(.system(size: 46, weight: .light))
-                        .overlay {
-                            Text(verbatim: String(seconds))
-                                .font(.system(size: 14, weight: .medium))
-                                .offset(y: 3)
-                        }
+            SkipArrow()
+                .stroke(style: StrokeStyle(lineWidth: size * (compact ? 0.072 : 0.052),
+                                           lineCap: .round, lineJoin: .round))
+                .frame(width: size, height: size)
+                .scaleEffect(x: forward ? -1 : 1, y: 1)
+                .rotationEffect(.degrees(reduceMotion ? 0 : Double(turns) * (forward ? 360 : -360)))
+                .animation(reduceMotion ? nil : .timingCurve(0.32, 0.08, 0.24, 1, duration: 0.44), value: turns)
+                .phaseAnimator([false, true], trigger: reduceMotion ? turns : 0) { arrow, dimmed in
+                    arrow.opacity(dimmed ? 0.55 : 1)
+                } animation: { _ in .linear(duration: 0.06) }
+                .overlay {
+                    Text(verbatim: String(seconds))
+                        .font(.system(size: compact ? size * 0.375 : 14, weight: compact ? .semibold : .medium))
+                        .monospacedDigit()
                 }
-            }
-            .frame(width: compact ? 44 : 64, height: compact ? 44 : 64)
-            .contentShape(Rectangle())
+                .frame(width: compact ? 44 : 64, height: compact ? 44 : 64)
+                .contentShape(Rectangle())
         }
         .buttonStyle(SkipGestureStyle(onHold: navigate))
         .accessibilityLabel(label)
@@ -43,6 +49,24 @@ private struct PlaybackSkipButton: View {
             if canNavigate {
                 Button(action: navigate) { Text(chapterLabel) }
             }
+        }
+    }
+
+    // The arrowhead extends above the ring. Keep the ring, pivot and numeral on the same centre.
+    private struct SkipArrow: Shape {
+        func path(in rect: CGRect) -> Path {
+            let centre = CGPoint(x: rect.midX, y: rect.midY)
+            let unit = rect.width / 50
+            let top = centre.y - 19 * unit
+            let tip = CGPoint(x: centre.x - 8 * unit, y: top)
+            var path = Path()
+            path.addLines([CGPoint(x: centre.x, y: top - 7 * unit), tip,
+                           CGPoint(x: centre.x, y: top + 7 * unit)])
+            path.move(to: tip)
+            path.addLine(to: CGPoint(x: centre.x, y: top))
+            path.addArc(center: centre, radius: 19 * unit, startAngle: .degrees(-90),
+                        endAngle: .degrees(217), clockwise: false)
+            return path
         }
     }
 
@@ -62,6 +86,59 @@ private struct PlaybackSkipButton: View {
                     case .second: configuration.trigger()
                     }
                 })
+        }
+    }
+}
+
+private struct PlayPauseButton: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var compact = false
+
+    var body: some View {
+        let playing = store.playback.playing
+        Button { store.playback.toggle() } label: {
+            Symbols(progress: playing ? 1 : 0, reduceMotion: reduceMotion)
+                .font(compact ? .title3 : .system(size: 46))
+                .animation(.linear(duration: reduceMotion ? 0.14 : 0.38), value: playing)
+                .frame(width: compact ? 44 : 104, height: compact ? 44 : 104)
+                .compositingGroup()
+                .blendMode(compact ? .normal : .destinationOut)
+                .background { if !compact { Circle() } }
+                .compositingGroup()
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(playing ? "Pause" : "Play")
+    }
+
+    // One reversible transition lets a second tap change direction even before the dot appears.
+    @Animatable
+    struct Symbols: View {
+        var progress: Double
+        let reduceMotion: Bool
+
+        var body: some View {
+            let play = reduceMotion ? 1 - progress : visibility(1 - progress)
+            let pause = reduceMotion ? progress : visibility(progress)
+            ZStack {
+                Image(systemName: "play.fill")
+                    .scaleEffect(reduceMotion ? 1 : 0.12 + 0.88 * play)
+                    .opacity(play)
+                Image(systemName: "pause.fill")
+                    .scaleEffect(reduceMotion ? 1 : 0.12 + 0.88 * pause)
+                    .opacity(pause)
+                if !reduceMotion {
+                    Image(systemName: "circle.fill")
+                        .scaleEffect(0.18)
+                        .opacity(1 - max(play, pause))
+                }
+            }
+        }
+
+        private func visibility(_ fraction: Double) -> Double {
+            // Leave the middle 8% of the transition for just the dot.
+            let t = max(0, (fraction - 0.54) / 0.46)
+            return t * t * (3 - 2 * t)
         }
     }
 }
@@ -111,14 +188,8 @@ struct MiniPlayer: View {
             }.buttonStyle(.plain).accessibilityLabel("Open player")
             HStack(spacing: 0) {
                 PlaybackSkipButton(direction: .backward, compact: true)
-                Button { store.playback.toggle() } label: {
-                    Image(systemName: store.playback.playing ? "pause.fill" : "play.fill")
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel(store.playback.playing ? "Pause" : "Play")
+                PlayPauseButton(compact: true)
+                    .buttonStyle(.borderless)
                 PlaybackSkipButton(direction: .forward, compact: true)
             }
             .foregroundStyle(.tint)
@@ -356,14 +427,7 @@ struct PlayerView: View {
             Spacer(minLength: 16)
             HStack(spacing: 22) {
                 PlaybackSkipButton(direction: .backward)
-                Button { playback.toggle() } label: {
-                    Image(systemName: playback.playing ? "pause.circle.fill" : "play.circle.fill")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 104, height: 104)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(playback.playing ? "Pause" : "Play")
+                PlayPauseButton()
                 PlaybackSkipButton(direction: .forward)
             }
             .frame(maxWidth: .infinity)
