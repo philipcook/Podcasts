@@ -554,6 +554,57 @@ private actor RefreshLoader {
         XCTAssertEqual(adjusted.count, 2)
     }
 
+    func testEvidenceBreakEndingAtNextChapterIsAddedDespiteWindowOffsetRounding() throws {
+        // Transcription windows add a 600s offset, so the resume line is 855.1800000000001, not 855.18.
+        let lines: [(Double, String)] = [(0, "Welcome."), (600 + 174.78, "Not horror."),
+                                         (600 + 183.12, "This episode is sponsored by Google."),
+                                         (600 + 239.7, "PWC refers to the PWC network."),
+                                         (600 + 255.18, "Let us now turn to my column.")]
+        let transcript = lines.indices.map {
+            TranscriptSegment(id: $0, start: lines[$0].0, end: lines.indices.contains($0 + 1) ? lines[$0 + 1].0 : 1000,
+                              text: lines[$0].1)
+        }
+        XCTAssertGreaterThan(transcript[4].start, 855.18)
+        let text = """
+        Evidence 13:26.700 website | starts 13:03.120 "This episode" | ends 13:59.700 | Advert: Google, PWC
+        00:00.000 Burnham's plan
+        14:15.180 Climate change
+        """
+
+        let (chapters, _, adjusted) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript,
+                                                                           duration: 1000)
+
+        XCTAssertEqual(chapters.map(\.displayTitle), ["Burnham's plan", "Advert: Google, PWC", "Climate change"])
+        XCTAssertEqual(chapters[1].start, transcript[2].start)
+        XCTAssertEqual(chapters[2].start, 855.18)
+        XCTAssertEqual(adjusted.count, 1)
+    }
+
+    func testEvidenceBreakExtendsToLastBrandLineBeforeNextChapter() throws {
+        let lines = ["Not horror.", "This episode is sponsored by Google.", "Visit grow.google.com.",
+                     "At PWC, we optimise the systems", "what's possible.", "From blueprint to breakthrough.",
+                     "PWC, so you can.", "PWC refers to the PWC network.", "Let us now turn to my column.",
+                     "Google came up in the column."]
+        let starts: [Double] = [0, 10, 20, 30, 40, 45, 50, 55, 70, 100]
+        let transcript = lines.indices.map {
+            TranscriptSegment(id: $0, start: starts[$0], end: starts.indices.contains($0 + 1) ? starts[$0 + 1] : 120,
+                              text: lines[$0])
+        }
+        let text = """
+        Evidence 00:20.000 website | starts 00:10.000 "This episode" | ends 00:30.000 | Advert: Google, PWC
+        00:00.000 BBC licence fee
+        01:10.000 Climate change
+        """
+
+        let (chapters, demoted, adjusted) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript,
+                                                                                 duration: 120)
+
+        XCTAssertEqual(chapters.map(\.displayTitle), ["BBC licence fee", "Advert: Google, PWC", "Climate change"])
+        XCTAssertEqual(chapters.map(\.start), [0, 10, 70])
+        XCTAssertTrue(demoted.isEmpty)
+        XCTAssertEqual(adjusted.count, 1)
+    }
+
     func testImportCorrectsEvidenceReturnLinesAndIntroPieces() throws {
         let lines = ["BJ's gifting event.", "Visit bjs.com.", "A lorry wafted onto the line.", "Welcome back.",
                      "Today, looking rich.", "Before that, buy our hoodie.", "Anyway, should we get straight into it?",

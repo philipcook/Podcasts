@@ -212,8 +212,15 @@ enum ShortcutChapters {
         }
     }
 
+    /// Transcript times can differ from their millisecond text by floating-point error, such as `600 + 255.18`.
+    static let lineTolerance: Double = 0.5
+    /// How far past the model's reported end an added break may extend to reach its brand's last line.
+    static let evidenceExtensionWindow: Double = 60
+
     /// Adds an advert or promotion from the evidence scan when the chapter list has nothing between its first line and
-    /// the line after it, and resumes the preceding editorial chapter afterwards.
+    /// the line after it, and resumes the preceding editorial chapter afterwards. Models sometimes report a break's
+    /// end as the start of its last advert rather than its last line, so the break extends to the last nearby line,
+    /// before the next chapter, that names one of its brands or has advert small print.
     static func addingEvidenceBreaks(to entries: [Entry], text: String, transcript: [TranscriptSegment],
                                      adjusted: inout [String]) -> [Entry] {
         var entries = entries
@@ -221,32 +228,51 @@ enum ShortcutChapters {
         var addedRanges: [Range<Double>] = []
         func line(at time: Double) -> Int? {
             transcript.indices.min { abs(transcript[$0].start - time) < abs(transcript[$1].start - time) }
-                .flatMap { abs(transcript[$0].start - time) <= 0.5 ? $0 : nil }
+                .flatMap { abs(transcript[$0].start - time) <= lineTolerance ? $0 : nil }
         }
         for evidence in evidenceBreaks(text) {
-            guard let first = line(at: evidence.start), let last = line(at: evidence.end), last >= first else { continue }
+            guard let first = line(at: evidence.start), var last = line(at: evidence.end), last >= first else { continue }
             let start = transcript[first].start
+            let reportedLast = last
+            let brands = brandWords(evidence.title)
+            let nextEntry = originalEntries.first { $0.time > transcript[reportedLast].start + lineTolerance }?.time
+            var candidate = reportedLast + 1
+            while transcript.indices.contains(candidate),
+                  transcript[candidate].start < (nextEntry ?? .infinity) - lineTolerance,
+                  transcript[candidate].start - transcript[reportedLast].start <= evidenceExtensionWindow {
+                if mentions(brands, transcript[candidate].text) || hasSmallPrint(transcript[candidate].text) {
+                    last = candidate
+                }
+                candidate += 1
+            }
+            let lastEnd = transcript.indices.contains(last + 1) ? transcript[last + 1].start : transcript[last].end
+            if last != reportedLast, lastEnd - start > ChapterValidation.maximumBreakDuration { last = reportedLast }
             let resume = transcript.indices.contains(last + 1) ? transcript[last + 1].start : nil
             let range = start ..< (resume ?? transcript[last].end)
-            guard !originalEntries.contains(where: { $0.time >= start - 0.5 && $0.time < range.upperBound }),
-                  !addedRanges.contains(where: { $0.overlaps(range) }) else { continue }
-            let previous = entries.last { $0.time < start }
+            guard !originalEntries.contains(where: {
+                $0.time >= start - lineTolerance && $0.time < range.upperBound - lineTolerance
+            }), !addedRanges.contains(where: { $0.overlaps(range) }) else { continue }
+            let previous = entries.last { $0.time < start - lineTolerance }
             let chapter = Entry(time: start, kind: evidence.kind, title: evidence.title)
-            if let resumeEntry = entries.firstIndex(where: { $0.time == start && $0.kind == .content }) {
+            if let resumeEntry = entries.firstIndex(where: {
+                abs($0.time - start) <= lineTolerance && $0.kind == .content
+            }) {
                 entries[resumeEntry] = chapter
             } else {
                 entries.append(chapter)
             }
             if let resume {
-                if !entries.contains(where: { $0.time == resume }) {
+                if !entries.contains(where: { abs($0.time - resume) <= lineTolerance }) {
                     let title = previous?.kind == .content ? previous?.title ?? "" : ""
                     entries.append(Entry(time: resume, kind: .content, title: title))
                 }
             }
             addedRanges.append(range)
             entries.sort { $0.time < $1.time }
+            let extended = last == reportedLast ? ""
+                : ", extended from \(timestamp(transcript[reportedLast].start)) to \(timestamp(transcript[last].start))"
             adjusted.append("\(timestamp(start)) added \(evidence.kind.rawValue) \(evidence.title) from evidence"
-                            + (resume.map { ", editorial resumes \(timestamp($0))" } ?? ""))
+                            + extended + (resume.map { ", editorial resumes \(timestamp($0))" } ?? ""))
         }
         return entries
     }
@@ -298,6 +324,17 @@ enum ShortcutChapters {
 
     private static let brandStopWords: Set = ["the", "and", "for", "with", "from", "podcast", "show"]
 
+    static func brandWords(_ title: String) -> [String] {
+        title.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }
+            .map { $0.filter { $0.isLetter || $0.isNumber } }
+            .filter { $0.count >= 3 && !brandStopWords.contains($0) }
+    }
+
+    static func mentions(_ brands: [String], _ text: String) -> Bool {
+        let spoken = text.lowercased().filter { $0.isLetter || $0.isNumber }
+        return brands.contains(where: spoken.contains)
+    }
+
     /// Speech recognition garbles brand names and models sometimes name a parent brand, so advert small print also
     /// confirms a break. Editorial speech rarely contains it.
     static func hasSmallPrint(_ text: String) -> Bool {
@@ -315,14 +352,10 @@ enum ShortcutChapters {
             let inside = transcript.filter { $0.start >= chapter.start - 0.0005 && $0.start < chapter.end }
             let startsAtLine = chapter.start <= (transcript.first?.start ?? 0) + 0.5
                 || transcript.contains { abs($0.start - chapter.start) <= 0.5 }
-            let spoken = inside.map(\.text).joined(separator: " ").lowercased()
-                .filter { $0.isLetter || $0.isNumber }
-            let brandWords = chapter.title.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }
-                .map { $0.filter { $0.isLetter || $0.isNumber } }
-                .filter { $0.count >= 3 && !brandStopWords.contains($0) }
+            let brands = brandWords(chapter.title)
             var problems: [String] = []
             if !startsAtLine { problems.append("start is not a transcript line") }
-            if !brandWords.isEmpty && !brandWords.contains(where: spoken.contains)
+            if !brands.isEmpty && !mentions(brands, inside.map(\.text).joined(separator: " "))
                 && !inside.contains(where: { hasSmallPrint($0.text) }) {
                 problems.append("\"\(chapter.title)\" is not named in its lines and they have no small print")
             }
