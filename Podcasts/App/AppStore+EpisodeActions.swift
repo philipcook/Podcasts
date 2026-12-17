@@ -125,7 +125,7 @@ extension AppStore {
         let next = playback.consumeEndTimer(for: current.id) ? nil : nextPlayableEpisode
         logger.notice("Completed \(current.id.uuidString, privacy: .public); next: \(next?.id.uuidString ?? "none", privacy: .public)")
         archive(current, played: true)
-        if let next { play(next) }
+        if let next { play(next, request: .queueAdvance) }
     }
     func reorder(from source: IndexSet, to destination: Int) {
         var reordered = queue

@@ -65,13 +65,13 @@ extension AppStore {
         preparingStreamID = nil
     }
 
-    func play(_ episode: Episode) {
+    func play(_ episode: Episode, request: PlaybackRequest = .user) {
         cancelStreamPreparation()
         playbackMessage = nil
         logger.notice("Play \(episode.id.uuidString, privacy: .public) [\(episode.id.uuidString, privacy: .public)]")
         if current?.id == episode.id {
             preparePlaybackChapters(episode, downloadForPlayback: true)
-            playback.resume()
+            playback.resume(request: request)
             return
         }
         do {
@@ -89,14 +89,14 @@ extension AppStore {
                         guard playable else { throw AppFailure.message(String(localized: "This episode could not be played.")) }
                         guard current?.id == previous, self.episode(withID: episode.id) != nil else { return }
                         let latest = try playbackSource(episode)
-                        if latest == source { beginPlayback(episode, asset: asset) }
-                        else if latest.isFileURL { beginPlayback(episode, asset: AVURLAsset(url: latest)) }
+                        if latest == source { beginPlayback(episode, request: request, asset: asset) }
+                        else if latest.isFileURL { beginPlayback(episode, request: request, asset: AVURLAsset(url: latest)) }
                     } catch {
                         if !Task.isCancelled { playbackMessage = error.localizedDescription }
                     }
                 }
             } else {
-                beginPlayback(episode, asset: asset)
+                beginPlayback(episode, request: request, asset: asset)
             }
         } catch {
             AppLog.playback.notice("Playback selection unavailable")
@@ -104,7 +104,7 @@ extension AppStore {
         }
     }
 
-    private func beginPlayback(_ episode: Episode, asset: AVURLAsset) {
+    private func beginPlayback(_ episode: Episode, request: PlaybackRequest, asset: AVURLAsset) {
         playback.stop()
         var movedToQueue: Episode?
         if let old = current {
@@ -123,7 +123,7 @@ extension AppStore {
         if let movedToQueue { preparePlaybackChapters(movedToQueue) }
         preparePlaybackChapters(episode, downloadForPlayback: true)
         refreshAccentColor()
-        playback.load(episode, autoplay: true, preparedAsset: asset)
+        playback.load(episode, autoplay: request, preparedAsset: asset)
     }
 
     func refreshAccentColor() {

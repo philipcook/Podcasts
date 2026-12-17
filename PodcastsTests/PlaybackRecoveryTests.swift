@@ -2,6 +2,43 @@ import XCTest
 @testable import Podcasts
 
 final class PlaybackRecoveryTests: XCTestCase {
+    func testInterruptionResumesSameEpisodeOnlyOnce() {
+        var interruption = PlaybackInterruption()
+        let episode = UUID()
+        interruption.begin(playing: episode)
+        XCTAssertEqual(interruption.end(shouldResume: true, current: episode), .interruption)
+        XCTAssertNil(interruption.end(shouldResume: true, current: episode))
+    }
+
+    func testPauseOrEpisodeChangeCancelsInterruptionResume() {
+        var interruption = PlaybackInterruption()
+        let episode = UUID()
+        interruption.begin(playing: episode)
+        interruption.cancel()
+        XCTAssertNil(interruption.end(shouldResume: true, current: episode))
+
+        interruption.begin(playing: episode)
+        XCTAssertNil(interruption.end(shouldResume: true, current: UUID()))
+        XCTAssertNil(interruption.end(shouldResume: true, current: episode))
+    }
+
+    func testInterruptionRequiresPriorPlaybackAndResumePermission() {
+        var interruption = PlaybackInterruption()
+        let episode = UUID()
+        interruption.begin(playing: nil)
+        XCTAssertNil(interruption.end(shouldResume: true, current: episode))
+        interruption.begin(playing: episode)
+        XCTAssertNil(interruption.end(shouldResume: false, current: episode))
+        XCTAssertNil(interruption.end(shouldResume: true, current: episode))
+    }
+
+    func testOnlyExplicitPlaybackReportsActivationFailures() {
+        XCTAssertTrue(PlaybackRequest.user.reportsActivationFailure)
+        XCTAssertFalse(PlaybackRequest.interruption.reportsActivationFailure)
+        XCTAssertFalse(PlaybackRequest.downloadHandoff.reportsActivationFailure)
+        XCTAssertFalse(PlaybackRequest.queueAdvance.reportsActivationFailure)
+    }
+
     func testStuckSeekRetriesThenRestoresThenStops() {
         var policy = PlaybackRecovery()
         for expected in [PlaybackRecovery.Action.retry, .restoreOriginal, .pause] {

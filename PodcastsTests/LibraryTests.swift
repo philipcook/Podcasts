@@ -424,7 +424,7 @@ private actor RefreshLoader {
             episode.localFilename = filename
             episode.analysisMediaID = filename
         }
-        store.playback.load(first, autoplay: false)
+        store.playback.load(first, autoplay: nil)
         XCTAssertTrue(store.playback.canUseTimeline(for: first))
         let changed = expectation(description: "Timeline eligibility changes with the loaded episode")
         withObservationTracking {
@@ -432,7 +432,7 @@ private actor RefreshLoader {
         } onChange: {
             changed.fulfill()
         }
-        store.playback.load(second, autoplay: false)
+        store.playback.load(second, autoplay: nil)
         XCTAssertTrue(store.playback.canUseTimeline(for: second))
         XCTAssertFalse(store.playback.canUseTimeline(for: first))
         wait(for: [changed], timeout: 1)
@@ -1941,7 +1941,7 @@ private actor RefreshLoader {
                 Chapter(id: "first", title: "First", start: 0, end: 5, isAdvertisement: false, imported: true),
                 Chapter(id: "last", title: "Last", start: 5, end: 10, isAdvertisement: false, imported: true)
             ]
-            store.playback.load(current, autoplay: false)
+            store.playback.load(current, autoplay: nil)
             for _ in 0..<100 where store.playback.loading {
                 try await Task.sleep(for: .milliseconds(50))
             }
