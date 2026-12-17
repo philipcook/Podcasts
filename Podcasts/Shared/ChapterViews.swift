@@ -129,12 +129,9 @@ private struct ChapterSelectionRow: View {
         .background(alignment: .bottom) {
             if isCurrentChapter && progress > 0 {
                 Rectangle()
-                    .fill(store.backgroundAccentColor)
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(store.accentColor).frame(height: 2)
-                    }
+                    .fill(store.accentColor)
+                    .frame(height: 2)
                     .scaleEffect(x: progress, y: 1, anchor: .leading)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
             } else if !isLast {
