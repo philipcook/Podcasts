@@ -270,6 +270,7 @@ private struct SubscriptionSettings: View {
 }
 
 private struct AppearanceSettings: View {
+    @AppStorage(PlayerControlAccentSetting.key) private var useAccentColor = PlayerControlAccentSetting.defaultValue
     @Environment(AppStore.self) private var store
     @ScaledMetric(relativeTo: .headline) private var headline: CGFloat = 17
     @ScaledMetric(relativeTo: .subheadline) private var subheadline: CGFloat = 15
@@ -303,6 +304,16 @@ private struct AppearanceSettings: View {
                 Text("Episode Lists")
             } footer: {
                 Text("Adjusts text size in episode rows throughout the app.")
+            }
+            Section {
+                Toggle("Use Accent Color", isOn: $useAccentColor)
+                    .onChange(of: useAccentColor) { _, enabled in
+                        AppLog.ui.notice("Now Playing control accent enabled: \(enabled, privacy: .public)")
+                    }
+            } header: {
+                Text("Now Playing")
+            } footer: {
+                Text("Applies to tab names and bottom toolbar buttons.")
             }
             Section("Mini-Player") {
                 Toggle("Show Chapter Title", isOn: $store.showChapterTitle)

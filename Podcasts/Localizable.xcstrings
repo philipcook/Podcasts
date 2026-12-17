@@ -311,6 +311,16 @@
         }
       }
     },
+    "Use Accent Color" : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use Accent Colour"
+          }
+        }
+      }
+    },
     "Unknown Podcast" : {
       "localizations" : {
         "en-GB" : {

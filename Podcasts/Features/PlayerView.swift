@@ -210,7 +210,13 @@ struct MiniPlayer: View {
     }
 }
 
+enum PlayerControlAccentSetting {
+    static let key = "player.useAccentColor"
+    static let defaultValue = true
+}
+
 struct PlayerView: View {
+    @AppStorage(PlayerControlAccentSetting.key) private var useAccentColor = PlayerControlAccentSetting.defaultValue
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @AppStorage(PodcastArtworkBackgroundSetting.key(for: .nowPlaying))
@@ -323,6 +329,7 @@ struct PlayerView: View {
     }
 
     private var playerAccent: Color {
+        guard useAccentColor else { return playerForeground }
         // Preserve the artwork hue while keeping labels legible on the selected capsule and glass.
         let accent = store.accentColor
         let rgb = accent.resolve(in: EnvironmentValues())
