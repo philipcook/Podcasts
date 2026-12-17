@@ -20,10 +20,22 @@ private struct PlaybackSkipButton: View {
         Button {
             if forward { playback.skipForward() } else { playback.skipBackward() }
         } label: {
-            Image(systemName: forward ? "goforward.\(seconds)" : "gobackward.\(seconds)")
-                .font(compact ? .title3 : .system(size: 46, weight: .light))
-                .frame(width: compact ? 44 : 64, height: compact ? 44 : 64)
-                .contentShape(Rectangle())
+            Group {
+                if compact {
+                    Image(systemName: forward ? "goforward.\(seconds)" : "gobackward.\(seconds)")
+                        .font(.title3)
+                } else {
+                    Image(systemName: forward ? "goforward" : "gobackward")
+                        .font(.system(size: 46, weight: .light))
+                        .overlay {
+                            Text(verbatim: String(seconds))
+                                .font(.system(size: 14, weight: .medium))
+                                .offset(y: 3)
+                        }
+                }
+            }
+            .frame(width: compact ? 44 : 64, height: compact ? 44 : 64)
+            .contentShape(Rectangle())
         }
         .buttonStyle(SkipGestureStyle(onHold: navigate))
         .accessibilityLabel(label)
@@ -365,7 +377,11 @@ struct PlayerView: View {
                 }
                 .accessibilityLabel(playback.playing ? "Pause" : "Play")
                 PlaybackSkipButton(direction: .forward)
-            }.frame(maxWidth: .infinity).buttonStyle(.plain)
+            }
+            .frame(maxWidth: .infinity)
+            .buttonStyle(.plain)
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(playerForeground)
             Spacer(minLength: 24)
         }
     }
