@@ -86,6 +86,14 @@ struct ChapterPlaybackRows: View {
     }
 }
 
+private struct ChapterProgressBounds: PreferenceKey {
+    static var defaultValue: [Anchor<CGRect>] { [] }
+
+    static func reduce(value: inout [Anchor<CGRect>], nextValue: () -> [Anchor<CGRect>]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
 private struct ChapterSelectionRow: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
@@ -126,16 +134,23 @@ private struct ChapterSelectionRow: View {
             }
         }
         .font(.subheadline.weight(isCurrentChapter ? .semibold : .medium))
-        .background(alignment: .bottom) {
+        .backgroundPreferenceValue(ChapterProgressBounds.self) { bounds in
             if isCurrentChapter && progress > 0 {
-                Rectangle()
-                    .fill(store.accentColor)
-                    .frame(height: 2)
-                    .scaleEffect(x: progress, y: 1, anchor: .leading)
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
+                GeometryReader { proxy in
+                    let span = bounds.reduce(CGRect.null) { $0.union(proxy[$1]) }
+                    if !span.isNull {
+                        Rectangle()
+                            .fill(store.accentColor)
+                            .frame(width: span.width, height: 2)
+                            .scaleEffect(x: progress, y: 1, anchor: .leading)
+                            .position(x: span.midX, y: proxy.size.height - 1)
+                    }
+                }
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
             } else if !isLast {
                 Divider().padding(.horizontal, 12)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
             }
         }
         .opacity(isPastPlayhead ? dimmedOpacity : 1)
@@ -144,6 +159,7 @@ private struct ChapterSelectionRow: View {
     private var selectionIcon: some View {
         Image(systemName: chapter.isIncluded ? "checkmark.circle.fill" : "circle")
             .foregroundStyle(chapter.isIncluded ? Color.accentColor : Color.secondary)
+            .anchorPreference(key: ChapterProgressBounds.self, value: .bounds) { [$0] }
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
     }
@@ -165,6 +181,7 @@ private struct ChapterSelectionRow: View {
             Text(TimeText.clock(playbackState.remainingTime(for: chapter)))
                 .font(.footnote.monospacedDigit().weight(.medium))
                 .fixedSize()
+                .anchorPreference(key: ChapterProgressBounds.self, value: .bounds) { [$0] }
         }
         .padding(.vertical, 8)
         .padding(.trailing, 12)
