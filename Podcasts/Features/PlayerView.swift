@@ -135,7 +135,7 @@ struct PlayerView: View {
                         ShowNotesView(episode: episode, usesArtworkBackground: usesArtwork)
                             .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
                             .tag(PlayerTab.showNotes)
-                        TranscriptView(episode: episode, usesArtworkBackground: usesArtwork)
+                        TranscriptView(episode: episode)
                             .contentMargins(.bottom, page.safeAreaInsets.bottom, for: .scrollContent)
                             .tag(PlayerTab.transcript)
                     }
@@ -358,7 +358,7 @@ struct ChaptersView: View {
                         .font(.footnote).foregroundStyle(.orange)
                 }
                 ChapterPlaybackRows(episode: episode, chapters: chapters, replayOnTitleTap: true,
-                                    usesArtworkBackground: usesArtworkBackground)
+                                    usesArtworkBackground: usesArtworkBackground, embeddedInPlayer: embeddedInPlayer)
                 if !episode.chapters.isEmpty && (episode.analysisMediaID == nil ||
                     episode.savedTranscriptMediaID != episode.analysisMediaID || episode.savedTranscript.isEmpty) {
                     Text("A matching transcript is required to exclude editorial chapters.")
@@ -366,7 +366,8 @@ struct ChaptersView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
+            .padding(.horizontal)
+            .padding(.vertical, embeddedInPlayer ? 8 : 16)
         }
         .navigationTitle("Chapters")
         .navigationBarTitleDisplayMode(.inline)
@@ -404,7 +405,6 @@ struct ChaptersView: View {
 struct TranscriptView: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
-    let usesArtworkBackground: Bool
     @State private var presentation: (Input, Presentation)? = nil
 
     private struct Input: Equatable {
@@ -438,8 +438,8 @@ struct TranscriptView: View {
         let content = presentation.flatMap { $0.0 == input ? $0.1 : nil }
         let paragraphs = content?.paragraphs ?? []
         let canSeek = store.playback.canSeekTranscript(for: episode)
-        List {
-            Group {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 20) {
                 Button("Copy Transcript", systemImage: "doc.on.doc") {
                     guard let content else { return }
                     UIPasteboard.general.string = content.copyText
@@ -455,13 +455,17 @@ struct TranscriptView: View {
                             Text(TimeText.clock(segment.start)).font(.caption.monospacedDigit()).foregroundStyle(.tint)
                             Text(segment.text).foregroundStyle(.primary).textSelection(.enabled)
                         }
-                    }.buttonStyle(.plain).disabled(!canSeek)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSeek)
                 }
             }
-            .listRowBackground(usesArtworkBackground ? Color.black.opacity(0.28) : nil)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
         }
-        .contentMargins(.horizontal, 16, for: .scrollContent)
-        .scrollContentBackground(usesArtworkBackground ? .hidden : .automatic)
         .task(id: input) {
             let prepared = await Self.prepare(input.segments)
             guard !Task.isCancelled else { return }

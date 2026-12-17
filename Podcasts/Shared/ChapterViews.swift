@@ -71,6 +71,7 @@ struct ChapterPlaybackRows: View {
     let chapters: [ChapterGroup]
     var replayOnTitleTap = false
     var usesArtworkBackground = false
+    var embeddedInPlayer = false
 
     var body: some View {
         let position = store.current?.id == episode.id && store.playback.canUseTimeline(for: episode)
@@ -78,7 +79,8 @@ struct ChapterPlaybackRows: View {
         let state = ChapterPlaybackState(chapters: chapters, position: position)
         ForEach(chapters) { chapter in
             ChapterSelectionRow(episode: episode, chapter: chapter, replayOnTitleTap: replayOnTitleTap,
-                                playbackState: state, usesArtworkBackground: usesArtworkBackground)
+                                playbackState: state, usesArtworkBackground: usesArtworkBackground,
+                                embeddedInPlayer: embeddedInPlayer)
         }
     }
 }
@@ -91,6 +93,7 @@ struct ChapterSelectionRow: View {
     var replayOnTitleTap = false
     var playbackState: ChapterPlaybackState?
     var usesArtworkBackground = false
+    var embeddedInPlayer = false
 
     var body: some View {
         let canReplay = replayOnTitleTap && store.playback.canUseTimeline(for: episode)
@@ -123,7 +126,7 @@ struct ChapterSelectionRow: View {
         }
         .font(.subheadline)
         .background {
-            if progress > 0 {
+            if !embeddedInPlayer && progress > 0 {
                 GeometryReader { geometry in
                     Rectangle()
                         .fill(store.backgroundAccentColor)
@@ -136,25 +139,35 @@ struct ChapterSelectionRow: View {
             }
         }
         .background {
-            if usesArtworkBackground {
-                Capsule().fill(.black.opacity(0.55))
-            } else {
-                Capsule().fill(.quaternary)
+            if !embeddedInPlayer {
+                if usesArtworkBackground {
+                    Capsule().fill(.black.opacity(0.55))
+                } else {
+                    Capsule().fill(.quaternary)
+                }
             }
         }
-        .overlay {
+        .overlay(alignment: .bottom) {
             if isCurrentChapter {
-                Capsule().strokeBorder(store.accentColor, lineWidth: 1)
-                    .allowsHitTesting(false)
+                if embeddedInPlayer {
+                    ProgressView(value: progress)
+                        .progressViewStyle(.linear)
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
+                } else {
+                    Capsule().strokeBorder(store.accentColor, lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
             }
         }
         .opacity(isPastPlayhead ? dimmedOpacity : 1)
     }
 
     private var selectionIcon: some View {
-        Image(systemName: chapter.isIncluded ? "checkmark.circle.fill" : "circle")
-            .foregroundStyle(chapter.isIncluded ? Color.accentColor : Color.secondary)
-            .padding(.leading, 12)
+        let includedColor = embeddedInPlayer && usesArtworkBackground ? Color.white : Color.accentColor
+        return Image(systemName: chapter.isIncluded ? "checkmark.circle.fill" : "circle")
+            .foregroundStyle(chapter.isIncluded ? includedColor : Color.secondary)
+            .padding(.leading, embeddedInPlayer ? 0 : 12)
             .padding(.trailing, 10)
             .frame(minWidth: 44, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
@@ -175,7 +188,7 @@ struct ChapterSelectionRow: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
-        .padding(.trailing, 12)
+        .padding(.trailing, embeddedInPlayer ? 0 : 12)
         .frame(maxWidth: .infinity, minHeight: 44)
         .contentShape(Rectangle())
     }
