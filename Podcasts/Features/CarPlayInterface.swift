@@ -66,7 +66,7 @@ import UIKit
         self.store = store
         self.controller = controller
         nowPlaying = .shared
-        queue = Self.list(title: "Queue", icon: "list.bullet", empty: "Queue is Empty")
+        queue = Self.list(title: "Queue", icon: EpisodeAction.playNext.systemImage, empty: "Queue is Empty")
         inbox = Self.list(title: "Inbox", icon: "tray", empty: "Inbox is Empty")
         someday = Self.list(title: "Someday", icon: "calendar.badge.clock", empty: "No Saved Episodes")
         upNext = Self.list(title: "Up Next", empty: "No Upcoming Episodes")
@@ -221,11 +221,8 @@ import UIKit
     }
 
     private func showEpisodeActions(_ episodeID: UUID, from kind: ListKind, complete: @escaping () -> Void) {
-        guard let controller else {
-            complete()
-            return
-        }
         complete()
+        guard controller != nil else { return }
         guard let episode = store.episode(withID: episodeID) else {
             AppLog.ui.notice("CarPlay selection unavailable")
             showPlaybackError("Episode No Longer Available")
@@ -245,9 +242,31 @@ import UIKit
         case .someday:
             actions = [.play, .playNext, .moveToInbox, .archive, .markPlayed]
         }
-        let list = CPListTemplate(title: String(localized: "Episode Actions"), sections: [])
-        func row(_ title: String, symbol: String, action: CarPlayAction?) -> CPListItem {
-            let item = CPListItem(text: title, detailText: nil, image: UIImage(systemName: symbol))
+        let choices = actions.map { action in
+            let label = action.label
+            return MenuChoice(title: label.title, symbol: label.action.systemImage) { interface in
+                interface.perform(action, for: episodeID)
+            }
+        }
+        showMenu(title: String(localized: "Episode Actions"), header: episode.title, choices: choices)
+    }
+
+    private struct MenuChoice {
+        let title: String
+        let symbol: String
+        let perform: @MainActor (CarPlayInterface) -> Void
+    }
+
+    private func showMenu(title: String, header: String, choices: [MenuChoice]) {
+        guard let controller else { return }
+        let list = CPListTemplate(title: title, sections: [])
+        // Reserve the last row for Cancel even when the vehicle limits list length.
+        var rows = Array(choices.prefix(max(0, CPListTemplate.maximumItemCount - 1)))
+        rows.append(MenuChoice(title: String(localized: "Cancel"), symbol: "xmark") { _ in
+            AppLog.ui.notice("CarPlay menu cancelled")
+        })
+        let items = rows.map { choice in
+            let item = CPListItem(text: choice.title, detailText: nil, image: UIImage(systemName: choice.symbol))
             item.handler = { [weak self, weak list] _, complete in
                 complete()
                 guard let self, let list, let controller = self.controller,
@@ -256,23 +275,13 @@ import UIKit
                 controller.popTemplate(animated: true) { [weak self] success, error in
                     Self.logTemplateResult(success, error)
                     guard success, let self, self.controller != nil else { return }
-                    if let action {
-                        self.perform(action, for: episodeID)
-                    } else {
-                        AppLog.ui.notice("CarPlay episode actions cancelled")
-                    }
+                    choice.perform(self)
                 }
             }
             return item
         }
 
-        // Reserve the last row for Cancel even when the vehicle limits list length.
-        var items = actions.prefix(max(0, CPListTemplate.maximumItemCount - 1)).map { action in
-            let label = action.label
-            return row(label.title, symbol: label.action.systemImage, action: action)
-        }
-        items.append(row(String(localized: "Cancel"), symbol: "xmark", action: nil))
-        list.updateSections([CPListSection(items: items, header: episode.title, sectionIndexTitle: nil)])
+        list.updateSections([CPListSection(items: items, header: header, sectionIndexTitle: nil)])
         controller.pushTemplate(list, animated: true, completion: Self.logTemplateResult)
     }
 
@@ -356,15 +365,15 @@ import UIKit
     }
 
     private func showSleepTimer() {
-        guard let controller else { return }
-        var actions = [
-            CPAlertAction(title: String(localized: "Off"), style: .default) { [weak self] _ in
-                self?.store.playback.setTimer(minutes: nil)
+        var choices = [
+            MenuChoice(title: String(localized: "Off"), symbol: "power") { interface in
+                interface.store.playback.setTimer(minutes: nil)
             }
         ]
-        if let episode = store.current {
-            actions.append(CPAlertAction(title: String(localized: "End of Episode"), style: .default) { [weak self] _ in
-                self?.store.playback.setTimer(minutes: nil, episode: episode.id)
+        if let episodeID = store.current?.id {
+            choices.append(MenuChoice(title: String(localized: "End of Episode"), symbol: "forward.end.fill") { interface in
+                guard interface.store.current?.id == episodeID else { return }
+                interface.store.playback.setTimer(minutes: nil, episode: episodeID)
             })
         }
         let timerOptions: [(minutes: Int, title: String)] = [
@@ -374,15 +383,12 @@ import UIKit
             (45, String(localized: "45 minutes")),
             (60, String(localized: "60 minutes"))
         ]
-        actions += timerOptions.map { option in
-            CPAlertAction(title: option.title, style: .default) { [weak self] _ in
-                self?.store.playback.setTimer(minutes: option.minutes)
+        choices += timerOptions.map { option in
+            MenuChoice(title: option.title, symbol: "moon.zzz") { interface in
+                interface.store.playback.setTimer(minutes: option.minutes)
             }
         }
-        actions.append(CPAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in })
-        let sheet = CPActionSheetTemplate(title: String(localized: "Sleep Timer"),
-                                          message: store.playback.timerLabel, actions: actions)
-        controller.presentTemplate(sheet, animated: true, completion: Self.logTemplateResult)
+        showMenu(title: String(localized: "Sleep Timer"), header: store.playback.timerLabel, choices: choices)
     }
 
     private func showChapters() {
@@ -399,7 +405,8 @@ import UIKit
             let detail = snapshot.canSeek
                 ? "\(TimeText.clock(row.start)) · \(selection)"
                 : "\(selection) · \(String(localized: "Unavailable for this audio"))"
-            let item = CPListItem(text: row.title, detailText: detail)
+            let item = CPListItem(text: row.title, detailText: detail,
+                                  image: UIImage(systemName: row.included ? "checkmark.circle.fill" : "circle"))
             item.isEnabled = true
             item.handler = { [weak self] _, complete in
                 complete()
@@ -413,29 +420,27 @@ import UIKit
     }
 
     private func showChapterActions(_ row: CarPlayChapters.Row, chapter: ChapterGroup, episode: Episode) {
-        guard let controller else { return }
-        var actions: [CPAlertAction] = []
+        let episodeID = episode.id
+        var choices: [MenuChoice] = []
         if store.playback.canUseTimeline(for: episode) {
-            actions.append(CPAlertAction(title: String(localized: "Play Chapter"), style: .default) { [weak self] _ in
-                guard let self, let current = self.store.current, current.id == episode.id,
-                      self.store.playback.canUseTimeline(for: current),
+            choices.append(MenuChoice(title: String(localized: "Play Chapter"), symbol: EpisodeAction.play.systemImage) { interface in
+                guard let current = interface.store.current, current.id == episodeID,
+                      interface.store.playback.canUseTimeline(for: current),
                       let latest = ChapterGroup.groups(for: current.chapters).first(where: { $0.id == row.id }) else { return }
-                self.store.playback.seek(to: latest, in: current)
+                interface.store.playback.seek(to: latest, in: current)
                 AppLog.ui.notice("CarPlay chapter selected")
-                self.controller?.popTemplate(animated: true, completion: Self.logTemplateResult)
+                interface.controller?.popTemplate(animated: true, completion: Self.logTemplateResult)
             })
         }
-        let selectionTitle = String(localized: chapter.isIncluded ? "Skip Chapter" : "Include Chapter")
-        actions.append(CPAlertAction(title: selectionTitle, style: .default) { [weak self] _ in
-            guard let self, let current = self.store.current, current.id == episode.id,
+        let include = !chapter.isIncluded
+        let title = include ? String(localized: "Include Chapter") : String(localized: "Skip Chapter")
+        choices.append(MenuChoice(title: title, symbol: include ? "checkmark.circle.fill" : "circle") { interface in
+            guard let current = interface.store.current, current.id == episodeID,
                   let latest = ChapterGroup.groups(for: current.chapters).first(where: { $0.id == row.id }) else { return }
-            self.store.setChapterIncluded(!latest.isIncluded, group: latest, in: current)
+            interface.store.setChapterIncluded(include, group: latest, in: current)
             AppLog.ui.notice("CarPlay chapter selection changed")
         })
-        let cancel = CPAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in }
-        let sheet = CPActionSheetTemplate(title: row.title, message: TimeText.clock(row.start),
-                                          actions: actions + [cancel])
-        controller.presentTemplate(sheet, animated: true, completion: Self.logTemplateResult)
+        showMenu(title: row.title, header: TimeText.clock(row.start), choices: choices)
     }
 
     private func select(_ episodeID: UUID, complete: @escaping () -> Void) {
