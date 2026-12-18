@@ -429,12 +429,29 @@ private extension EpisodeArtworkSurface {
 
 private struct NotificationSettings: View {
     @Environment(AppStore.self) private var store
+    @AppStorage(NotificationPreferences.showIconBadgeKey) private var showIconBadge = true
+    @AppStorage(NotificationPreferences.clearOnOpenKey) private var clearOnOpen = true
 
     var body: some View {
         let shows = store.podcasts.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
         let selected = shows.count(where: { $0.notificationsEnabled })
         let monitor = store.feedMonitor
         Form {
+            Section {
+                Toggle("Show Badge", isOn: $showIconBadge)
+                    .onChange(of: showIconBadge) { _, enabled in
+                        AppDelegate.setAppIconBadgeEnabled(enabled)
+                        AppLog.ui.notice("App icon notification badge \(enabled ? "enabled" : "disabled", privacy: .public)")
+                    }
+                Toggle("Clear Notifications on Open", isOn: $clearOnOpen)
+                    .onChange(of: clearOnOpen) { _, enabled in
+                        AppLog.ui.notice("Clear notifications on open \(enabled ? "enabled" : "disabled", privacy: .public)")
+                    }
+            } header: {
+                Text("App Icon")
+            } footer: {
+                Text("Clearing notifications also clears the app icon badge.")
+            }
             if !monitor.enabled || !monitor.alerts {
                 Section {
                     NavigationLink("Feed Monitoring") { FeedMonitoringSettings() }

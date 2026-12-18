@@ -57,6 +57,8 @@ final class FeedMonitoringTests: XCTestCase {
     }
 
     func testEpisodeAlertKeepsNotesAndDurationOutOfBanner() {
+        let previousBadgeSetting = UserDefaults.standard.object(forKey: NotificationPreferences.showIconBadgeKey)
+        UserDefaults.standard.set(true, forKey: NotificationPreferences.showIconBadgeKey)
         let podcast = Podcast(feedURL: "https://example.org/feed", title: "Show", publisher: "Publisher",
                               artworkURL: "https://artwork.example.org/cover.jpg")
         let episode = Episode(podcastID: podcast.id, identity: "episode", title: "Episode",
@@ -71,7 +73,31 @@ final class FeedMonitoringTests: XCTestCase {
         XCTAssertEqual(content.userInfo["episodeNotes"] as? String, "Full show notes & links.")
         XCTAssertEqual(content.userInfo["episodeDuration"] as? String, "40m")
         XCTAssertEqual(content.categoryIdentifier, EpisodeAlert.categoryIdentifier)
+        XCTAssertEqual(content.badge, 1)
         XCTAssertTrue(content.attachments.isEmpty)
+        if let previousBadgeSetting {
+            UserDefaults.standard.set(previousBadgeSetting, forKey: NotificationPreferences.showIconBadgeKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: NotificationPreferences.showIconBadgeKey)
+        }
+    }
+
+    func testEpisodeAlertHidesAppIconBadgeWhenDisabled() {
+        let previousBadgeSetting = UserDefaults.standard.object(forKey: NotificationPreferences.showIconBadgeKey)
+        UserDefaults.standard.set(false, forKey: NotificationPreferences.showIconBadgeKey)
+        let podcast = Podcast(feedURL: "https://example.org/feed", title: "Show", publisher: "Publisher",
+                              artworkURL: "https://artwork.example.org/cover.jpg")
+        let episode = Episode(podcastID: podcast.id, identity: "episode", title: "Episode",
+                              enclosureURL: "https://example.org/audio.mp3", published: .now, duration: 2400,
+                              notes: "")
+
+        XCTAssertNil(EpisodeAlert.content(for: episode, podcast: podcast).badge)
+
+        if let previousBadgeSetting {
+            UserDefaults.standard.set(previousBadgeSetting, forKey: NotificationPreferences.showIconBadgeKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: NotificationPreferences.showIconBadgeKey)
+        }
     }
 
     func testEpisodeAlertCategoryOrdersDownloadPlaybackQueueAndArchiveActions() {

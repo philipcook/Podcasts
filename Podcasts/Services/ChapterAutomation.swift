@@ -71,6 +71,7 @@ import UserNotifications
         let content = UNMutableNotificationContent()
         content.title = notificationTitle
         content.body = reference.absoluteString
+        content.badge = NotificationPreferences.showIconBadge ? 1 : nil
         content.interruptionLevel = .passive
         content.categoryIdentifier = category
         content.userInfo = ["episodeID": episode.id.uuidString]

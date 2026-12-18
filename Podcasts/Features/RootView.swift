@@ -54,6 +54,7 @@ struct RootView: View {
         }
         .task(id: scenePhase) {
             guard !uiTesting, scenePhase == .active else { return }
+            AppDelegate.clearDeliveredNotifications()
             await ChapterAutomation.cleanUpDeliveredNotifications()
         }
         .onChange(of: scenePhase) { _, phase in

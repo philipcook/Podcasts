@@ -50,6 +50,7 @@ enum EpisodeAlert {
         let content = UNMutableNotificationContent()
         content.title = podcast.displayTitle
         content.body = episode.title
+        content.badge = NotificationPreferences.showIconBadge ? 1 : nil
         // Keep notes out of the banner. The extension only needs a bounded preview.
         let notes = RSSReader.plainText(episode.notes)
         content.userInfo["episodeNotes"] = notes.count > 2000 ? String(notes.prefix(2000)) + "…" : notes

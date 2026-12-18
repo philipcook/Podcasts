@@ -1,6 +1,25 @@
 import Foundation
 import OSLog
 
+enum NotificationPreferences {
+    static let showIconBadgeKey = "notifications.showAppIconBadge"
+    static let clearOnOpenKey = "notifications.clearOnOpen"
+
+    static var showIconBadge: Bool {
+        if let value = UserDefaults.standard.object(forKey: showIconBadgeKey) as? Bool {
+            return value
+        }
+        return true
+    }
+
+    static var clearOnOpen: Bool {
+        if let value = UserDefaults.standard.object(forKey: clearOnOpenKey) as? Bool {
+            return value
+        }
+        return true
+    }
+}
+
 enum ChapterPlaybackRule: Hashable {
     case include, skip, skipUnder(Int)
 

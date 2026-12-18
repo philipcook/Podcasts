@@ -80,10 +80,35 @@ import UserNotifications
     static var store: AppStore?
     static var monitorOnLaunch = false
     static var downloadCompletion: (() -> Void)?
+    static func clearDeliveredNotifications() {
+        let center = UNUserNotificationCenter.current()
+        if NotificationPreferences.clearOnOpen {
+            center.removeAllDeliveredNotifications()
+            setAppIconBadge(0)
+        } else if !NotificationPreferences.showIconBadge {
+            setAppIconBadge(0)
+        }
+    }
+    static func setAppIconBadge(_ count: Int) {
+        Task {
+            try? await UNUserNotificationCenter.current().setBadgeCount(max(0, count))
+        }
+    }
+    static func setAppIconBadgeEnabled(_ enabled: Bool) {
+        guard enabled else {
+            setAppIconBadge(0)
+            return
+        }
+        Task {
+            let delivered = await UNUserNotificationCenter.current().deliveredNotifications()
+            setAppIconBadge(delivered.isEmpty ? 0 : delivered.count)
+        }
+    }
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         BackgroundWork.register()
         let notificationCenter = UNUserNotificationCenter.current()
         notificationCenter.delegate = self
+        Self.clearDeliveredNotifications()
         notificationCenter.setNotificationCategories([
             EpisodeAlert.category,
             UNNotificationCategory(identifier: ChapterAutomation.category, actions: [], intentIdentifiers: [], options: [])
@@ -98,7 +123,7 @@ import UserNotifications
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
-        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        Self.clearDeliveredNotifications()
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
@@ -107,6 +132,7 @@ import UserNotifications
 
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        Self.setAppIconBadge(NotificationPreferences.showIconBadge ? 1 : 0)
         guard userInfo["podium"] as? String == "feeds", let store = Self.store, store.feedMonitor.enabled else {
             completionHandler(.noData)
             return
