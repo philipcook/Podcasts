@@ -288,4 +288,16 @@ final class DisplayAndChapterTests: XCTestCase {
         XCTAssertNil(ChapterGroup.current(in: groups, at: 30))
         XCTAssertNil(ChapterGroup.current(in: groups, at: .nan))
     }
+
+    func testImportedBlankContentTitleHasDisplayFallback() {
+        let chapters = [
+            Chapter(id: "blank", title: "", start: 0, end: 10, isAdvertisement: false, imported: true),
+            Chapter(id: "whitespace", title: " \n", start: 10, end: 20, isAdvertisement: false, imported: true),
+            Chapter(id: "named", title: "Discussion", start: 20, end: 30, isAdvertisement: false, imported: true),
+            Chapter(id: "intro", title: "", start: 30, end: 40, isAdvertisement: false, marker: .intro, imported: true)
+        ]
+
+        XCTAssertEqual(ChapterGroup.groups(for: chapters).map(\.displayTitle),
+                       ["Editorial content", "Editorial content", "Discussion", "Intro"])
+    }
 }

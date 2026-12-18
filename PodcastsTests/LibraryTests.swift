@@ -554,6 +554,31 @@ private actor RefreshLoader {
         XCTAssertEqual(adjusted.count, 2)
     }
 
+    func testConsecutiveEvidenceBreaksPreserveResumedEditorialTitle() throws {
+        let lines = ["The discussion.", "McDonald's advert.", "McDonald's terms apply.",
+                     "IG advert.", "IG terms apply.", "The discussion resumes.", "A new topic."]
+        let starts: [Double] = [0, 10, 15, 20, 25, 30, 50]
+        let transcript = lines.indices.map {
+            TranscriptSegment(id: $0, start: starts[$0], end: starts.indices.contains($0 + 1) ? starts[$0 + 1] : 60,
+                              text: lines[$0])
+        }
+        let text = """
+        Evidence 00:10.000 | starts 00:10.000 "McDonald's advert" | ends 00:15.000 | Advert: McDonald's
+        Evidence 00:20.000 | starts 00:20.000 "IG advert" | ends 00:25.000 | Advert: IG
+        00:00.000 Discussion
+        00:50.000 New topic
+        """
+
+        let (chapters, demoted, adjusted) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript,
+                                                                                 duration: 60)
+
+        XCTAssertEqual(chapters.map(\.start), [0, 10, 20, 30, 50])
+        XCTAssertEqual(chapters.map(\.title), ["Discussion", "McDonald's", "IG", "Discussion", "New topic"])
+        XCTAssertEqual(chapters.map(\.kind), [.content, .advert, .advert, .content, .content])
+        XCTAssertTrue(demoted.isEmpty)
+        XCTAssertEqual(adjusted.count, 2)
+    }
+
     func testEvidenceBreakEndingAtNextChapterIsAddedDespiteWindowOffsetRounding() throws {
         // Transcription windows add a 600s offset, so the resume line is 855.1800000000001, not 855.18.
         let lines: [(Double, String)] = [(0, "Welcome."), (600 + 174.78, "Not horror."),

@@ -253,18 +253,20 @@ enum ShortcutChapters {
                 $0.time >= start - lineTolerance && $0.time < range.upperBound - lineTolerance
             }), !addedRanges.contains(where: { $0.overlaps(range) }) else { continue }
             let previous = entries.last { $0.time < start - lineTolerance }
-            let chapter = Entry(time: start, kind: evidence.kind, title: evidence.title)
-            if let resumeEntry = entries.firstIndex(where: {
+            let resumeEntry = entries.firstIndex(where: {
                 abs($0.time - start) <= lineTolerance && $0.kind == .content
-            }) {
+            })
+            let resumeTitle = resumeEntry.map { entries[$0].title }
+                ?? (previous?.kind == .content ? previous?.title : nil) ?? ""
+            let chapter = Entry(time: start, kind: evidence.kind, title: evidence.title)
+            if let resumeEntry {
                 entries[resumeEntry] = chapter
             } else {
                 entries.append(chapter)
             }
             if let resume {
                 if !entries.contains(where: { abs($0.time - resume) <= lineTolerance }) {
-                    let title = previous?.kind == .content ? previous?.title ?? "" : ""
-                    entries.append(Entry(time: resume, kind: .content, title: title))
+                    entries.append(Entry(time: resume, kind: .content, title: resumeTitle))
                 }
             }
             addedRanges.append(range)

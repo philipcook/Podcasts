@@ -45,7 +45,10 @@ struct Chapter: Codable, Equatable, Identifiable, Sendable {
 
     var kind: ChapterKind { marker ?? (isAdvertisement ? .advert : .content) }
     var displayTitle: String {
-        guard let label = kind.label else { return title }
+        guard let label = kind.label else {
+            return title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? String(localized: "Editorial content") : title
+        }
         return imported == true && !title.isEmpty ? "\(label): \(title)" : label
     }
 
