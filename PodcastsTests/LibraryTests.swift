@@ -482,7 +482,7 @@ private actor RefreshLoader {
         XCTAssertThrowsError(try ShortcutChapters.chapters(from: "No chapters", transcript: transcript, duration: 3800))
         XCTAssertThrowsError(try ShortcutChapters.chapters(from: "70:00 Late", transcript: transcript, duration: 3800))
     }
-    func testImportedBreaksWithoutSupportStayPlayable() throws {
+    func testUnsupportedImportedPromotionsStayPlayableAndAdvertsRemainMarked() throws {
         let transcript = [
             TranscriptSegment(id: 0, start: 0, end: 20, text: "Welcome back."),
             TranscriptSegment(id: 1, start: 20, end: 60, text: "Go to shopify.co.uk forward slash show."),
@@ -500,14 +500,14 @@ private actor RefreshLoader {
         06:40 Outro
         """
         let (chapters, demoted, _) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript, duration: 410)
-        XCTAssertEqual(chapters.map(\.kind), [.content, .advert, .content, .content, .content, .outro])
-        XCTAssertEqual(chapters.map(\.displayTitle), ["Topic", "Advert: Shopify", "Unconfirmed advert: Custodian",
-                                                      "Unconfirmed promotion", "Unconfirmed advert: Custodian", "Outro"])
-        XCTAssertEqual(demoted.count, 3)
+        XCTAssertEqual(chapters.map(\.kind), [.content, .advert, .advert, .content, .advert, .outro])
+        XCTAssertEqual(chapters.map(\.displayTitle), ["Topic", "Advert: Shopify", "Advert: Custodian",
+                                                      "Unconfirmed promotion", "Advert: Custodian", "Outro"])
+        XCTAssertEqual(demoted.count, 1)
         XCTAssertNil(EpisodeRules.chapterSkip(at: 60, chapters: chapters, bypassIDs: []))
     }
 
-    func testImportedBreakWithSmallPrintIsConfirmedWithoutBrandName() throws {
+    func testImportedAdvertsRemainMarkedWithOrWithoutSmallPrintSupport() throws {
         let transcript = [
             TranscriptSegment(id: 0, start: 0, end: 12, text: "Find your little wonderland with a Christmas dinner."),
             TranscriptSegment(id: 1, start: 12, end: 20, text: "Liddle, 18 plus GB only, subject to availability."),
@@ -523,8 +523,8 @@ private actor RefreshLoader {
         01:30 Advert: Starbucks
         """
         let (chapters, demoted, _) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript, duration: 120)
-        XCTAssertEqual(chapters.map(\.kind), [.advert, .content, .advert, .content])
-        XCTAssertEqual(demoted.count, 1)
+        XCTAssertEqual(chapters.map(\.kind), [.advert, .content, .advert, .advert])
+        XCTAssertEqual(demoted.count, 0)
     }
 
     func testEvidenceBreakAtPreviousBreakResumeIsAdded() throws {
