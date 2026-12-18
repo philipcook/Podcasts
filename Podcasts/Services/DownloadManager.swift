@@ -45,6 +45,22 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
         return "mp3"
     }
 
+    static func responseError(response: HTTPURLResponse?, originalURL: URL?, responseURL: URL?) -> AppFailure? {
+        if let response, !(200...299).contains(response.statusCode) {
+            return .message("The audio server returned HTTP \(response.statusCode).")
+        }
+        guard let response, let responseURL,
+              (200...299).contains(response.statusCode),
+              FeedService.allowsRedirect(from: originalURL, to: responseURL) else {
+            if originalURL?.scheme?.lowercased() == "https",
+               responseURL?.scheme?.lowercased() == "http" {
+                return .message("The audio server redirected from HTTPS to HTTP.")
+            }
+            return .message("The audio server did not return a successful HTTP or HTTPS response.")
+        }
+        return nil
+    }
+
     static func prepareDirectory() throws {
         var directory = Self.directory
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -163,9 +179,18 @@ final class DownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Se
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         guard let id = episodeID(downloadTask), let token = downloadTask.taskDescription?.split(separator: "|").last else { return }
         do {
-            guard let response = downloadTask.response as? HTTPURLResponse,
-                  (200...299).contains(response.statusCode),
-                  let responseURL = response.url, FeedService.allowsRedirect(from: downloadTask.originalRequest?.url, to: responseURL) else {
+            let response = downloadTask.response as? HTTPURLResponse
+            let responseURL = response?.url
+            if let error = Self.responseError(response: response,
+                                               originalURL: downloadTask.originalRequest?.url,
+                                               responseURL: responseURL) {
+                let status = response.map { String($0.statusCode) } ?? "none"
+                let originalScheme = downloadTask.originalRequest?.url?.scheme?.lowercased() ?? "none"
+                let finalScheme = responseURL?.scheme?.lowercased() ?? "none"
+                AppLog.downloads.error("Audio download response rejected: \(id.uuidString, privacy: .public), status=\(status, privacy: .public), originalScheme=\(originalScheme, privacy: .public), finalScheme=\(finalScheme, privacy: .public)")
+                throw error
+            }
+            guard let response, let responseURL else {
                 throw AppFailure.message("The audio server did not return a successful HTTP or HTTPS response.")
             }
             let ext = Self.audioFileExtension(url: downloadTask.originalRequest?.url, mimeType: response.mimeType)

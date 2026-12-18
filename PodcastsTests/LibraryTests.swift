@@ -1476,6 +1476,40 @@ private actor RefreshLoader {
         XCTAssertEqual(DownloadManager.audioFileExtension(url: nil, mimeType: nil), "mp3")
     }
 
+    func testDownloadedAudioRejectsHTTPStatusAndHTTPSDowngrade() throws {
+        let https = try XCTUnwrap(URL(string: "https://example.com/audio.mp3"))
+        let http = try XCTUnwrap(URL(string: "http://example.com/audio.mp3"))
+        let forbidden = HTTPURLResponse(url: https, statusCode: 403, httpVersion: nil, headerFields: nil)!
+
+        XCTAssertEqual(DownloadManager.responseError(response: forbidden,
+                                                     originalURL: https,
+                                                     responseURL: https)?.localizedDescription,
+                       "The audio server returned HTTP 403.")
+        XCTAssertEqual(DownloadManager.responseError(response: HTTPURLResponse(url: http,
+                                                                               statusCode: 200,
+                                                                               httpVersion: nil,
+                                                                               headerFields: nil),
+                                                     originalURL: https,
+                                                     responseURL: http)?.localizedDescription,
+                       "The audio server redirected from HTTPS to HTTP.")
+    }
+
+    func testAsyncDownloadFailureDoesNotOpenModalAlert() throws {
+        let store = try store()
+        try store.subscribe(feed(episodeCount: 1))
+        let episode = try XCTUnwrap(store.episodes.first)
+        episode.downloadState = "Downloading"
+        episode.downloadToken = "download-token"
+
+        store.downloadFailed(id: episode.id,
+                             token: "download-token",
+                             error: AppFailure.message("The audio server returned HTTP 403."))
+
+        XCTAssertEqual(episode.downloadState, "Download failed")
+        XCTAssertEqual(episode.analysisError, "The audio server returned HTTP 403.")
+        XCTAssertNil(store.errorMessage)
+    }
+
     func testCachedEpisodeListsTrackPublicationAndCustomQueueOrdering() throws {
         let store = try store()
         try store.subscribe(feed(episodeCount: 6))

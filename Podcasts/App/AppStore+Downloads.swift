@@ -114,8 +114,8 @@ extension AppStore {
         episode.pendingGeneration = false
         episode.analysisError = error.localizedDescription
         persist()
-        // Transport failures already appear on the affected episode.
-        if (error as NSError).domain != NSURLErrorDomain { report(error) }
+        // Async download failures already appear on the affected episode.
+        // Do not replace the Queue or Inbox view with a modal alert.
     }
     func startAutomaticDownloads(_ ids: [UUID]) {
         for id in ids {
