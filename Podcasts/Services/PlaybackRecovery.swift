@@ -7,6 +7,11 @@ struct PlaybackRecovery {
     private var healthy = 0
     private var retried = false
 
+    static func restorationPosition(saved: Double, observed: Double, preservingSeek: Bool) -> Double {
+        guard !preservingSeek, observed.isFinite else { return saved }
+        return max(saved, observed)
+    }
+
     mutating func seeking() {
         previous = nil
         missed = 0

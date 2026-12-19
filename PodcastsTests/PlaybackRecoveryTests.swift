@@ -2,6 +2,13 @@ import XCTest
 @testable import Podcasts
 
 final class PlaybackRecoveryTests: XCTestCase {
+    func testRestorationUsesForwardClockWithoutOverridingASeek() {
+        XCTAssertEqual(PlaybackRecovery.restorationPosition(saved: 10, observed: 10.2, preservingSeek: false), 10.2)
+        XCTAssertEqual(PlaybackRecovery.restorationPosition(saved: 10, observed: 9, preservingSeek: false), 10)
+        XCTAssertEqual(PlaybackRecovery.restorationPosition(saved: 10, observed: .nan, preservingSeek: false), 10)
+        XCTAssertEqual(PlaybackRecovery.restorationPosition(saved: 10, observed: 20, preservingSeek: true), 10)
+    }
+
     func testInterruptionResumesSameEpisodeOnlyOnce() {
         var interruption = PlaybackInterruption()
         let episode = UUID()

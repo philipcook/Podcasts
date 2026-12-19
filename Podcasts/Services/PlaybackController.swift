@@ -316,7 +316,14 @@ struct PlaybackInterruption {
         deferredAudio = nil
         silenceUnavailable = true
         AppLog.playback.notice("Trim Silence unavailable reason=\(reason.rawValue, privacy: .public); using original audio")
-        if let originalAsset, !timeline.cuts.isEmpty { switchAudio(originalAsset, to: SilenceTimeline(), recovering: true) }
+        if let originalAsset, !timeline.cuts.isEmpty {
+            let clock = player.currentTime().seconds
+            let observed = clock.isFinite ? timeline.original(clock) : .nan
+            let bounded = duration > 0 && observed.isFinite ? min(duration, observed) : observed
+            position = PlaybackRecovery.restorationPosition(saved: position, observed: bounded,
+                                                             preservingSeek: seekInProgress || reason == .seek)
+            switchAudio(originalAsset, to: SilenceTimeline(), recovering: true)
+        }
     }
 
     private func beginListening() {
