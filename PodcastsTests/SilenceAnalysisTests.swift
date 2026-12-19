@@ -67,6 +67,40 @@ final class SilenceAnalysisTests: XCTestCase {
         }
     }
 
+    func testBeginningSilenceAndShortPause() async throws {
+        let rate = 8_000.0
+        let url = try audio(frames: 24_000) { frame, _ in
+            if frame < 4_800 || (12_800..<16_000).contains(frame) { return 0 }
+            return self.speech(frame, rate: rate)
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let pauses = try await SilenceAnalysisService.analyse(url, duration: 3)
+        XCTAssertEqual(pauses.count, 1)
+        let pause = try XCTUnwrap(pauses.first)
+        XCTAssertEqual(pause.lowerBound, 0, accuracy: 0.001)
+        XCTAssertEqual(pause.upperBound, 0.6, accuracy: 0.001)
+    }
+
+    func testRoomToneAndContinuousMusic() async throws {
+        let rate = 8_000.0
+        let room = try audio(frames: 24_000) { frame, _ in
+            if (8_000..<16_000).contains(frame) { return 0.0001 }
+            return self.speech(frame, rate: rate)
+        }
+        defer { try? FileManager.default.removeItem(at: room) }
+        let pauses = try await SilenceAnalysisService.analyse(room, duration: 3)
+        XCTAssertEqual(pauses.count, 1)
+        XCTAssertEqual(try XCTUnwrap(pauses.first).lowerBound, 1, accuracy: 0.001)
+
+        let music = try audio(frames: 24_000) { frame, _ in
+            let time = Double(frame) / rate
+            return Float(0.04 * sin(2 * .pi * 220 * time) + 0.03 * sin(2 * .pi * 330 * time))
+        }
+        defer { try? FileManager.default.removeItem(at: music) }
+        let musicPauses = try await SilenceAnalysisService.analyse(music, duration: 3)
+        XCTAssertTrue(musicPauses.isEmpty)
+    }
+
     func testQuietSpeechAndTransientRemainOutsidePauses() async throws {
         let rate = 8_000.0
         let url = try audio(frames: 40_000) { frame, _ in

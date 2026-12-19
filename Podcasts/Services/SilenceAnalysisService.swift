@@ -8,6 +8,10 @@ struct SilenceDetector {
     private var levels: [Float] = []
     private var histogram = Array(repeating: 0, count: 101)
 
+    init(estimatedWindows: Int = 0) {
+        levels.reserveCapacity(min(max(0, estimatedWindows), 2_000_000))
+    }
+
     mutating func append(rms: Float, peak: Float) throws {
         guard rms.isFinite, peak.isFinite, rms >= 0, peak >= 0 else {
             throw SilenceAnalysisService.Failure.invalidMeasurements
@@ -128,9 +132,10 @@ enum SilenceAnalysisService {
         catch { throw Failure.unsupportedAudio }
         let format = file.processingFormat
         let windowFrames = (format.sampleRate * 0.02).rounded()
+        let fileLength = file.length
         guard format.sampleRate.isFinite, format.sampleRate > 0, windowFrames >= 1,
               windowFrames <= Double(AVAudioFrameCount.max / 50), format.channelCount > 0,
-              file.length > 0 else { throw Failure.invalidFormat }
+              fileLength > 0 else { throw Failure.invalidFormat }
         let frames = AVAudioFrameCount(windowFrames)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames * 50),
               let channels = buffer.floatChannelData else { throw Failure.invalidFormat }
@@ -139,7 +144,8 @@ enum SilenceAnalysisService {
         var peaks = Array(repeating: Float.zero, count: channelCount)
         var windowLength = 0
         var processed: Int64 = 0
-        var detector = SilenceDetector()
+        let estimate = min((fileLength - 1) / Int64(frames) + 1, 2_000_000)
+        var detector = SilenceDetector(estimatedWindows: Int(estimate))
 
         func finishWindow() throws {
             var rms: Float = 0, peak: Float = 0
@@ -154,7 +160,7 @@ enum SilenceAnalysisService {
             windowLength = 0
         }
 
-        while file.framePosition < file.length {
+        while file.framePosition < fileLength {
             try Task.checkCancellation()
             do { try file.read(into: buffer, frameCount: buffer.frameCapacity) }
             catch { throw Failure.decoding }
@@ -200,7 +206,7 @@ enum SilenceAnalysisService {
         let detected = try detector.pauses(sampleRate: format.sampleRate, framesPerWindow: Int64(frames), frameCount: processed)
         let pauses = detected.compactMap { pause -> Range<Double>? in
             let end = min(duration, pause.upperBound)
-            return end > pause.lowerBound ? pause.lowerBound..<end : nil
+            return end - pause.lowerBound >= 0.499999 ? pause.lowerBound..<end : nil
         }
         let elapsed = started.duration(to: .now)
         AppLog.playback.notice("Silence analysis completed duration=\(measured, privacy: .public)s windows=\(detector.windowCount, privacy: .public) pauses=\(pauses.count, privacy: .public) elapsed=\(String(describing: elapsed), privacy: .public)")
