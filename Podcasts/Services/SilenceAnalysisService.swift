@@ -70,6 +70,11 @@ enum SilenceAnalysisService {
         case trackLayout, trackTimeRange, compositionValidation, playbackItem, seek, stall, sourceChanged
     }
 
+    static func validateTrackLayout(_ tracks: [AVAssetTrack]) throws -> AVAssetTrack {
+        guard tracks.count == 1, let track = tracks.first else { throw Failure.trackLayout }
+        return track
+    }
+
     static func validateTrackRange(_ range: CMTimeRange, duration: Double) throws {
         guard duration.isFinite, duration > 0, range.isValid, !range.isEmpty,
               range.start == .zero, range.duration.isNumeric,
@@ -249,9 +254,9 @@ enum SilenceAnalysisService {
         catch { throw Failure.trackLayout }
         try Task.checkCancellation()
         let result = AVMutableComposition()
-        guard tracks.count == 1, let track = tracks.first,
-              let output = result.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-        else { throw Failure.trackLayout }
+        let track = try validateTrackLayout(tracks)
+        guard let output = result.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+        else { throw Failure.compositionValidation }
         let range: CMTimeRange
         do { range = try await track.load(.timeRange) }
         catch is CancellationError { throw CancellationError() }

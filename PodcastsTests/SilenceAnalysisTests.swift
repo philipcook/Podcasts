@@ -210,6 +210,54 @@ final class SilenceAnalysisTests: XCTestCase {
         XCTAssertThrowsError(try SilenceAnalysisService.validateTrackRange(offset, duration: 11))
     }
 
+    func testMultipleAudioTracksAreRejected() throws {
+        let composition = AVMutableComposition()
+        let first = try XCTUnwrap(composition.addMutableTrack(withMediaType: .audio,
+                                                               preferredTrackID: kCMPersistentTrackID_Invalid))
+        let second = try XCTUnwrap(composition.addMutableTrack(withMediaType: .audio,
+                                                                preferredTrackID: kCMPersistentTrackID_Invalid))
+        XCTAssertNoThrow(try SilenceAnalysisService.validateTrackLayout([first]))
+        for tracks: [AVAssetTrack] in [[], [first, second]] {
+            XCTAssertThrowsError(try SilenceAnalysisService.validateTrackLayout(tracks)) { error in
+                XCTAssertEqual(error as? SilenceAnalysisService.Failure, .trackLayout)
+            }
+        }
+    }
+
+    func testAACSilenceDetectionWithinCodecTolerance() async throws {
+        let rate = 44_100.0
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
+        defer { try? FileManager.default.removeItem(at: url) }
+        func writeFixture() throws {
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1))
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate * 2)))
+            buffer.frameLength = buffer.frameCapacity
+            let channel = try XCTUnwrap(buffer.floatChannelData).pointee
+            for frame in 0..<Int(buffer.frameLength) {
+                channel[frame] = Double(frame) < rate ? speech(frame, rate: rate) : 0
+            }
+            let settings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate,
+                AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64_000
+            ]
+            let file: AVAudioFile
+            do {
+                file = try AVAudioFile(forWriting: url, settings: settings,
+                                       commonFormat: .pcmFormatFloat32, interleaved: false)
+            } catch {
+                throw XCTSkip("AAC encoding is unavailable in this environment")
+            }
+            try file.write(from: buffer)
+        }
+        try writeFixture()
+        let duration = try await AVURLAsset(url: url).load(.duration).seconds
+        let pauses = try await SilenceAnalysisService.analyse(url, duration: duration)
+        let pause = try XCTUnwrap(pauses.first)
+        // Codec priming and padding can move decoded boundaries relative to PCM.
+        XCTAssertEqual(pause.lowerBound, 1, accuracy: 0.12)
+        XCTAssertLessThanOrEqual(pause.upperBound, duration)
+    }
+
     func testCompositionRetainsValidAudioAtBothEnds() async throws {
         let rate = 8_000.0
         let url = try audio(frames: 32_000) { frame, _ in
