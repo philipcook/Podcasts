@@ -110,7 +110,7 @@ enum SilenceAnalysisService {
                 throw Failure.sourceChanged
             }
             Task(priority: .utility) {
-                do { try await cache.save(result, identity: identity, audio: url) }
+                do { try await cache.save(result, identity: identity, audio: url, duration: duration) }
                 catch { AppLog.playback.notice("Silence cache write failed code=\((error as NSError).code, privacy: .public)") }
             }
         }

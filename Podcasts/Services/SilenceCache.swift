@@ -27,6 +27,7 @@ actor SilenceCache {
         let identity: Identity
         let sampleRate: Double
         let frameCount: Int64
+        let assetDuration: Double
         let pauses: [Interval]
     }
 
@@ -85,6 +86,7 @@ actor SilenceCache {
             guard record.formatVersion == Self.formatVersion, record.algorithmVersion == Self.algorithmVersion,
                   record.identity == identity, record.sampleRate.isFinite, record.sampleRate > 0,
                   record.frameCount > 0, duration.isFinite, duration > 0,
+                  record.assetDuration == duration,
                   record.pauses.count <= Self.maximumRanges else { throw CacheFailure.invalidRecord }
             let measured = Double(record.frameCount) / record.sampleRate
             guard measured.isFinite, abs(measured - duration) < 0.1 else { throw CacheFailure.invalidRecord }
@@ -112,13 +114,14 @@ actor SilenceCache {
         }
     }
 
-    func save(_ result: SilenceAnalysisService.Result, identity: Identity, audio: URL) throws {
+    func save(_ result: SilenceAnalysisService.Result, identity: Identity, audio: URL, duration: Double) throws {
         guard validFilename(identity.filename), identity.filename == audio.lastPathComponent else {
             throw CacheFailure.invalidIdentity
         }
         guard try self.identity(for: audio) == identity else { return }
         let record = Record(formatVersion: Self.formatVersion, algorithmVersion: Self.algorithmVersion,
                             identity: identity, sampleRate: result.sampleRate, frameCount: result.frameCount,
+                            assetDuration: duration,
                             pauses: result.pauses.map { Interval(start: $0.lowerBound, end: $0.upperBound) })
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary

@@ -17,37 +17,38 @@ final class SilenceCacheTests: XCTestCase {
         let identity = try await cache.identity(for: audio)
         for ranges in [[1.0..<2.0, 3.0..<4.0], []] {
             let result = SilenceAnalysisService.Result(pauses: ranges, sampleRate: 1_000, frameCount: 5_000)
-            try await cache.save(result, identity: identity, audio: audio)
+            try await cache.save(result, identity: identity, audio: audio, duration: 5)
             let loaded = try await cache.load(identity: identity, audio: audio, duration: 5)
             XCTAssertEqual(loaded, ranges)
         }
 
-        func testWarmCacheDoesNotDecodeAudio() async throws {
-            let (root, audio, cache) = try fixture()
-            defer { try? FileManager.default.removeItem(at: root) }
-            let identity = try await cache.identity(for: audio)
-            let result = SilenceAnalysisService.Result(pauses: [1..<2], sampleRate: 1_000, frameCount: 5_000)
-            try await cache.save(result, identity: identity, audio: audio)
-            // The fixture is not audio: attempting a decode would fail.
-            let pauses = try await SilenceAnalysisService.cachedAnalysis(audio, duration: 5, cache: cache)
-            XCTAssertEqual(pauses, result.pauses)
-        }
-
-        func testConcurrentCacheReadsAgree() async throws {
-            let (root, audio, cache) = try fixture()
-            defer { try? FileManager.default.removeItem(at: root) }
-            let identity = try await cache.identity(for: audio)
-            let result = SilenceAnalysisService.Result(pauses: [1..<2], sampleRate: 1_000, frameCount: 5_000)
-            try await cache.save(result, identity: identity, audio: audio)
-            async let first = cache.load(identity: identity, audio: audio, duration: 5)
-            async let second = cache.load(identity: identity, audio: audio, duration: 5)
-            let values = try await (first, second)
-            XCTAssertEqual(values.0, result.pauses)
-            XCTAssertEqual(values.1, result.pauses)
-        }
         await cache.remove(audio: audio)
         let removed = try await cache.load(identity: identity, audio: audio, duration: 5)
         XCTAssertNil(removed)
+    }
+
+    func testWarmCacheDoesNotDecodeAudio() async throws {
+        let (root, audio, cache) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try await cache.identity(for: audio)
+        let result = SilenceAnalysisService.Result(pauses: [1..<2], sampleRate: 1_000, frameCount: 5_000)
+        try await cache.save(result, identity: identity, audio: audio, duration: 5)
+        // The fixture is not audio: attempting a decode would fail.
+        let pauses = try await SilenceAnalysisService.cachedAnalysis(audio, duration: 5, cache: cache)
+        XCTAssertEqual(pauses, result.pauses)
+    }
+
+    func testConcurrentCacheReadsAgree() async throws {
+        let (root, audio, cache) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try await cache.identity(for: audio)
+        let result = SilenceAnalysisService.Result(pauses: [1..<2], sampleRate: 1_000, frameCount: 5_000)
+        try await cache.save(result, identity: identity, audio: audio, duration: 5)
+        async let first = cache.load(identity: identity, audio: audio, duration: 5)
+        async let second = cache.load(identity: identity, audio: audio, duration: 5)
+        let values = try await (first, second)
+        XCTAssertEqual(values.0, result.pauses)
+        XCTAssertEqual(values.1, result.pauses)
     }
 
     func testChangedOrMissingDownloadCannotReuseRecord() async throws {
@@ -55,7 +56,7 @@ final class SilenceCacheTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let identity = try await cache.identity(for: audio)
         let result = SilenceAnalysisService.Result(pauses: [1..<2], sampleRate: 1_000, frameCount: 5_000)
-        try await cache.save(result, identity: identity, audio: audio)
+        try await cache.save(result, identity: identity, audio: audio, duration: 5)
         try Data(repeating: 2, count: 2048).write(to: audio)
         let changed = try await cache.identity(for: audio)
         XCTAssertNotEqual(identity, changed)
@@ -63,7 +64,7 @@ final class SilenceCacheTests: XCTestCase {
         XCTAssertNil(loaded)
         try FileManager.default.removeItem(at: audio)
         do {
-            try await cache.save(result, identity: identity, audio: audio)
+            try await cache.save(result, identity: identity, audio: audio, duration: 5)
             XCTFail("Missing audio must not recreate its cache")
         } catch { }
     }
@@ -73,11 +74,11 @@ final class SilenceCacheTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let identity = try await cache.identity(for: audio)
         let result = SilenceAnalysisService.Result(pauses: [1..<2], sampleRate: 1_000, frameCount: 5_000)
-        try await cache.save(result, identity: identity, audio: audio)
+        try await cache.save(result, identity: identity, audio: audio, duration: 5)
         try FileManager.default.removeItem(at: audio)
         await cache.remove(audio: audio)
         do {
-            try await cache.save(result, identity: identity, audio: audio)
+            try await cache.save(result, identity: identity, audio: audio, duration: 5)
             XCTFail("A deleted download must not be cached")
         } catch { }
         let record = root.appendingPathComponent("cache").appendingPathComponent(audio.lastPathComponent + ".plist")
@@ -89,7 +90,7 @@ final class SilenceCacheTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let identity = try await cache.identity(for: audio)
         let result = SilenceAnalysisService.Result(pauses: [], sampleRate: 1_000, frameCount: 5_000)
-        try await cache.save(result, identity: identity, audio: audio)
+        try await cache.save(result, identity: identity, audio: audio, duration: 5)
         let orphan = UUID().uuidString + ".caf"
         let orphanRecord = root.appendingPathComponent("cache").appendingPathComponent(orphan + ".plist")
         try Data("orphan".utf8).write(to: orphanRecord)
@@ -118,7 +119,7 @@ final class SilenceCacheTests: XCTestCase {
             let record = SilenceCache.Record(formatVersion: SilenceCache.formatVersion,
                                              algorithmVersion: SilenceCache.algorithmVersion,
                                              identity: identity, sampleRate: 1_000,
-                                             frameCount: 5_000, pauses: intervals)
+                                             frameCount: 5_000, assetDuration: 5, pauses: intervals)
             try encoder.encode(record).write(to: recordURL)
             let loaded = try await cache.load(identity: identity, audio: audio, duration: 5)
             XCTAssertNil(loaded)
@@ -132,9 +133,10 @@ final class SilenceCacheTests: XCTestCase {
         let directory = root.appendingPathComponent("cache")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let recordURL = directory.appendingPathComponent(audio.lastPathComponent + ".plist")
-        for (format, algorithm, duration) in [(0, 1, 5.0), (1, 0, 5.0), (1, 1, 6.0)] {
+        for (format, algorithm, duration) in [(0, 1, 5.0), (1, 0, 5.0), (1, 1, 5.05), (1, 1, 6.0)] {
             let record = SilenceCache.Record(formatVersion: format, algorithmVersion: algorithm,
-                                             identity: identity, sampleRate: 1_000, frameCount: 5_000, pauses: [])
+                                             identity: identity, sampleRate: 1_000, frameCount: 5_000,
+                                             assetDuration: 5, pauses: [])
             try PropertyListEncoder().encode(record).write(to: recordURL)
             let loaded = try await cache.load(identity: identity, audio: audio, duration: duration)
             XCTAssertNil(loaded)
