@@ -346,7 +346,8 @@ The silence cache is disposable and tied to the downloaded file and its metadata
 not the episode identity. Validate cold and warm playback, changed downloads,
 seeks, chapter skips, cancellation and recovery on a physical device. A valid warm
 cache should avoid decoding; no performance or battery improvement has yet been
-measured.
+measured. Tracks with non-zero start offsets still fall back to original audio;
+encoder priming and alignment across compressed formats require further validation.
 
 Run the app's unit/service and UI tests on an installed iPhone simulator:
 
