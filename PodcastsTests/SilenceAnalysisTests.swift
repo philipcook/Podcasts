@@ -116,6 +116,23 @@ final class SilenceAnalysisTests: XCTestCase {
         XCTAssertTrue(musicPauses.isEmpty)
     }
 
+    func testCacheFailureDoesNotPreventAnalysis() async throws {
+        let rate = 8_000.0
+        let audioURL = try audio(frames: 16_000) { frame, _ in
+            frame < 8_000 ? self.speech(frame, rate: rate) : 0
+        }
+        let blocked = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data([0]).write(to: blocked)
+        defer {
+            try? FileManager.default.removeItem(at: audioURL)
+            try? FileManager.default.removeItem(at: blocked)
+        }
+        let cache = SilenceCache(directory: blocked)
+        let pauses = try await SilenceAnalysisService.cachedAnalysis(audioURL, duration: 2, cache: cache)
+        XCTAssertEqual(pauses.count, 1)
+        XCTAssertEqual(try XCTUnwrap(pauses.first).lowerBound, 1, accuracy: 0.001)
+    }
+
     func testQuietSpeechAndTransientRemainOutsidePauses() async throws {
         let rate = 8_000.0
         let url = try audio(frames: 40_000) { frame, _ in
