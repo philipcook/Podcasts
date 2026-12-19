@@ -107,7 +107,7 @@ actor SilenceCache {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            AppLog.playback.notice("Silence cache rejected invalid or unreadable record")
+            AppLog.playback.notice("Silence cache rejected record code=\((error as NSError).code, privacy: .public)")
             do { try FileManager.default.removeItem(at: url) }
             catch { AppLog.playback.notice("Silence cache removal failed code=\((error as NSError).code, privacy: .public)") }
             return nil
@@ -119,6 +119,17 @@ actor SilenceCache {
             throw CacheFailure.invalidIdentity
         }
         guard try self.identity(for: audio) == identity else { return }
+        guard result.pauses.count <= Self.maximumRanges, result.sampleRate.isFinite, result.sampleRate > 0,
+              result.frameCount > 0, duration.isFinite, duration > 0, result.duration.isFinite,
+              abs(result.duration - duration) < 0.1 else { throw CacheFailure.invalidRecord }
+        var previous = 0.0
+        for pause in result.pauses {
+            guard pause.lowerBound.isFinite, pause.upperBound.isFinite, pause.lowerBound >= previous,
+                  pause.upperBound > pause.lowerBound, pause.upperBound <= min(duration, result.duration) else {
+                throw CacheFailure.invalidRecord
+            }
+            previous = pause.upperBound
+        }
         let record = Record(formatVersion: Self.formatVersion, algorithmVersion: Self.algorithmVersion,
                             identity: identity, sampleRate: result.sampleRate, frameCount: result.frameCount,
                             assetDuration: duration,
@@ -126,9 +137,7 @@ actor SilenceCache {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         let data = try encoder.encode(record)
-        guard data.count <= Self.maximumBytes, result.pauses.count <= Self.maximumRanges else {
-            throw CacheFailure.invalidRecord
-        }
+        guard data.count <= Self.maximumBytes else { throw CacheFailure.invalidRecord }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var excludedDirectory = directory
         var values = URLResourceValues()

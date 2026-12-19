@@ -138,7 +138,14 @@ enum SilenceAnalysisService {
         guard duration.isFinite, duration > 0 else { throw Failure.durationMismatch }
         let file: AVAudioFile
         do { file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false) }
-        catch { throw Failure.unsupportedAudio }
+        catch {
+            try Task.checkCancellation()
+            let failure = error as NSError
+            if failure.domain == NSCocoaErrorDomain || failure.domain == NSPOSIXErrorDomain {
+                throw Failure.decoding
+            }
+            throw Failure.unsupportedAudio
+        }
         let format = file.processingFormat
         let windowFrames = (format.sampleRate * 0.02).rounded()
         let fileLength = file.length
@@ -172,7 +179,10 @@ enum SilenceAnalysisService {
         while file.framePosition < fileLength {
             try Task.checkCancellation()
             do { try file.read(into: buffer, frameCount: buffer.frameCapacity) }
-            catch { throw Failure.decoding }
+            catch {
+                try Task.checkCancellation()
+                throw Failure.decoding
+            }
             guard buffer.frameLength > 0 else { throw Failure.decoding }
             var offset = 0
             while offset < Int(buffer.frameLength) {

@@ -99,6 +99,19 @@ final class SilenceCacheTests: XCTestCase {
         } catch { }
     }
 
+    func testInvalidAnalysisIsNotSaved() async throws {
+        let (root, audio, cache) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try await cache.identity(for: audio)
+        let result = SilenceAnalysisService.Result(pauses: [1..<3, 2..<4], sampleRate: 1_000, frameCount: 5_000)
+        do {
+            try await cache.save(result, identity: identity, audio: audio, duration: 5)
+            XCTFail("Overlapping pauses must not be written")
+        } catch { }
+        let loaded = try await cache.load(identity: identity, audio: audio, duration: 5)
+        XCTAssertNil(loaded)
+    }
+
     func testChangedOrMissingDownloadCannotReuseRecord() async throws {
         let (root, audio, cache) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }

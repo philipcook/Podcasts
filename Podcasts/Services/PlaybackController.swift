@@ -282,6 +282,7 @@ struct PlaybackInterruption {
                 guard let self, self.originalAsset === asset else { return }
                 self.pauses = ranges
                 let latest = SilenceLevel.effective(for: episode.podcastID, in: store.defaults)
+                AppLog.playback.notice("Building silence timeline level=\(latest.rawValue, privacy: .public) speed=\(self.effectiveSpeed, privacy: .public)")
                 let change = await SilenceAnalysisService.changedTimeline(pauses: ranges, level: latest,
                                                                           speed: self.effectiveSpeed, current: self.timeline)
                 try Task.checkCancellation()
