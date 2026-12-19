@@ -54,6 +54,13 @@ struct SilenceDetector {
 }
 
 enum SilenceAnalysisService {
+    struct Result: Sendable {
+        let pauses: [Range<Double>]
+        let sampleRate: Double
+        let frameCount: Int64
+        var duration: Double { Double(frameCount) / sampleRate }
+    }
+
     enum Failure: String, Error {
         case unsupportedAudio, invalidFormat, decoding, invalidMeasurements, durationMismatch
         case trackLayout, trackTimeRange, compositionValidation, playbackItem, seek, stall
@@ -61,6 +68,10 @@ enum SilenceAnalysisService {
 
     // Decoding stays on the generic executor. Retain only window measurements.
     @concurrent static func analyse(_ url: URL, duration: Double) async throws -> [Range<Double>] {
+        try await analyseResult(url, duration: duration).pauses
+    }
+
+    @concurrent static func analyseResult(_ url: URL, duration: Double) async throws -> Result {
         try Task.checkCancellation()
         let started = ContinuousClock.now
         AppLog.playback.notice("Silence analysis started duration=\(duration, privacy: .public)s")
@@ -146,7 +157,7 @@ enum SilenceAnalysisService {
         }
         let elapsed = started.duration(to: .now)
         AppLog.playback.notice("Silence analysis completed duration=\(measured, privacy: .public)s windows=\(detector.windowCount, privacy: .public) pauses=\(pauses.count, privacy: .public) elapsed=\(String(describing: elapsed), privacy: .public)")
-        return pauses
+        return Result(pauses: pauses, sampleRate: format.sampleRate, frameCount: processed)
     }
 
     @concurrent static func changedTimeline(pauses: [Range<Double>], level: SilenceLevel,

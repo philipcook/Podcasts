@@ -1,0 +1,88 @@
+import Foundation
+import XCTest
+@testable import Podcasts
+
+final class SilenceCacheTests: XCTestCase {
+    private func fixture() throws -> (URL, URL, SilenceCache) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let audio = root.appendingPathComponent(UUID().uuidString + ".caf")
+        try Data(repeating: 1, count: 1024).write(to: audio)
+        return (root, audio, SilenceCache(directory: root.appendingPathComponent("cache")))
+    }
+
+    func testRoundTripIncludingEmptyPausesAndRemoval() async throws {
+        let (root, audio, cache) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try await cache.identity(for: audio)
+        for ranges in [[1.0..<2.0, 3.0..<4.0], []] {
+            let result = SilenceAnalysisService.Result(pauses: ranges, sampleRate: 1_000, frameCount: 5_000)
+            try await cache.save(result, identity: identity, audio: audio)
+            let loaded = try await cache.load(identity: identity, audio: audio, duration: 5)
+            XCTAssertEqual(loaded, ranges)
+        }
+        await cache.remove(audio: audio)
+        let removed = try await cache.load(identity: identity, audio: audio, duration: 5)
+        XCTAssertNil(removed)
+    }
+
+    func testChangedOrMissingDownloadCannotReuseRecord() async throws {
+        let (root, audio, cache) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try await cache.identity(for: audio)
+        let result = SilenceAnalysisService.Result(pauses: [1..<2], sampleRate: 1_000, frameCount: 5_000)
+        try await cache.save(result, identity: identity, audio: audio)
+        try Data(repeating: 2, count: 2048).write(to: audio)
+        let changed = try await cache.identity(for: audio)
+        XCTAssertNotEqual(identity, changed)
+        let loaded = try await cache.load(identity: changed, audio: audio, duration: 5)
+        XCTAssertNil(loaded)
+        try FileManager.default.removeItem(at: audio)
+        do {
+            try await cache.save(result, identity: identity, audio: audio)
+            XCTFail("Missing audio must not recreate its cache")
+        } catch { }
+    }
+
+    func testCorruptAndInvalidRecordsAreRejected() async throws {
+        let (root, audio, cache) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try await cache.identity(for: audio)
+        let directory = root.appendingPathComponent("cache")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let recordURL = directory.appendingPathComponent(audio.lastPathComponent + ".plist")
+        try Data("truncated".utf8).write(to: recordURL)
+        let corrupt = try await cache.load(identity: identity, audio: audio, duration: 5)
+        XCTAssertNil(corrupt)
+        let encoder = PropertyListEncoder()
+        for intervals in [
+            [SilenceCache.Interval(start: -1, end: 1)],
+            [SilenceCache.Interval(start: 2, end: 3), .init(start: 1, end: 4)],
+            [SilenceCache.Interval(start: 1, end: 6)]
+        ] {
+            let record = SilenceCache.Record(formatVersion: SilenceCache.formatVersion,
+                                             algorithmVersion: SilenceCache.algorithmVersion,
+                                             identity: identity, sampleRate: 1_000,
+                                             frameCount: 5_000, pauses: intervals)
+            try encoder.encode(record).write(to: recordURL)
+            let loaded = try await cache.load(identity: identity, audio: audio, duration: 5)
+            XCTAssertNil(loaded)
+        }
+    }
+
+    func testVersionAndDurationMismatchAreRejected() async throws {
+        let (root, audio, cache) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try await cache.identity(for: audio)
+        let directory = root.appendingPathComponent("cache")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let recordURL = directory.appendingPathComponent(audio.lastPathComponent + ".plist")
+        for (format, algorithm, duration) in [(0, 1, 5.0), (1, 0, 5.0), (1, 1, 6.0)] {
+            let record = SilenceCache.Record(formatVersion: format, algorithmVersion: algorithm,
+                                             identity: identity, sampleRate: 1_000, frameCount: 5_000, pauses: [])
+            try PropertyListEncoder().encode(record).write(to: recordURL)
+            let loaded = try await cache.load(identity: identity, audio: audio, duration: duration)
+            XCTAssertNil(loaded)
+        }
+    }
+}
