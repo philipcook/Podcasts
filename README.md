@@ -334,6 +334,20 @@ Simulator from Xcode's Device Hub.
 
 ## Validation
 
+### Trim Silence evaluation
+
+The existing global-threshold detector remains in use. No adaptive detector or
+audio-switching optimisation has been adopted: representative, identically
+downloaded recordings and physical-device comparisons are still needed to
+establish speech safety, naturalness, interruption duration and energy impact.
+Synthetic fixtures do not establish protection of real speech.
+
+The silence cache is disposable and tied to the downloaded file and its metadata,
+not the episode identity. Validate cold and warm playback, changed downloads,
+seeks, chapter skips, cancellation and recovery on a physical device. A valid warm
+cache should avoid decoding; no performance or battery improvement has yet been
+measured.
+
 Run the app's unit/service and UI tests on an installed iPhone simulator:
 
 ```sh
