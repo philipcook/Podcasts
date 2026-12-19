@@ -31,6 +31,7 @@ actor SilenceCache {
     }
 
     private let directory: URL
+    private var didPrune = false
 
     init(directory: URL) { self.directory = directory }
 
@@ -142,5 +143,30 @@ actor SilenceCache {
         do { try FileManager.default.removeItem(at: url) }
         catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile { }
         catch { AppLog.playback.notice("Silence cache removal failed code=\((error as NSError).code, privacy: .public)") }
+    }
+
+    func pruneMissingAudio(in audioDirectory: URL) {
+        guard !didPrune else { return }
+        didPrune = true
+        let files: [URL]
+        do {
+            files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            return
+        } catch {
+            AppLog.playback.notice("Silence cache cleanup failed code=\((error as NSError).code, privacy: .public)")
+            return
+        }
+        for file in files where file.pathExtension == "plist" {
+            let filename = file.deletingPathExtension().lastPathComponent
+            guard validFilename(filename) else { continue }
+            let audio = audioDirectory.appendingPathComponent(filename)
+            do { _ = try FileManager.default.attributesOfItem(atPath: audio.path) }
+            catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+                remove(audio: audio)
+            } catch {
+                AppLog.playback.notice("Silence cache audio check failed code=\((error as NSError).code, privacy: .public)")
+            }
+        }
     }
 }

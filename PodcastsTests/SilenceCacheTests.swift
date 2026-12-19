@@ -84,6 +84,21 @@ final class SilenceCacheTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: record.path))
     }
 
+    func testOrphanCleanupPreservesExistingDownloads() async throws {
+        let (root, audio, cache) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try await cache.identity(for: audio)
+        let result = SilenceAnalysisService.Result(pauses: [], sampleRate: 1_000, frameCount: 5_000)
+        try await cache.save(result, identity: identity, audio: audio)
+        let orphan = UUID().uuidString + ".caf"
+        let orphanRecord = root.appendingPathComponent("cache").appendingPathComponent(orphan + ".plist")
+        try Data("orphan".utf8).write(to: orphanRecord)
+        await cache.pruneMissingAudio(in: root)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphanRecord.path))
+        let retained = try await cache.load(identity: identity, audio: audio, duration: 5)
+        XCTAssertEqual(retained, [])
+    }
+
     func testCorruptAndInvalidRecordsAreRejected() async throws {
         let (root, audio, cache) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }

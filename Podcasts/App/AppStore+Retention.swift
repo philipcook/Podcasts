@@ -51,6 +51,7 @@ extension AppStore {
     }
     func maintainLibrary() {
         guard maintenanceTask == nil else { return }
+        Task(priority: .utility) { await SilenceCache.shared.pruneMissingAudio(in: DownloadManager.directory) }
         maintenanceTask = Task(priority: .utility) {
             defer { maintenanceTask = nil }
             removeOrphanedEpisodes()
