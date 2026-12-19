@@ -351,10 +351,12 @@ encoder priming and alignment across compressed formats require further validati
 
 Run the app's unit/service and UI tests on an installed iPhone simulator:
 
+Use `xcrun simctl list devices available` and replace `<SIMULATOR_ID>` with the iPhone Air UDID.
+
 ```sh
 xcodebuild -project Podcasts.xcodeproj -scheme Podcasts \
-  -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
-  -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+  -destination 'platform=iOS Simulator,id=<SIMULATOR_ID>' \
+  -derivedDataPath build/DerivedData -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
 ```
 
 Tests use local feed fixtures, isolated SwiftData stores, and deterministic analysis policies.
