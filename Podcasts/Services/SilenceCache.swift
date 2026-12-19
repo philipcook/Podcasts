@@ -56,7 +56,9 @@ actor SilenceCache {
         return Identity(filename: name, size: size, fileNumber: number, modified: modified, created: created)
     }
 
-    enum CacheFailure: Error { case invalidIdentity, invalidRecord }
+    enum CacheFailure: String, Error {
+        case invalidIdentity, invalidRecord, versionMismatch, identityMismatch, durationMismatch, invalidRanges
+    }
 
     private func recordURL(_ identity: Identity) -> URL {
         directory.appendingPathComponent(identity.filename + ".plist")
@@ -64,7 +66,7 @@ actor SilenceCache {
 
     static func validatedRanges(_ intervals: [Interval], duration: Double, measured: Double) throws -> [Range<Double>] {
         guard duration.isFinite, duration > 0, measured.isFinite, measured > 0,
-              intervals.count <= maximumRanges else { throw CacheFailure.invalidRecord }
+              intervals.count <= maximumRanges else { throw CacheFailure.invalidRanges }
         var previous = 0.0
         var pauses: [Range<Double>] = []
         pauses.reserveCapacity(intervals.count)
@@ -72,7 +74,7 @@ actor SilenceCache {
             if index.isMultiple(of: 1024) { try Task.checkCancellation() }
             guard interval.start.isFinite, interval.end.isFinite, interval.start >= previous,
                   interval.end > interval.start, interval.end <= min(duration, measured) else {
-                throw CacheFailure.invalidRecord
+                throw CacheFailure.invalidRanges
             }
             pauses.append(interval.start..<interval.end)
             previous = interval.end
@@ -101,13 +103,16 @@ actor SilenceCache {
             guard data.count <= Self.maximumBytes else { throw CacheFailure.invalidRecord }
             let record = try PropertyListDecoder().decode(Record.self, from: data)
             try Task.checkCancellation()
-            guard record.formatVersion == Self.formatVersion, record.algorithmVersion == Self.algorithmVersion,
-                  record.identity == identity, record.sampleRate.isFinite, record.sampleRate > 0,
-                  record.frameCount > 0, duration.isFinite, duration > 0,
-                  record.assetDuration == duration,
-                  record.pauses.count <= Self.maximumRanges else { throw CacheFailure.invalidRecord }
+            guard record.formatVersion == Self.formatVersion, record.algorithmVersion == Self.algorithmVersion else {
+                throw CacheFailure.versionMismatch
+            }
+            guard record.identity == identity else { throw CacheFailure.identityMismatch }
+            guard record.sampleRate.isFinite, record.sampleRate > 0, record.frameCount > 0,
+                  duration.isFinite, duration > 0, record.assetDuration == duration else {
+                throw CacheFailure.durationMismatch
+            }
             let measured = Double(record.frameCount) / record.sampleRate
-            guard measured.isFinite, abs(measured - duration) < 0.1 else { throw CacheFailure.invalidRecord }
+            guard measured.isFinite, abs(measured - duration) < 0.1 else { throw CacheFailure.durationMismatch }
             let pauses = try Self.validatedRanges(record.pauses, duration: duration, measured: measured)
             guard try self.identity(for: audio) == identity else { return nil }
             AppLog.playback.notice("Silence cache hit pauses=\(pauses.count, privacy: .public)")
@@ -115,7 +120,8 @@ actor SilenceCache {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            AppLog.playback.notice("Silence cache rejected record code=\((error as NSError).code, privacy: .public)")
+            let reason = (error as? CacheFailure)?.rawValue ?? "readOrDecode"
+            AppLog.playback.notice("Silence cache rejected record reason=\(reason, privacy: .public) code=\((error as NSError).code, privacy: .public)")
             do { try FileManager.default.removeItem(at: url) }
             catch { AppLog.playback.notice("Silence cache removal failed code=\((error as NSError).code, privacy: .public)") }
             return nil
