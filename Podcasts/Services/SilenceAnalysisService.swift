@@ -70,6 +70,15 @@ enum SilenceAnalysisService {
         case trackLayout, trackTimeRange, compositionValidation, playbackItem, seek, stall, sourceChanged
     }
 
+    static func validateTrackRange(_ range: CMTimeRange, duration: Double) throws {
+        guard duration.isFinite, duration > 0, range.isValid, !range.isEmpty,
+              range.start == .zero, range.duration.isNumeric,
+              range.duration.seconds.isFinite, range.duration.seconds > 0,
+              abs(range.duration.seconds - duration) < 0.05 else {
+            throw Failure.trackTimeRange
+        }
+    }
+
     @concurrent static func cachedAnalysis(_ url: URL, duration: Double,
                                            cache: SilenceCache = .shared) async throws -> [Range<Double>] {
         let identity: SilenceCache.Identity?
@@ -220,12 +229,14 @@ enum SilenceAnalysisService {
     }
 
     @concurrent static func composition(url: URL, timeline: SilenceTimeline, duration: Double) async throws -> AVComposition {
+        try Task.checkCancellation()
         let started = ContinuousClock.now
         let source = AVURLAsset(url: url)
         let tracks: [AVAssetTrack]
         do { tracks = try await source.loadTracks(withMediaType: .audio) }
         catch is CancellationError { throw CancellationError() }
         catch { throw Failure.trackLayout }
+        try Task.checkCancellation()
         let result = AVMutableComposition()
         guard tracks.count == 1, let track = tracks.first,
               let output = result.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
@@ -234,10 +245,8 @@ enum SilenceAnalysisService {
         do { range = try await track.load(.timeRange) }
         catch is CancellationError { throw CancellationError() }
         catch { throw Failure.trackTimeRange }
-        guard duration.isFinite, duration > 0, range.start == .zero,
-              range.duration.seconds.isFinite, abs(range.duration.seconds - duration) < 0.05 else {
-            throw Failure.trackTimeRange
-        }
+        try Task.checkCancellation()
+        try validateTrackRange(range, duration: duration)
         var segments = [AVCompositionTrackSegment]()
         var cursor = CMTime.zero, target = CMTime.zero
         func append(until end: CMTime) throws {
@@ -253,6 +262,7 @@ enum SilenceAnalysisService {
             cursor = CMTime(value: cut.end, timescale: SilenceTimeline.timescale)
         }
         try append(until: range.end)
+        try Task.checkCancellation()
         do { try output.validateSegments(segments) }
         catch { throw Failure.compositionValidation }
         output.segments = segments
