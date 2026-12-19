@@ -178,12 +178,13 @@ enum SilenceAnalysisService {
 
         while file.framePosition < fileLength {
             try Task.checkCancellation()
+            let previousPosition = file.framePosition
             do { try file.read(into: buffer, frameCount: buffer.frameCapacity) }
             catch {
                 try Task.checkCancellation()
                 throw Failure.decoding
             }
-            guard buffer.frameLength > 0 else { throw Failure.decoding }
+            guard buffer.frameLength > 0, file.framePosition > previousPosition else { throw Failure.decoding }
             var offset = 0
             while offset < Int(buffer.frameLength) {
                 let count = min(Int(frames) - windowLength, Int(buffer.frameLength) - offset)
