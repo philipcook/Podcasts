@@ -111,6 +111,7 @@ extension AppStore {
                 try FileManager.default.removeItem(at: url)
                 episode.localFilename = nil
                 try? FileManager.default.removeItem(at: url.appendingPathExtension("speech"))
+                Task(priority: .utility) { await SilenceCache.shared.remove(audio: url) }
             }
             catch {
                 // Retain the path so a failed deletion is visible and can be retried.

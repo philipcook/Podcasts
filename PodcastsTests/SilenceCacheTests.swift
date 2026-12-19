@@ -68,6 +68,22 @@ final class SilenceCacheTests: XCTestCase {
         } catch { }
     }
 
+    func testDeletionPreventsLateAnalysisFromRecreatingCache() async throws {
+        let (root, audio, cache) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try await cache.identity(for: audio)
+        let result = SilenceAnalysisService.Result(pauses: [1..<2], sampleRate: 1_000, frameCount: 5_000)
+        try await cache.save(result, identity: identity, audio: audio)
+        try FileManager.default.removeItem(at: audio)
+        await cache.remove(audio: audio)
+        do {
+            try await cache.save(result, identity: identity, audio: audio)
+            XCTFail("A deleted download must not be cached")
+        } catch { }
+        let record = root.appendingPathComponent("cache").appendingPathComponent(audio.lastPathComponent + ".plist")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: record.path))
+    }
+
     func testCorruptAndInvalidRecordsAreRejected() async throws {
         let (root, audio, cache) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }

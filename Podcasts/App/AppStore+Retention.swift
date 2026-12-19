@@ -144,6 +144,7 @@ extension AppStore {
                 episode.downloadState = "Download missing"
                 episode.pendingGeneration = false
                 episode.analysisError = "Downloaded audio is missing. Download it again to run analysis."
+                Task(priority: .utility) { await SilenceCache.shared.remove(audio: url) }
             }
             if (offset + 1).isMultiple(of: 100) {
                 if context.hasChanges { persist() }

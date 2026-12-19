@@ -117,6 +117,7 @@ extension AppStore {
                     do { try FileManager.default.removeItem(at: file) }
                     catch let error as CocoaError where error.code == .fileNoSuchFile { continue }
                 }
+                Task(priority: .utility) { await SilenceCache.shared.remove(audio: url) }
             } catch { failed.append(name); report(error) }
         }
         defaults.set(failed, forKey: key)
