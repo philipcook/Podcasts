@@ -51,6 +51,54 @@ final class SilenceCacheTests: XCTestCase {
         XCTAssertEqual(values.1, result.pauses)
     }
 
+    func testRedownloadDoesNotInheritAnEarlierRecord() async throws {
+        let (root, audio, cache) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try await cache.identity(for: audio)
+        let result = SilenceAnalysisService.Result(pauses: [1..<2], sampleRate: 1_000, frameCount: 5_000)
+        try await cache.save(result, identity: identity, audio: audio, duration: 5)
+        let replacement = root.appendingPathComponent(UUID().uuidString + ".caf")
+        try Data(repeating: 1, count: 1024).write(to: replacement)
+        let replacementIdentity = try await cache.identity(for: replacement)
+        let ranges = try await cache.load(identity: replacementIdentity, audio: replacement, duration: 5)
+        XCTAssertNil(ranges)
+    }
+
+    func testCancellationBeforeAndAfterLookup() async throws {
+        let (root, audio, cache) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try await cache.identity(for: audio)
+        let result = SilenceAnalysisService.Result(pauses: [], sampleRate: 1_000, frameCount: 5_000)
+        try await cache.save(result, identity: identity, audio: audio, duration: 5)
+        for cancelAfterLookup in [false, true] {
+            let task = Task {
+                if cancelAfterLookup {
+                    _ = try await cache.load(identity: identity, audio: audio, duration: 5)
+                }
+                withUnsafeCurrentTask { $0?.cancel() }
+                return try await SilenceAnalysisService.cachedAnalysis(audio, duration: 5, cache: cache)
+            }
+            do {
+                _ = try await task.value
+                XCTFail("Cancelled preparation must not return cached analysis")
+            } catch is CancellationError { }
+        }
+    }
+
+    func testFailedCacheWriteIsReported() async throws {
+        let (root, audio, _) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let blocked = root.appendingPathComponent("blocked")
+        try Data([1]).write(to: blocked)
+        let cache = SilenceCache(directory: blocked)
+        let identity = try await cache.identity(for: audio)
+        let result = SilenceAnalysisService.Result(pauses: [], sampleRate: 1_000, frameCount: 5_000)
+        do {
+            try await cache.save(result, identity: identity, audio: audio, duration: 5)
+            XCTFail("A cache directory that is a file must fail")
+        } catch { }
+    }
+
     func testChangedOrMissingDownloadCannotReuseRecord() async throws {
         let (root, audio, cache) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }

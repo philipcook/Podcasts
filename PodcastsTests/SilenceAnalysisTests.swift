@@ -163,34 +163,35 @@ final class SilenceAnalysisTests: XCTestCase {
                 XCTAssertEqual(failure, .durationMismatch)
             }
 
-            func testTrackRangesRequireDemonstrablyAlignedPlayableAudio() throws {
-                let aligned = CMTimeRange(start: .zero, duration: CMTime(seconds: 10, preferredTimescale: 600))
-                XCTAssertNoThrow(try SilenceAnalysisService.validateTrackRange(aligned, duration: 10))
-                XCTAssertNoThrow(try SilenceAnalysisService.validateTrackRange(aligned, duration: 9.99))
-                XCTAssertNoThrow(try SilenceAnalysisService.validateTrackRange(aligned, duration: 10.01))
-                XCTAssertThrowsError(try SilenceAnalysisService.validateTrackRange(aligned, duration: 11))
-                XCTAssertThrowsError(try SilenceAnalysisService.validateTrackRange(.invalid, duration: 10))
-                XCTAssertThrowsError(try SilenceAnalysisService.validateTrackRange(.zero, duration: 10))
-                let offset = CMTimeRange(start: CMTime(seconds: 1, preferredTimescale: 600), duration: aligned.duration)
-                XCTAssertThrowsError(try SilenceAnalysisService.validateTrackRange(offset, duration: 11))
-            }
-
-            func testCompositionRetainsValidAudioAtBothEnds() async throws {
-                let rate = 8_000.0
-                let url = try audio(frames: 32_000) { frame, _ in
-                    (8_000..<24_000).contains(frame) ? self.speech(frame, rate: rate) : 0
-                }
-                defer { try? FileManager.default.removeItem(at: url) }
-                let pauses = try await SilenceAnalysisService.analyse(url, duration: 4)
-                let timeline = SilenceTimeline(pauses: pauses, level: .max)
-                XCTAssertEqual(timeline.cuts.count, 2)
-                let composition = try await SilenceAnalysisService.composition(url: url, timeline: timeline, duration: 4)
-                let tracks = try await composition.loadTracks(withMediaType: .audio)
-                XCTAssertEqual(tracks.count, 1)
-                let duration = try await composition.load(.duration).seconds
-                XCTAssertGreaterThan(duration, 2)
-                XCTAssertLessThan(duration, 4)
-            }
         }
+    }
+
+    func testTrackRangesRequireDemonstrablyAlignedPlayableAudio() throws {
+        let aligned = CMTimeRange(start: .zero, duration: CMTime(seconds: 10, preferredTimescale: 600))
+        XCTAssertNoThrow(try SilenceAnalysisService.validateTrackRange(aligned, duration: 10))
+        XCTAssertNoThrow(try SilenceAnalysisService.validateTrackRange(aligned, duration: 9.99))
+        XCTAssertNoThrow(try SilenceAnalysisService.validateTrackRange(aligned, duration: 10.01))
+        XCTAssertThrowsError(try SilenceAnalysisService.validateTrackRange(aligned, duration: 11))
+        XCTAssertThrowsError(try SilenceAnalysisService.validateTrackRange(.invalid, duration: 10))
+        XCTAssertThrowsError(try SilenceAnalysisService.validateTrackRange(.zero, duration: 10))
+        let offset = CMTimeRange(start: CMTime(seconds: 1, preferredTimescale: 600), duration: aligned.duration)
+        XCTAssertThrowsError(try SilenceAnalysisService.validateTrackRange(offset, duration: 11))
+    }
+
+    func testCompositionRetainsValidAudioAtBothEnds() async throws {
+        let rate = 8_000.0
+        let url = try audio(frames: 32_000) { frame, _ in
+            (8_000..<24_000).contains(frame) ? self.speech(frame, rate: rate) : 0
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let pauses = try await SilenceAnalysisService.analyse(url, duration: 4)
+        let timeline = SilenceTimeline(pauses: pauses, level: .max)
+        XCTAssertEqual(timeline.cuts.count, 2)
+        let composition = try await SilenceAnalysisService.composition(url: url, timeline: timeline, duration: 4)
+        let tracks = try await composition.loadTracks(withMediaType: .audio)
+        XCTAssertEqual(tracks.count, 1)
+        let duration = try await composition.load(.duration).seconds
+        XCTAssertGreaterThan(duration, 2)
+        XCTAssertLessThan(duration, 4)
     }
 }
