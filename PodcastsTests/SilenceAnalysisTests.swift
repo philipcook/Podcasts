@@ -217,7 +217,8 @@ final class SilenceAnalysisTests: XCTestCase {
         let second = try XCTUnwrap(composition.addMutableTrack(withMediaType: .audio,
                                                                 preferredTrackID: kCMPersistentTrackID_Invalid))
         XCTAssertNoThrow(try SilenceAnalysisService.validateTrackLayout([first]))
-        for tracks: [AVAssetTrack] in [[], [first, second]] {
+        let invalidLayouts: [[AVAssetTrack]] = [[], [first, second]]
+        for tracks in invalidLayouts {
             XCTAssertThrowsError(try SilenceAnalysisService.validateTrackLayout(tracks)) { error in
                 XCTAssertEqual(error as? SilenceAnalysisService.Failure, .trackLayout)
             }
@@ -234,7 +235,7 @@ final class SilenceAnalysisTests: XCTestCase {
             buffer.frameLength = buffer.frameCapacity
             let channel = try XCTUnwrap(buffer.floatChannelData).pointee
             for frame in 0..<Int(buffer.frameLength) {
-                channel[frame] = Double(frame) < rate ? speech(frame, rate: rate) : 0
+                channel[frame] = Double(frame) < rate ? self.speech(frame, rate: rate) : 0
             }
             let settings: [String: Any] = [
                 AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate,
