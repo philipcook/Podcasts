@@ -54,8 +54,9 @@ struct SilenceDetector {
 }
 
 enum SilenceAnalysisService {
-    enum Failure: Error {
+    enum Failure: String, Error {
         case unsupportedAudio, invalidFormat, decoding, invalidMeasurements, durationMismatch
+        case trackLayout, trackTimeRange, compositionValidation, playbackItem, seek, stall
     }
 
     // Decoding stays on the generic executor. Retain only window measurements.
@@ -155,18 +156,28 @@ enum SilenceAnalysisService {
     }
 
     @concurrent static func composition(url: URL, timeline: SilenceTimeline, duration: Double) async throws -> AVComposition {
+        let started = ContinuousClock.now
         let source = AVURLAsset(url: url)
-        let tracks = try await source.loadTracks(withMediaType: .audio)
+        let tracks: [AVAssetTrack]
+        do { tracks = try await source.loadTracks(withMediaType: .audio) }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw Failure.trackLayout }
         let result = AVMutableComposition()
         guard tracks.count == 1, let track = tracks.first,
               let output = result.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-        else { throw Failure.unsupportedAudio }
-        let range = try await track.load(.timeRange)
-        guard range.start == .zero, abs(range.duration.seconds - duration) < 0.05 else { throw Failure.unsupportedAudio }
+        else { throw Failure.trackLayout }
+        let range: CMTimeRange
+        do { range = try await track.load(.timeRange) }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw Failure.trackTimeRange }
+        guard duration.isFinite, duration > 0, range.start == .zero,
+              range.duration.seconds.isFinite, abs(range.duration.seconds - duration) < 0.05 else {
+            throw Failure.trackTimeRange
+        }
         var segments = [AVCompositionTrackSegment]()
         var cursor = CMTime.zero, target = CMTime.zero
         func append(until end: CMTime) throws {
-            guard end > cursor else { throw Failure.unsupportedAudio }
+            guard end > cursor, end <= range.end else { throw Failure.trackTimeRange }
             let span = CMTimeRange(start: cursor, end: end)
             segments.append(AVCompositionTrackSegment(url: url, trackID: track.trackID, sourceTimeRange: span,
                                                        targetTimeRange: CMTimeRange(start: target, duration: span.duration)))
@@ -178,8 +189,11 @@ enum SilenceAnalysisService {
             cursor = CMTime(value: cut.end, timescale: SilenceTimeline.timescale)
         }
         try append(until: range.end)
-        try output.validateSegments(segments)
+        do { try output.validateSegments(segments) }
+        catch { throw Failure.compositionValidation }
         output.segments = segments
+        let removed = timeline.cuts.reduce(0.0) { $0 + SilenceTimeline.seconds($1.end - $1.start) }
+        AppLog.playback.notice("Silence composition prepared cuts=\(timeline.cuts.count, privacy: .public) removed=\(removed, privacy: .public)s elapsed=\(String(describing: started.duration(to: .now)), privacy: .public)")
         return result
     }
 }

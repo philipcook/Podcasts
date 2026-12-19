@@ -117,4 +117,17 @@ final class SilenceAnalysisTests: XCTestCase {
             XCTFail("Cancellation must not return analysis")
         } catch is CancellationError { }
     }
+
+    func testInvalidDurationIsReportedSeparately() async throws {
+        let url = try audio(frames: 8_000) { _, _ in 0 }
+        defer { try? FileManager.default.removeItem(at: url) }
+        for duration in [Double.nan, .infinity, 0, 10] {
+            do {
+                _ = try await SilenceAnalysisService.analyse(url, duration: duration)
+                XCTFail("Invalid or mismatched duration must fail")
+            } catch let failure as SilenceAnalysisService.Failure {
+                XCTAssertEqual(failure, .durationMismatch)
+            }
+        }
+    }
 }

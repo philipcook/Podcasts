@@ -227,7 +227,7 @@ struct PlaybackInterruption {
                 Task { @MainActor in
                     guard self?.player.currentItem === item else { return }
                     if let self, !self.timeline.cuts.isEmpty {
-                        self.restoreOriginal()
+                        self.restoreOriginal(reason: .playbackItem)
                         return
                     }
                     self?.failLoad(AppFailure.message(message))
@@ -269,12 +269,20 @@ struct PlaybackInterruption {
         }
         let duration = self.duration
         preparingSilence = true
-        AppLog.playback.notice("Preparing silence trimming: \(level.rawValue, privacy: .public)")
+        AppLog.playback.notice("Preparing silence trimming level=\(level.rawValue, privacy: .public) speed=\(self.effectiveSpeed, privacy: .public)")
         trimTask = Task(priority: .utility) { [weak self] in
             do {
                 let ranges: [Range<Double>]
                 if let cached = self?.pauses { ranges = cached }
-                else { ranges = try await SilenceAnalysisService.analyse(asset.url, duration: duration) }
+                else {
+                    do {
+                        ranges = try await SilenceAnalysisService.analyse(asset.url, duration: duration)
+                    } catch SilenceAnalysisService.Failure.decoding {
+                        try Task.checkCancellation()
+                        AppLog.playback.notice("Retrying silence analysis after decoding failure")
+                        ranges = try await SilenceAnalysisService.analyse(asset.url, duration: duration)
+                    }
+                }
                 try Task.checkCancellation()
                 guard let self, self.originalAsset === asset else { return }
                 self.pauses = ranges
@@ -295,19 +303,23 @@ struct PlaybackInterruption {
                 guard episode.localFilename == self.loadedMediaID, store.current?.id == episode.id,
                       !self.loadFailed else { return }
                 self.switchAudio(audio, to: next)
+            } catch is CancellationError {
+                AppLog.playback.notice("Silence preparation cancelled")
             } catch {
-                guard !Task.isCancelled else { return }
-                self?.restoreOriginal()
+                guard !Task.isCancelled, let self, self.originalAsset === asset,
+                      self.loadedID == episode.id, self.loadedMediaID == episode.localFilename else { return }
+                let reason = error as? SilenceAnalysisService.Failure ?? .decoding
+                self.restoreOriginal(reason: reason)
             }
         }
     }
 
-    private func restoreOriginal() {
+    private func restoreOriginal(reason: SilenceAnalysisService.Failure) {
         trimTask?.cancel()
         preparingSilence = false
         deferredAudio = nil
         silenceUnavailable = true
-        AppLog.playback.notice("Trim Silence unavailable, using original audio")
+        AppLog.playback.notice("Trim Silence unavailable reason=\(reason.rawValue, privacy: .public); using original audio")
         if let originalAsset, !timeline.cuts.isEmpty { switchAudio(originalAsset, to: SilenceTimeline(), recovering: true) }
     }
 
@@ -506,7 +518,7 @@ struct PlaybackInterruption {
             }
             player.playImmediately(atRate: Float(effectiveSpeed))
         case .restoreOriginal:
-            restoreOriginal()
+            restoreOriginal(reason: .stall)
         case .pause:
             seekGeneration += 1
             seekInProgress = false
@@ -589,7 +601,7 @@ struct PlaybackInterruption {
                 self.seekInProgress = false
                 AppLog.playback.notice("Seek completed=\(finished, privacy: .public) target=\(target, privacy: .public) clock=\(self.player.currentTime().seconds, privacy: .public)")
                 if !finished, !self.timeline.cuts.isEmpty {
-                    self.restoreOriginal()
+                    self.restoreOriginal(reason: .seek)
                     return
                 }
                 if let (asset, timeline) = self.deferredAudio {
