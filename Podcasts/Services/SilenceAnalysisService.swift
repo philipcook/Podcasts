@@ -60,6 +60,7 @@ enum SilenceAnalysisService {
 
     // Decoding stays on the generic executor. Retain only window measurements.
     @concurrent static func analyse(_ url: URL, duration: Double) async throws -> [Range<Double>] {
+        try Task.checkCancellation()
         let started = ContinuousClock.now
         AppLog.playback.notice("Silence analysis started duration=\(duration, privacy: .public)s")
         guard duration.isFinite, duration > 0 else { throw Failure.durationMismatch }

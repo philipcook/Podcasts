@@ -40,6 +40,30 @@ final class SilenceTests: XCTestCase {
 }
 
 extension SilenceTests {
+    @MainActor func testThousandsOfCutsRemainOrderedAndMonotonicAtEverySpeed() {
+        let pauses = (0..<3_000).map { index in
+            let start = Double(index) * 3 + 1
+            return start..<(start + 1)
+        }
+        for speed in PlaybackController.speeds {
+            let timeline = SilenceTimeline(pauses: pauses, level: .max, speed: speed)
+            XCTAssertEqual(timeline.cuts.count, pauses.count)
+            var previous: Int64 = -1
+            for cut in timeline.cuts {
+                XCTAssertGreaterThan(cut.start, previous)
+                XCTAssertGreaterThan(cut.end, cut.start)
+                XCTAssertEqual(timeline.playbackTime(SilenceTimeline.seconds(cut.start)).value, cut.join)
+                XCTAssertEqual(timeline.playbackTime(SilenceTimeline.seconds(cut.end)).value, cut.join)
+                XCTAssertEqual(timeline.original(SilenceTimeline.seconds(cut.join)), SilenceTimeline.seconds(cut.end))
+                previous = cut.end
+            }
+            for index in stride(from: 0, to: pauses.count, by: 37) {
+                let position = pauses[index].upperBound + 0.25
+                XCTAssertEqual(timeline.original(timeline.playback(position)), position, accuracy: 1.0 / 600)
+            }
+        }
+    }
+
     func testConvertedChapterDoesNotReenterAdvert() throws {
         let timeline = SilenceTimeline(pauses: [6.2..<8.4], level: .medium)
         let chapters = [

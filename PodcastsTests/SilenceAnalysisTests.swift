@@ -1,0 +1,120 @@
+import AVFoundation
+import XCTest
+@testable import Podcasts
+
+final class SilenceAnalysisTests: XCTestCase {
+    private func audio(sampleRate: Double = 8_000, channels: AVAudioChannelCount = 1,
+                       frames: Int, sample: (Int, Int) -> Float) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: channels))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+        buffer.frameLength = AVAudioFrameCount(frames)
+        let data = try XCTUnwrap(buffer.floatChannelData)
+        for channel in 0..<Int(channels) {
+            for frame in 0..<frames { data[channel][frame] = sample(frame, channel) }
+        }
+        let file = try AVAudioFile(forWriting: url, settings: format.settings,
+                                   commonFormat: .pcmFormatFloat32, interleaved: false)
+        try file.write(from: buffer)
+        return url
+    }
+
+    private func speech(_ frame: Int, rate: Double, amplitude: Double = 0.2) -> Float {
+        let time = Double(frame) / rate
+        let envelope = 0.65 + 0.35 * sin(2 * .pi * 3 * time)
+        return Float(amplitude * envelope * sin(2 * .pi * 211 * time))
+    }
+
+    func testSilenceAndPartialFinalWindowUseActualFrames() async throws {
+        let rate = 8_000.0
+        let frames = 16_083
+        let url = try audio(frames: frames) { frame, _ in
+            frame < 8_000 ? self.speech(frame, rate: rate) : 0
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let pauses = try await SilenceAnalysisService.analyse(url, duration: Double(frames) / rate)
+        XCTAssertEqual(pauses.count, 1)
+        let pause = try XCTUnwrap(pauses.first)
+        XCTAssertEqual(pause.lowerBound, 1, accuracy: 1 / rate)
+        XCTAssertEqual(pause.upperBound, Double(frames) / rate, accuracy: 1 / rate)
+    }
+
+    func testSpeechInEitherStereoChannelIsProtected() async throws {
+        let rate = 8_000.0
+        for audibleChannel in 0...1 {
+            let url = try audio(channels: 2, frames: 24_000) { frame, channel in
+                guard channel == audibleChannel, frame < 8_000 || frame >= 16_000 else { return 0 }
+                return self.speech(frame, rate: rate)
+            }
+            defer { try? FileManager.default.removeItem(at: url) }
+            let pauses = try await SilenceAnalysisService.analyse(url, duration: 3)
+            XCTAssertEqual(pauses.count, 1)
+            let pause = try XCTUnwrap(pauses.first)
+            XCTAssertEqual(pause.lowerBound, 1, accuracy: 0.001)
+            XCTAssertEqual(pause.upperBound, 2, accuracy: 0.001)
+        }
+    }
+
+    func testQuietMaterialAndCompleteSilenceStayPlayable() async throws {
+        let rate = 16_000.0
+        for amplitude in [0.0, 0.003] {
+            let url = try audio(sampleRate: rate, frames: 32_000) { frame, _ in
+                self.speech(frame, rate: rate, amplitude: amplitude)
+            }
+            defer { try? FileManager.default.removeItem(at: url) }
+            let pauses = try await SilenceAnalysisService.analyse(url, duration: 2)
+            XCTAssertTrue(pauses.isEmpty)
+        }
+    }
+
+    func testQuietSpeechAndTransientRemainOutsidePauses() async throws {
+        let rate = 8_000.0
+        let url = try audio(frames: 40_000) { frame, _ in
+            if frame < 8_000 || frame >= 32_000 {
+                return self.speech(frame, rate: rate)
+            }
+            if (16_000..<24_000).contains(frame) {
+                return self.speech(frame, rate: rate, amplitude: 0.004)
+            }
+            return frame == 28_000 ? 0.5 : 0
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let pauses = try await SilenceAnalysisService.analyse(url, duration: 5)
+        XCTAssertFalse(pauses.isEmpty)
+        for pause in pauses {
+            XCTAssertFalse(pause.overlaps(2..<3))
+            XCTAssertFalse(pause.contains(3.5))
+            XCTAssertGreaterThanOrEqual(pause.lowerBound, 0)
+            XCTAssertLessThanOrEqual(pause.upperBound, 5)
+        }
+    }
+
+    func testDetectorMinimumPauseAndFiniteMeasurements() throws {
+        var detector = SilenceDetector()
+        for _ in 0..<50 { try detector.append(rms: 0.1, peak: 0.2) }
+        for _ in 0..<25 { try detector.append(rms: 0, peak: 0) }
+        for _ in 0..<24 { try detector.append(rms: 0.1, peak: 0.2) }
+        let pauses = try detector.pauses(sampleRate: 1_000, framesPerWindow: 20, frameCount: 1_980)
+        XCTAssertEqual(pauses, [1..<1.5])
+        XCTAssertThrowsError(try detector.append(rms: .nan, peak: 0))
+    }
+
+    func testInvalidAudioAndCancellationFailWithoutResults() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+        try Data("not audio".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            _ = try await SilenceAnalysisService.analyse(url, duration: 1)
+            XCTFail("Invalid audio must fail")
+        } catch { }
+
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await SilenceAnalysisService.analyse(url, duration: 1)
+        }
+        do {
+            _ = try await task.value
+            XCTFail("Cancellation must not return analysis")
+        } catch is CancellationError { }
+    }
+}
