@@ -55,6 +55,21 @@ final class SilenceAnalysisTests: XCTestCase {
         }
     }
 
+    func testStandardSampleRatesPreservePartialEndTime() async throws {
+        for rate in [44_100.0, 48_000.0] {
+            let frames = Int(rate * 2) + 37
+            let url = try audio(sampleRate: rate, frames: frames) { frame, _ in
+                Double(frame) < rate ? self.speech(frame, rate: rate) : 0
+            }
+            defer { try? FileManager.default.removeItem(at: url) }
+            let pauses = try await SilenceAnalysisService.analyse(url, duration: Double(frames) / rate)
+            let pause = try XCTUnwrap(pauses.first)
+            XCTAssertEqual(pauses.count, 1)
+            XCTAssertEqual(pause.lowerBound, 1, accuracy: 1 / rate)
+            XCTAssertEqual(pause.upperBound, Double(frames) / rate, accuracy: 1 / rate)
+        }
+    }
+
     func testQuietMaterialAndCompleteSilenceStayPlayable() async throws {
         let rate = 16_000.0
         for amplitude in [0.0, 0.003] {
