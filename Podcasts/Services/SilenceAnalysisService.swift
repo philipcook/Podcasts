@@ -63,7 +63,54 @@ enum SilenceAnalysisService {
 
     enum Failure: String, Error {
         case unsupportedAudio, invalidFormat, decoding, invalidMeasurements, durationMismatch
-        case trackLayout, trackTimeRange, compositionValidation, playbackItem, seek, stall
+        case trackLayout, trackTimeRange, compositionValidation, playbackItem, seek, stall, sourceChanged
+    }
+
+    @concurrent static func cachedAnalysis(_ url: URL, duration: Double,
+                                           cache: SilenceCache = .shared) async throws -> [Range<Double>] {
+        let identity: SilenceCache.Identity?
+        do {
+            identity = try await cache.identity(for: url)
+        } catch {
+            try Task.checkCancellation()
+            AppLog.playback.notice("Silence cache identity unavailable code=\((error as NSError).code, privacy: .public)")
+            identity = nil
+        }
+        try Task.checkCancellation()
+        if let identity {
+            do {
+                if let ranges = try await cache.load(identity: identity, audio: url, duration: duration) {
+                    try Task.checkCancellation()
+                    return ranges
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                AppLog.playback.notice("Silence cache read failed code=\((error as NSError).code, privacy: .public)")
+            }
+        }
+        let result: Result
+        do {
+            result = try await analyseResult(url, duration: duration)
+        } catch Failure.decoding {
+            try Task.checkCancellation()
+            AppLog.playback.notice("Retrying silence analysis after decoding failure")
+            result = try await analyseResult(url, duration: duration)
+        }
+        try Task.checkCancellation()
+        if let identity {
+            do {
+                guard try await cache.identity(for: url) == identity else { throw Failure.sourceChanged }
+            } catch {
+                try Task.checkCancellation()
+                throw Failure.sourceChanged
+            }
+            Task(priority: .utility) {
+                do { try await cache.save(result, identity: identity, audio: url) }
+                catch { AppLog.playback.notice("Silence cache write failed code=\((error as NSError).code, privacy: .public)") }
+            }
+        }
+        return result.pauses
     }
 
     // Decoding stays on the generic executor. Retain only window measurements.

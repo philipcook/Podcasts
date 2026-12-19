@@ -21,6 +21,30 @@ final class SilenceCacheTests: XCTestCase {
             let loaded = try await cache.load(identity: identity, audio: audio, duration: 5)
             XCTAssertEqual(loaded, ranges)
         }
+
+        func testWarmCacheDoesNotDecodeAudio() async throws {
+            let (root, audio, cache) = try fixture()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let identity = try await cache.identity(for: audio)
+            let result = SilenceAnalysisService.Result(pauses: [1..<2], sampleRate: 1_000, frameCount: 5_000)
+            try await cache.save(result, identity: identity, audio: audio)
+            // The fixture is not audio: attempting a decode would fail.
+            let pauses = try await SilenceAnalysisService.cachedAnalysis(audio, duration: 5, cache: cache)
+            XCTAssertEqual(pauses, result.pauses)
+        }
+
+        func testConcurrentCacheReadsAgree() async throws {
+            let (root, audio, cache) = try fixture()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let identity = try await cache.identity(for: audio)
+            let result = SilenceAnalysisService.Result(pauses: [1..<2], sampleRate: 1_000, frameCount: 5_000)
+            try await cache.save(result, identity: identity, audio: audio)
+            async let first = cache.load(identity: identity, audio: audio, duration: 5)
+            async let second = cache.load(identity: identity, audio: audio, duration: 5)
+            let values = try await (first, second)
+            XCTAssertEqual(values.0, result.pauses)
+            XCTAssertEqual(values.1, result.pauses)
+        }
         await cache.remove(audio: audio)
         let removed = try await cache.load(identity: identity, audio: audio, duration: 5)
         XCTAssertNil(removed)

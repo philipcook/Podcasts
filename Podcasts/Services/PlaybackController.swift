@@ -240,7 +240,6 @@ struct PlaybackInterruption {
         chapterSkipGuard = ChapterSkipGuard()
         deferredAudio = nil
         trimTask?.cancel()
-        trimTask = nil
         originalAsset = nil
         pauses = nil
         timeline = SilenceTimeline()
@@ -259,7 +258,8 @@ struct PlaybackInterruption {
         // latest settings after decoding, before constructing the composition.
         if level != .off, preparingSilence, pauses == nil { return }
         deferredAudio = nil
-        trimTask?.cancel()
+        let previous = trimTask
+        previous?.cancel()
         preparingSilence = false
         if silenceUnavailable && level != .off { return }
         silenceUnavailable = false
@@ -272,17 +272,12 @@ struct PlaybackInterruption {
         AppLog.playback.notice("Preparing silence trimming level=\(level.rawValue, privacy: .public) speed=\(self.effectiveSpeed, privacy: .public)")
         trimTask = Task(priority: .utility) { [weak self] in
             do {
+                // A cancelled decoder must finish before another preparation starts.
+                if let previous { await previous.value }
+                try Task.checkCancellation()
                 let ranges: [Range<Double>]
                 if let cached = self?.pauses { ranges = cached }
-                else {
-                    do {
-                        ranges = try await SilenceAnalysisService.analyse(asset.url, duration: duration)
-                    } catch SilenceAnalysisService.Failure.decoding {
-                        try Task.checkCancellation()
-                        AppLog.playback.notice("Retrying silence analysis after decoding failure")
-                        ranges = try await SilenceAnalysisService.analyse(asset.url, duration: duration)
-                    }
-                }
+                else { ranges = try await SilenceAnalysisService.cachedAnalysis(asset.url, duration: duration) }
                 try Task.checkCancellation()
                 guard let self, self.originalAsset === asset else { return }
                 self.pauses = ranges
