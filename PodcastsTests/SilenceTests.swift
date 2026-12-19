@@ -37,6 +37,32 @@ final class SilenceTests: XCTestCase {
             XCTAssertEqual(map.original(map.playback(time)), time, accuracy: 1e-6)
         }
     }
+
+    func testAdjacentPausesRemainMonotonicAcrossJoins() {
+        let map = SilenceTimeline(pauses: [1..<2, 2..<3], level: .max)
+        XCTAssertEqual(map.cuts.count, 2)
+        var previous: Int64 = -1
+        for tick in 0...2400 {
+            let position = SilenceTimeline.seconds(Int64(tick))
+            let playback = map.playbackTime(position).value
+            XCTAssertGreaterThanOrEqual(playback, previous)
+            if !map.cuts.contains(where: { Int64(tick) >= $0.start && Int64(tick) < $0.end }) {
+                XCTAssertEqual(map.original(SilenceTimeline.seconds(playback)), position, accuracy: 1.0 / 600)
+            }
+            previous = playback
+        }
+    }
+
+    func testChapterBoundaryInsideCutLandsAfterRemovedSilence() throws {
+        let map = SilenceTimeline(pauses: [2..<4], level: .medium)
+        let cut = try XCTUnwrap(map.cuts.first)
+        let target = 3.0
+        let playback = map.playbackTime(target, rounding: .up)
+        XCTAssertEqual(playback.value, cut.join)
+        let landing = map.original(playback.seconds)
+        XCTAssertEqual(landing, SilenceTimeline.seconds(cut.end))
+        XCTAssertGreaterThanOrEqual(landing, target)
+    }
 }
 
 extension SilenceTests {
