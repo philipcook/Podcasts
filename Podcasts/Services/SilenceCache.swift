@@ -62,6 +62,24 @@ actor SilenceCache {
         directory.appendingPathComponent(identity.filename + ".plist")
     }
 
+    static func validatedRanges(_ intervals: [Interval], duration: Double, measured: Double) throws -> [Range<Double>] {
+        guard duration.isFinite, duration > 0, measured.isFinite, measured > 0,
+              intervals.count <= maximumRanges else { throw CacheFailure.invalidRecord }
+        var previous = 0.0
+        var pauses: [Range<Double>] = []
+        pauses.reserveCapacity(intervals.count)
+        for (index, interval) in intervals.enumerated() {
+            if index.isMultiple(of: 1024) { try Task.checkCancellation() }
+            guard interval.start.isFinite, interval.end.isFinite, interval.start >= previous,
+                  interval.end > interval.start, interval.end <= min(duration, measured) else {
+                throw CacheFailure.invalidRecord
+            }
+            pauses.append(interval.start..<interval.end)
+            previous = interval.end
+        }
+        return pauses
+    }
+
     func load(identity: Identity, audio: URL, duration: Double) throws -> [Range<Double>]? {
         try Task.checkCancellation()
         guard validFilename(identity.filename), identity.filename == audio.lastPathComponent else {
@@ -90,17 +108,7 @@ actor SilenceCache {
                   record.pauses.count <= Self.maximumRanges else { throw CacheFailure.invalidRecord }
             let measured = Double(record.frameCount) / record.sampleRate
             guard measured.isFinite, abs(measured - duration) < 0.1 else { throw CacheFailure.invalidRecord }
-            var previous = 0.0
-            var pauses: [Range<Double>] = []
-            pauses.reserveCapacity(record.pauses.count)
-            for interval in record.pauses {
-                guard interval.start.isFinite, interval.end.isFinite, interval.start >= previous,
-                      interval.end > interval.start, interval.end <= min(duration, measured) else {
-                    throw CacheFailure.invalidRecord
-                }
-                pauses.append(interval.start..<interval.end)
-                previous = interval.end
-            }
+            let pauses = try Self.validatedRanges(record.pauses, duration: duration, measured: measured)
             guard try self.identity(for: audio) == identity else { return nil }
             AppLog.playback.notice("Silence cache hit pauses=\(pauses.count, privacy: .public)")
             return pauses

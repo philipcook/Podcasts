@@ -187,6 +187,19 @@ final class SilenceCacheTests: XCTestCase {
         }
     }
 
+    func testNonFiniteAndOverlappingRangesAreRejected() throws {
+        let invalid: [[SilenceCache.Interval]] = [
+            [.init(start: .nan, end: 1)],
+            [.init(start: 0, end: .infinity)],
+            [.init(start: 1, end: 3), .init(start: 2, end: 4)],
+            [.init(start: 3, end: 4), .init(start: 1, end: 2)],
+            [.init(start: -1, end: 1)]
+        ]
+        for intervals in invalid {
+            XCTAssertThrowsError(try SilenceCache.validatedRanges(intervals, duration: 5, measured: 5))
+        }
+    }
+
     func testVersionAndDurationMismatchAreRejected() async throws {
         let (root, audio, cache) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
