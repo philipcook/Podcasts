@@ -134,6 +134,7 @@ struct QueueView: View {
                                  customOrder: store.queueUsesCustomOrder)
             } trailing: {
                 PlaybackToolbarButton()
+                    .disabled(rows.isEmpty)
             }
             .navigationTitle("Queue")
             .navigationDestination(item: $selectedEpisode) { EpisodeDetail(episode: $0) }
@@ -364,11 +365,18 @@ private struct PlaybackToolbarButton: View {
 
     var body: some View {
         Button {
-            store.playback.toggle()
+            if store.current != nil {
+                store.playback.toggle()
+            } else {
+                do {
+                    try store.playFromHomeScreen()
+                } catch {
+                    store.report(error)
+                }
+            }
         } label: {
             Image(systemName: store.playback.playing ? "pause.fill" : "play.fill")
         }
-        .disabled(store.current == nil)
         .accessibilityLabel(store.playback.playing ? "Pause" : "Play")
         .accessibilityIdentifier("toolbar-play-pause")
     }
