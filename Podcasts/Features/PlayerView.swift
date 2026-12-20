@@ -1048,8 +1048,10 @@ private struct TranscriptSearchBar: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISearchBar, context: Context) -> CGSize? {
-        guard let width = proposal.width else { return nil }
-        return uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        guard let width = proposal.width, width.isFinite, width >= 0 else { return nil }
+        // SwiftUI can probe an HStack child at zero width; UISearchBar requires a usable width.
+        let height = uiView.sizeThatFits(CGSize(width: max(width, 320), height: 0)).height
+        return CGSize(width: width, height: height)
     }
 
     func makeCoordinator() -> Coordinator {
