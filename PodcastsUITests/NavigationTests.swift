@@ -49,17 +49,22 @@ import XCTest
         XCTAssertTrue(app.buttons["Chapters"].waitForExistence(timeout: 5))
         let player = app.buttons["Now Playing"]
         XCTAssertTrue(player.isSelected)
+        let episodeActions = app.buttons["Episode actions"]
+        XCTAssertTrue(episodeActions.exists)
         XCTAssertFalse(app.buttons["Close"].exists)
         app.buttons["Chapters"].tap()
         XCTAssertTrue(app.buttons["Chapters"].isSelected)
+        XCTAssertFalse(episodeActions.exists)
         for title in ["Show Notes", "Transcript"] {
             app.swipeLeft()
             XCTAssertTrue(app.buttons[title].wait(for: \.isSelected, toEqual: true, timeout: 5))
+            XCTAssertFalse(episodeActions.exists)
         }
         XCTAssertTrue(app.buttons["Copy Transcript"].exists)
         for title in ["Show Notes", "Chapters", "Now Playing"] {
             app.swipeRight()
             XCTAssertTrue(app.buttons[title].wait(for: \.isSelected, toEqual: true, timeout: 5))
+            XCTAssertEqual(episodeActions.exists, title == "Now Playing")
         }
         let rewind = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Rewind '")).firstMatch
         let forward = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Forward '")).firstMatch
@@ -625,7 +630,9 @@ import XCTest
         XCTAssertGreaterThan(more.frame.midY, app.sliders["Playback position"].frame.maxY)
         XCTAssertFalse(app.buttons["Archive"].exists)
         app.buttons["Chapters"].tap()
-        XCTAssertTrue(app.buttons["Sleep Timer"].isHittable)
+        XCTAssertFalse(app.buttons["Sleep Timer"].exists)
+        XCTAssertFalse(more.exists)
+        app.buttons["Now Playing"].tap()
         more.tap()
         XCTAssertTrue(app.buttons["Archive"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Generate Chapters"].exists)

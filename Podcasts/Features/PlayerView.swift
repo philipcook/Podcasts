@@ -292,9 +292,11 @@ struct PlayerView: View {
                 .transformEnvironment(\.colorScheme) { scheme in
                     if usesArtwork { scheme = .dark }
                 }
-                PlayerToolbar(episode: episode) { destination = .podcast($0) }
-                    .tint(accent)
-                    .artworkMenuAppearance(backgroundStyle)
+                if selection == .nowPlaying {
+                    PlayerToolbar(episode: episode) { destination = .podcast($0) }
+                        .tint(accent)
+                        .artworkMenuAppearance(backgroundStyle)
+                }
             }
             .contentShape(Rectangle())
             .accessibilityAction(.escape) { dismiss() }
