@@ -102,7 +102,7 @@ struct GetTranscriptIntent: AppIntent {
 struct ImportChaptersIntent: AppIntent {
     static let title: LocalizedStringResource = "Import Chapters"
     static let description = IntentDescription(
-        "Replaces an episode's chapters with timestamped lines such as \"04:15 Topic\". Titles starting Advert:, Promotion:, Intro or Outro are markers, which are skipped by default. Chapter starts use the supplied timestamps."
+        "Replaces an episode's chapters with timestamped lines such as \"04:15 Topic\". Titles starting Advert:, Promotion:, Intro or Outro are markers, which follow Chapter Defaults. Unsupported Promotion markers are treated as Adverts. Chapter starts use the supplied timestamps."
     )
 
     @Parameter(title: "Chapters", inputConnectionBehavior: .connectToPreviousIntentResult)

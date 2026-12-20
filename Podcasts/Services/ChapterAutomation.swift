@@ -165,9 +165,9 @@ enum ShortcutChapters {
 
     /// Each Shortcut start also closes the previous chapter. Breaks the model found in its evidence scan but left out
     /// of the chapter list are added, return lines and short pieces beside the Intro or Outro are tidied, and
-    /// unsupported promotions are kept playable. Each change is returned for the analysis log.
+    /// unsupported promotions are reclassified as adverts. Each change is returned for the analysis log.
     static func checkedChapters(from text: String, transcript: [TranscriptSegment], duration: Double?) throws
-        -> (chapters: [Chapter], demoted: [String], adjusted: [String]) {
+        -> (chapters: [Chapter], reclassified: [String], adjusted: [String]) {
         var adjusted: [String] = []
         let entries = addingEvidenceBreaks(to: parse(text).sorted { $0.time < $1.time }, text: text,
                                            transcript: transcript, adjusted: &adjusted)
@@ -195,8 +195,24 @@ enum ShortcutChapters {
         coverOpening(&chapters, firstSpeech: transcript.first?.start)
         adjusted += moveReturnLines(&chapters, transcript: transcript)
         adjusted += mergeShortPiecesIntoIntroAndOutro(&chapters)
-        let demoted = demoteUnsupportedPromotions(&chapters, transcript: transcript)
-        return (ChapterValidation.leadingIntoMarkers(chapters, transcript: transcript), demoted, adjusted)
+        let reclassified = reclassifyUnsupportedPromotionsAsAdverts(&chapters, transcript: transcript)
+        return (ChapterValidation.leadingIntoMarkers(chapters, transcript: transcript), reclassified, adjusted)
+    }
+
+    static func migrateLegacyUnconfirmedPromotions(_ chapters: inout [Chapter]) -> Int {
+        let legacyLabel = "Unconfirmed promotion"
+        var migrated = 0
+        for i in chapters.indices where chapters[i].imported == true && chapters[i].marker == .content
+            && chapters[i].kind == .content {
+            let title = chapters[i].title
+            guard title == legacyLabel || title.hasPrefix(legacyLabel + ":") else { continue }
+            chapters[i].title = String(title.dropFirst(legacyLabel.count))
+                .trimmingCharacters(in: CharacterSet(charactersIn: ": "))
+            chapters[i].marker = .advert
+            chapters[i].isAdvertisement = true
+            migrated += 1
+        }
+        return migrated
     }
 
     /// Reads `Evidence … | starts <time> "…" | ends <time> | Advert: Brand` lines. The ends time is the start of the
@@ -346,8 +362,10 @@ enum ShortcutChapters {
     }
 
     /// Imported promotions must start at a transcript line, name their subject or contain small print in their own
-    /// lines, and last no longer than a plausible break. Advert markers are retained as classified.
-    static func demoteUnsupportedPromotions(_ chapters: inout [Chapter], transcript: [TranscriptSegment]) -> [String] {
+    /// lines, and last no longer than a plausible break. Unsupported promotions remain classified as adverts.
+    static func reclassifyUnsupportedPromotionsAsAdverts(
+        _ chapters: inout [Chapter], transcript: [TranscriptSegment]
+    ) -> [String] {
         var reasons: [String] = []
         for i in chapters.indices where chapters[i].kind == .promotion {
             let chapter = chapters[i]
@@ -365,10 +383,8 @@ enum ShortcutChapters {
                 problems.append("longer than three minutes")
             }
             guard !problems.isEmpty else { continue }
-            let label = "Unconfirmed promotion"
-            chapters[i].title = chapter.title.isEmpty ? label : "\(label): \(chapter.title)"
-            chapters[i].marker = .content
-            chapters[i].isAdvertisement = false
+            chapters[i].marker = .advert
+            chapters[i].isAdvertisement = true
             reasons.append("\(timestamp(chapter.start)) \(chapter.kind.rawValue) \(chapter.title): \(problems.joined(separator: "; "))")
         }
         return reasons
@@ -692,9 +708,9 @@ extension AppStore {
                 AppLog.chapters.notice("Adjusted \(checked.adjusted.count, privacy: .public) imported chapter boundaries: \(episode.id.uuidString, privacy: .public)")
                 AnalysisLog.append("ADJUSTED:\n" + checked.adjusted.map { "  " + $0 }.joined(separator: "\n"), to: logID)
             }
-            if !checked.demoted.isEmpty {
-                AppLog.chapters.notice("Kept \(checked.demoted.count, privacy: .public) unsupported imported breaks playable: \(episode.id.uuidString, privacy: .public)")
-                AnalysisLog.append("DEMOTED TO PLAYABLE:\n" + checked.demoted.map { "  " + $0 }.joined(separator: "\n"), to: logID)
+            if !checked.reclassified.isEmpty {
+                AppLog.chapters.notice("Reclassified \(checked.reclassified.count, privacy: .public) unsupported imported promotions as adverts: \(episode.id.uuidString, privacy: .public)")
+                AnalysisLog.append("RECLASSIFIED AS ADVERTS:\n" + checked.reclassified.map { "  " + $0 }.joined(separator: "\n"), to: logID)
             }
         } catch {
             AnalysisLog.append("REJECTED: \(error.localizedDescription)", to: logID)

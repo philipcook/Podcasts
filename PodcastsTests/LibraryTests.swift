@@ -482,7 +482,7 @@ private actor RefreshLoader {
         XCTAssertThrowsError(try ShortcutChapters.chapters(from: "No chapters", transcript: transcript, duration: 3800))
         XCTAssertThrowsError(try ShortcutChapters.chapters(from: "70:00 Late", transcript: transcript, duration: 3800))
     }
-    func testUnsupportedImportedPromotionsStayPlayableAndAdvertsRemainMarked() throws {
+    func testUnsupportedImportedPromotionsAreReclassifiedAsAdverts() throws {
         let transcript = [
             TranscriptSegment(id: 0, start: 0, end: 20, text: "Welcome back."),
             TranscriptSegment(id: 1, start: 20, end: 60, text: "Go to shopify.co.uk forward slash show."),
@@ -499,12 +499,33 @@ private actor RefreshLoader {
         02:00 Advert: Custodian
         06:40 Outro
         """
-        let (chapters, demoted, _) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript, duration: 410)
-        XCTAssertEqual(chapters.map(\.kind), [.content, .advert, .advert, .content, .advert, .outro])
+        let (chapters, reclassified, _) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript, duration: 410)
+        XCTAssertEqual(chapters.map(\.kind), [.content, .advert, .advert, .advert, .advert, .outro])
         XCTAssertEqual(chapters.map(\.displayTitle), ["Topic", "Advert: Shopify", "Advert: Custodian",
-                                                      "Unconfirmed promotion", "Advert: Custodian", "Outro"])
-        XCTAssertEqual(demoted.count, 1)
-        XCTAssertNil(EpisodeRules.chapterSkip(at: 60, chapters: chapters, bypassIDs: []))
+                                                      "Advert", "Advert: Custodian", "Outro"])
+        XCTAssertTrue(chapters[3].isAdvertisement)
+        XCTAssertFalse(chapters[3].isIncluded)
+        XCTAssertEqual(reclassified.count, 1)
+        let skip = EpisodeRules.chapterSkip(at: 60, chapters: chapters, bypassIDs: [])
+        XCTAssertEqual(skip?.chapter.kind, .advert)
+        XCTAssertNil(skip?.target)
+    }
+
+    func testLegacyUnconfirmedPromotionsBecomeAdvertMarkers() {
+        var chapters = [
+            Chapter(id: "legacy", title: "Unconfirmed promotion: Custodian", start: 10, end: 20,
+                    isAdvertisement: false, marker: .content, imported: true),
+            Chapter(id: "editorial", title: "Unconfirmed promotion discussion", start: 20, end: 30,
+                    isAdvertisement: false, marker: .content, imported: true)
+        ]
+
+        XCTAssertEqual(ShortcutChapters.migrateLegacyUnconfirmedPromotions(&chapters), 1)
+        XCTAssertEqual(chapters[0].kind, .advert)
+        XCTAssertTrue(chapters[0].isAdvertisement)
+        XCTAssertEqual(chapters[0].title, "Custodian")
+        XCTAssertEqual(chapters[0].displayTitle, "Advert: Custodian")
+        XCTAssertFalse(chapters[0].isIncluded)
+        XCTAssertEqual(chapters[1].kind, .content)
     }
 
     func testImportedAdvertsRemainMarkedWithOrWithoutSmallPrintSupport() throws {
@@ -522,9 +543,9 @@ private actor RefreshLoader {
         01:00 Advert: National Lottery
         01:30 Advert: Starbucks
         """
-        let (chapters, demoted, _) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript, duration: 120)
+        let (chapters, reclassified, _) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript, duration: 120)
         XCTAssertEqual(chapters.map(\.kind), [.advert, .content, .advert, .advert])
-        XCTAssertEqual(demoted.count, 0)
+        XCTAssertEqual(reclassified.count, 0)
     }
 
     func testEvidenceBreakAtPreviousBreakResumeIsAdded() throws {
@@ -543,14 +564,14 @@ private actor RefreshLoader {
         00:30.000 Discussion
         """
 
-        let (chapters, demoted, adjusted) = try ShortcutChapters.checkedChapters(
+        let (chapters, reclassified, adjusted) = try ShortcutChapters.checkedChapters(
             from: text, transcript: transcript, duration: 60
         )
 
         XCTAssertEqual(chapters.map(\.start), [0, 10, 20, 30])
         XCTAssertEqual(chapters.map(\.kind), [.intro, .advert, .advert, .content])
         XCTAssertEqual(chapters.map(\.displayTitle), ["Intro", "Advert: PWC", "Advert: Etsy", "Discussion"])
-        XCTAssertTrue(demoted.isEmpty)
+        XCTAssertTrue(reclassified.isEmpty)
         XCTAssertEqual(adjusted.count, 2)
     }
 
@@ -569,13 +590,13 @@ private actor RefreshLoader {
         00:50.000 New topic
         """
 
-        let (chapters, demoted, adjusted) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript,
+        let (chapters, reclassified, adjusted) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript,
                                                                                  duration: 60)
 
         XCTAssertEqual(chapters.map(\.start), [0, 10, 20, 30, 50])
         XCTAssertEqual(chapters.map(\.title), ["Discussion", "McDonald's", "IG", "Discussion", "New topic"])
         XCTAssertEqual(chapters.map(\.kind), [.content, .advert, .advert, .content, .content])
-        XCTAssertTrue(demoted.isEmpty)
+        XCTAssertTrue(reclassified.isEmpty)
         XCTAssertEqual(adjusted.count, 2)
     }
 
@@ -621,12 +642,12 @@ private actor RefreshLoader {
         01:10.000 Climate change
         """
 
-        let (chapters, demoted, adjusted) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript,
+        let (chapters, reclassified, adjusted) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript,
                                                                                  duration: 120)
 
         XCTAssertEqual(chapters.map(\.displayTitle), ["BBC licence fee", "Advert: Google, PWC", "Climate change"])
         XCTAssertEqual(chapters.map(\.start), [0, 10, 70])
-        XCTAssertTrue(demoted.isEmpty)
+        XCTAssertTrue(reclassified.isEmpty)
         XCTAssertEqual(adjusted.count, 1)
     }
 
@@ -671,13 +692,13 @@ private actor RefreshLoader {
         07:51.000 Taylor
         10:00.000 Outro
         """
-        let (chapters, demoted, adjusted) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript,
+        let (chapters, reclassified, adjusted) = try ShortcutChapters.checkedChapters(from: text, transcript: transcript,
                                                                                  duration: 610)
         XCTAssertEqual(chapters.map(\.displayTitle),
                        ["Advert: BJ's", "Intro", "Looking rich", "Promotion: Hoodie", "Looking rich", "Advert: Shopify",
                         "Taylor", "Outro"])
         XCTAssertEqual(chapters.map(\.start), [0, 30, 46, 60, 100, 400, 470, 600])
-        XCTAssertTrue(demoted.isEmpty)
+        XCTAssertTrue(reclassified.isEmpty)
         XCTAssertEqual(adjusted.count, 4)
     }
 
