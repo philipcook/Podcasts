@@ -784,6 +784,11 @@ private struct TranscriptContent: View {
     @State private var selectedMatch: Int?
     @State private var visiblePassages: Set<Int> = []
     @State private var searching = false
+    @Namespace private var passageHighlight
+
+    private var followingAnimation: Animation? {
+        reduceMotion ? nil : .easeInOut(duration: 0.25)
+    }
 
     var body: some View {
         let active = canSeek ? content.passage(at: store.playback.position) : nil
@@ -814,6 +819,7 @@ private struct TranscriptContent: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 8)
+                    .animation(followingAnimation, value: active)
                 }
                 .onScrollPhaseChange { _, phase in
                     if phase == .interacting { pauseFollowing() }
@@ -869,15 +875,7 @@ private struct TranscriptContent: View {
 
     private func searchControls(proxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                TextField("Search Transcript", text: $query)
-                    .textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled()
-                if !query.isEmpty {
-                    Button("Clear Search", systemImage: "xmark.circle.fill") { query = "" }
-                        .labelStyle(.iconOnly)
-                }
-            }
+            TranscriptSearchBar(text: $query)
             if !query.isEmpty {
                 HStack {
                     if searching {
@@ -938,7 +936,12 @@ private struct TranscriptContent: View {
             .padding(.horizontal, 4)
             .background {
                 if active == index {
-                    RoundedRectangle(cornerRadius: 6).fill(.tint.opacity(0.2))
+                    if reduceMotion {
+                        RoundedRectangle(cornerRadius: 6).fill(.tint.opacity(0.2))
+                    } else {
+                        RoundedRectangle(cornerRadius: 6).fill(.tint.opacity(0.2))
+                            .matchedGeometryEffect(id: "current-passage", in: passageHighlight)
+                    }
                 }
             }
             .contentShape(Rectangle())
@@ -977,8 +980,52 @@ private struct TranscriptContent: View {
     }
 
     private func scroll(to index: Int, proxy: ScrollViewProxy) {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+        withAnimation(followingAnimation) {
             proxy.scrollTo(index, anchor: .center)
+        }
+    }
+}
+
+private struct TranscriptSearchBar: UIViewRepresentable {
+    @Binding var text: String
+
+    func makeUIView(context: Context) -> UISearchBar {
+        let searchBar = UISearchBar()
+        searchBar.searchBarStyle = .minimal
+        searchBar.placeholder = String(localized: "Search Transcript")
+        searchBar.autocorrectionType = .no
+        searchBar.autocapitalizationType = .none
+        searchBar.delegate = context.coordinator
+        return searchBar
+    }
+
+    func updateUIView(_ searchBar: UISearchBar, context: Context) {
+        context.coordinator.text = $text
+        if searchBar.text != text { searchBar.text = text }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISearchBar, context: Context) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        return uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text)
+    }
+
+    final class Coordinator: NSObject, UISearchBarDelegate {
+        var text: Binding<String>
+
+        init(text: Binding<String>) {
+            self.text = text
+        }
+
+        func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+            text.wrappedValue = searchText
+        }
+
+        func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+            searchBar.resignFirstResponder()
         }
     }
 }

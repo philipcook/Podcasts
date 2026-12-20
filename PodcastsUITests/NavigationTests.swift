@@ -116,7 +116,7 @@ import XCTest
         app.swipeLeft()
         app.swipeLeft()
         XCTAssertTrue(app.buttons["Copy Transcript"].waitForExistence(timeout: 5))
-        let search = app.textFields["Search Transcript"]
+        let search = app.searchFields["Search Transcript"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
         search.typeText("needle")

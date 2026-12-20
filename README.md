@@ -179,9 +179,10 @@ Shortcut requests also work on demand and download audio if needed.
 Apple Speech saves the timestamped transcript to the episode as soon as transcription finishes.
 Open **Transcript** in the player to read it while chapters are being generated, while Apple
 Intelligence is unavailable, or after a chapter error. With the matching download loaded, the
-current spoken passage is highlighted and follows playback. Tap a passage to seek; manually
-scrolling pauses following until **Resume Following** is selected. Search finds text without
-changing playback, and search results remain available when following resumes. Timestamps
+current spoken passage is highlighted and follows playback, with a smooth highlight transition
+between passages (disabled with Reduce Motion). Tap a passage to seek; manually
+scrolling pauses following until **Resume Following** is selected. The native iOS search bar finds
+text without changing playback, and search results remain available when following resumes. Timestamps
 identify speech passages rather than individual words. Tap **Copy Transcript** to copy the full
 text with the existing paragraph timestamps. A transcript remains readable and searchable if
 its audio does not match, but following and seeking are unavailable.
