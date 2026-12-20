@@ -82,6 +82,11 @@ actor SilenceCache {
         return pauses
     }
 
+    /// Startup must never fall through to decoding the entire file on a miss.
+    func lookup(_ audio: URL, duration: Double) throws -> [Range<Double>]? {
+        try load(identity: identity(for: audio), audio: audio, duration: duration)
+    }
+
     func load(identity: Identity, audio: URL, duration: Double) throws -> [Range<Double>]? {
         try Task.checkCancellation()
         guard validFilename(identity.filename), identity.filename == audio.lastPathComponent else {

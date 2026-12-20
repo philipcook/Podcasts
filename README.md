@@ -345,8 +345,14 @@ Simulator from Xcode's Device Hub.
 
 ### Trim Silence evaluation
 
-The existing global-threshold detector remains in use. No adaptive detector or
-audio-switching optimisation has been adopted: representative, identically
+With Trim Silence enabled, downloads queue for silence analysis one at a time.
+Playback prepares cached cuts before starting. On a cache miss, check that audio
+starts untrimmed and continues uninterrupted until a pause or seek applies ready
+cuts. A playing stream also waits for a pause, seek or playback failure before
+switching to a completed download. Check that a seek lands at the requested
+original episode time and that an interruption resumes the correct episode.
+
+The existing global-threshold detector remains in use. Representative, identically
 downloaded recordings and physical-device comparisons are still needed to
 establish speech safety, naturalness, interruption duration and energy impact.
 Synthetic fixtures do not establish protection of real speech.

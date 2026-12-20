@@ -27,6 +27,22 @@ final class SilenceCacheTests: XCTestCase {
         XCTAssertNil(removed)
     }
 
+    func testStartupLookupDoesNotDecodeOnMissOrReuseReplacedAudio() async throws {
+        let (root, audio, cache) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Fixture bytes are deliberately not decodable audio.
+        let miss = try await cache.lookup(audio, duration: 5)
+        XCTAssertNil(miss)
+        let identity = try await cache.identity(for: audio)
+        let result = SilenceAnalysisService.Result(pauses: [1..<2], sampleRate: 1000, frameCount: 5000)
+        try await cache.save(result, identity: identity, audio: audio, duration: 5)
+        let hit = try await cache.lookup(audio, duration: 5)
+        XCTAssertEqual(hit, result.pauses)
+        try Data(repeating: 2, count: 2048).write(to: audio)
+        let replaced = try await cache.lookup(audio, duration: 5)
+        XCTAssertNil(replaced)
+    }
+
     func testWarmCacheDoesNotDecodeAudio() async throws {
         let (root, audio, cache) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }

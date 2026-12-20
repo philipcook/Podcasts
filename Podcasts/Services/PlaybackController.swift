@@ -61,6 +61,7 @@ struct PlaybackInterruption {
     @ObservationIgnored private var statusObserver: NSKeyValueObservation?
     @ObservationIgnored private var playbackObserver: NSKeyValueObservation?
     @ObservationIgnored private var notifications: [NSObjectProtocol] = []
+    @ObservationIgnored private var pendingLoadSeek: Double?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     private var loadedID: UUID?
     private var loadedMediaID: String?
@@ -79,6 +80,9 @@ struct PlaybackInterruption {
     @ObservationIgnored private var audioSessionActive = false
     @ObservationIgnored private var playbackRateOverride: Double?
 
+    @ObservationIgnored private var analysisQueue: Task<Void, Never>?
+    @ObservationIgnored private var activeAnalysis: Task<Void, Never>?
+    @ObservationIgnored private var analysingDownload: URL?
     @ObservationIgnored private var trimTask: Task<Void, Never>?
     @ObservationIgnored private var pauses: [Range<Double>]?
     @ObservationIgnored private var timeline = SilenceTimeline()
@@ -141,7 +145,9 @@ struct PlaybackInterruption {
             updateNowPlaying()
         }
     }
-    func load(_ episode: Episode, autoplay: PlaybackRequest?, preparedAsset: AVURLAsset? = nil) {
+    func load(_ episode: Episode, autoplay: PlaybackRequest?, preparedAsset: AVURLAsset? = nil,
+              seekTarget: Double? = nil) {
+        player.pause()
         finishListening()
         monitor?.cancel()
         playing = false
@@ -159,7 +165,8 @@ struct PlaybackInterruption {
         loading = true
         replayIDs = []
         replayEnd = nil
-        position = episode.progress
+        pendingLoadSeek = seekTarget
+        position = seekTarget ?? episode.progress
         duration = episode.duration ?? 0
         lastSaved = position
         guard let library = store else { return }
@@ -191,23 +198,35 @@ struct PlaybackInterruption {
                     duration = measured
                     episode.duration = measured
                 }
+                try await prepareCachedAudio(asset, episode: episode, library: library)
+                try Task.checkCancellation()
+                guard !loadFailed else { return }
                 let podcast = store?.podcast(for: episode)
                 let initial = EpisodeRules.initialPosition(progress: episode.progress,
                                                            duration: duration > 0 ? duration : nil,
                                                            skipFirst: podcast?.skipFirst ?? 0,
                                                            skipLast: podcast?.skipLast ?? 0)
-                await player.seek(to: CMTime(seconds: initial, preferredTimescale: 600),
-                                  toleranceBefore: .zero, toleranceAfter: .zero)
-                try Task.checkCancellation()
+                // A second skip can arrive while preparing the downloaded item.
+                repeat {
+                    let target = pendingLoadSeek ?? initial
+                    pendingLoadSeek = nil
+                    position = duration > 0 ? min(duration, target) : target
+                    let landed = await player.seek(to: timeline.playbackTime(position),
+                                                   toleranceBefore: .zero, toleranceAfter: .zero)
+                    try Task.checkCancellation()
+                    if !landed, !timeline.cuts.isEmpty {
+                        restoreOriginal(reason: .seek)
+                        return
+                    }
+                } while pendingLoadSeek != nil
                 guard loadedID == episodeID else { return }
-                position = initial
                 loading = false
                 AppLog.playback.notice("Ready at \(Int(initial))s of \(Int(self.duration))s")
                 store?.persist()
                 updateNowPlaying()
                 updateSkipBoundaries(for: episode)
                 if let playWhenReady { resume(request: playWhenReady) }
-                refreshSilence()
+                refreshSilence(deferInitialSwitch: true)
                 await updateArtwork(episode)
             } catch is CancellationError { }
             catch {
@@ -230,6 +249,11 @@ struct PlaybackInterruption {
                         self.restoreOriginal(reason: .playbackItem)
                         return
                     }
+                    if let self, let episode = self.downloadedStream {
+                        self.load(episode, autoplay: self.playing ? .downloadHandoff : self.playWhenReady,
+                                  seekTarget: self.position)
+                        return
+                    }
                     self?.failLoad(AppFailure.message(message))
                 }
             }
@@ -249,7 +273,33 @@ struct PlaybackInterruption {
         seekInProgress = false
     }
 
-    func refreshSilence() {
+    // Only a cache hit may delay first play for composition. Never wait for a decode.
+    private func prepareCachedAudio(_ asset: AVURLAsset, episode: Episode, library: AppStore) async throws {
+        let level = SilenceLevel.effective(for: episode.podcastID, in: library.defaults)
+        guard asset.isFileURL, duration > 0, level != .off, !silenceUnavailable else { return }
+        let speed = effectiveSpeed
+        do {
+            guard let ranges = try await SilenceCache.shared.lookup(asset.url, duration: duration) else { return }
+            try Task.checkCancellation()
+            pauses = ranges
+            guard let next = await SilenceAnalysisService.changedTimeline(
+                pauses: ranges, level: level, speed: speed, current: timeline
+            ) else { return }
+            let audio = try await SilenceAnalysisService.composition(url: asset.url, timeline: next, duration: duration)
+            try Task.checkCancellation()
+            guard originalAsset === asset, episode.localFilename == loadedMediaID,
+                  speed == effectiveSpeed, level == SilenceLevel.effective(for: episode.podcastID, in: library.defaults)
+            else { return }
+            timeline = next
+            install(AVPlayerItem(asset: audio))
+            AppLog.playback.notice("Starting with cached silence cuts")
+        } catch {
+            try Task.checkCancellation()
+            AppLog.playback.notice("Cached silence preparation unavailable, starting with original audio")
+        }
+    }
+
+    func refreshSilence(deferInitialSwitch: Bool = false) {
         guard !loading, !loadFailed, let store, let episode = store.current,
               episode.id == loadedID, episode.localFilename == loadedMediaID,
               let asset = originalAsset, duration > 0 else { return }
@@ -277,7 +327,13 @@ struct PlaybackInterruption {
                 try Task.checkCancellation()
                 let ranges: [Range<Double>]
                 if let cached = self?.pauses { ranges = cached }
-                else { ranges = try await SilenceAnalysisService.cachedAnalysis(asset.url, duration: duration) }
+                else {
+                    if self?.analysingDownload == asset.url, let job = self?.activeAnalysis {
+                        await job.value
+                        try Task.checkCancellation()
+                    }
+                    ranges = try await SilenceAnalysisService.cachedAnalysis(asset.url, duration: duration)
+                }
                 try Task.checkCancellation()
                 guard let self, self.originalAsset === asset else { return }
                 self.pauses = ranges
@@ -298,7 +354,12 @@ struct PlaybackInterruption {
                 self.preparingSilence = false
                 guard episode.localFilename == self.loadedMediaID, store.current?.id == episode.id,
                       !self.loadFailed else { return }
-                self.switchAudio(audio, to: next)
+                if deferInitialSwitch && self.playing && self.timeline.cuts.isEmpty {
+                    self.deferredAudio = (audio, next)
+                    AppLog.playback.notice("Deferring initial silence cuts until pause or seek")
+                } else {
+                    self.switchAudio(audio, to: next)
+                }
             } catch is CancellationError {
                 AppLog.playback.notice("Silence preparation cancelled")
             } catch {
@@ -316,6 +377,11 @@ struct PlaybackInterruption {
         deferredAudio = nil
         silenceUnavailable = true
         AppLog.playback.notice("Trim Silence unavailable reason=\(reason.rawValue, privacy: .public); using original audio")
+        if loading, !timeline.cuts.isEmpty, let episode = store?.current, episode.id == loadedID {
+            load(episode, autoplay: playWhenReady, preparedAsset: originalAsset, seekTarget: position)
+            silenceUnavailable = true
+            return
+        }
         if let originalAsset, !timeline.cuts.isEmpty {
             let clock = player.currentTime().seconds
             let observed = clock.isFinite ? timeline.original(clock) : .nan
@@ -338,14 +404,15 @@ struct PlaybackInterruption {
         store?.listeningStats.end()
     }
 
-    private func switchAudio(_ asset: AVAsset, to next: SilenceTimeline, recovering: Bool = false) {
-        if seekInProgress && !recovering {
+    private func switchAudio(_ asset: AVAsset, to next: SilenceTimeline, recovering: Bool = false,
+                             target: Double? = nil) {
+        if seekInProgress && !recovering && target == nil {
             deferredAudio = (asset, next)
             AppLog.playback.notice("Deferring audio switch until seek completes")
             return
         }
         let current = player.currentTime().seconds
-        if !recovering, player.currentItem?.status == .readyToPlay, current.isFinite {
+        if target == nil, !recovering, player.currentItem?.status == .readyToPlay, current.isFinite {
             position = timeline.original(current)
         }
         AppLog.playback.notice("Switching audio with \(next.cuts.count, privacy: .public) silence cuts")
@@ -355,7 +422,7 @@ struct PlaybackInterruption {
         let item = AVPlayerItem(asset: asset)
         install(item)
         updateSkipBoundaries(for: store?.current)
-        seekPlayer(to: chapterSkipGuard.retryPosition ?? position)
+        seekPlayer(to: target ?? chapterSkipGuard.retryPosition ?? position)
         if playing { player.playImmediately(atRate: Float(effectiveSpeed)) }
     }
 
@@ -375,14 +442,44 @@ struct PlaybackInterruption {
         return EpisodePlaybackProgress(elapsed: position, duration: duration)
     }
     func downloadCompleted(for episode: Episode) {
-        guard episode.id == loadedID, let local = store?.audioURL(episode),
-              player.currentItem != nil, originalAsset?.url != local else { return }
-        // Keep the active session across a same-episode replacement. A pending
-        // explicit Play still owns any failure if audio hasn't started yet.
-        let request: PlaybackRequest? = playing ? .downloadHandoff : playWhenReady
-        pausePlayer()
-        load(episode, autoplay: request)
+        guard let store, let local = store.readableAudio(episode) else { return }
+        if let duration = episode.duration, duration > 0,
+           SilenceLevel.effective(for: episode.podcastID, in: store.defaults) != .off {
+            let previous = analysisQueue
+            analysisQueue = Task(priority: .utility) { [weak self] in
+                await previous?.value
+                guard let self, self.originalAsset?.url != local,
+                      FileManager.default.isReadableFile(atPath: local.path) else { return }
+                self.analysingDownload = local
+                let job = Task(priority: .utility) {
+                    do {
+                        AppLog.playback.notice("Preparing silence cache for download")
+                        _ = try await SilenceAnalysisService.cachedAnalysis(local, duration: duration)
+                        AppLog.playback.notice("Download silence analysis finished")
+                    } catch {
+                        AppLog.playback.notice("Download silence analysis unavailable")
+                    }
+                }
+                self.activeAnalysis = job
+                await job.value
+                self.activeAnalysis = nil
+                self.analysingDownload = nil
+            }
+        }
+        guard episode.id == loadedID, player.currentItem != nil, originalAsset?.url != local else { return }
+        if playing {
+            AppLog.playback.notice("Keeping stream until pause or seek")
+            return
+        }
+        load(episode, autoplay: playWhenReady, seekTarget: loading ? pendingLoadSeek : position)
     }
+
+    private var downloadedStream: Episode? {
+        guard loadedMediaID == nil, let store, let episode = store.current,
+              episode.id == loadedID, store.readableAudio(episode) != nil else { return nil }
+        return episode
+    }
+
     func resume(request: PlaybackRequest = .user) {
         interruption.cancel()
         store?.playbackMessage = nil
@@ -509,6 +606,11 @@ struct PlaybackInterruption {
         let action = recovery.sample(time: time, seeking: seekInProgress,
                                      local: originalAsset != nil, trimmed: !timeline.cuts.isEmpty)
         guard action != .wait else { return }
+        if let episode = downloadedStream {
+            AppLog.playback.notice("Recovering stalled stream from download")
+            load(episode, autoplay: .downloadHandoff, seekTarget: position)
+            return
+        }
         AppLog.playback.notice("Playback stalled at \(self.position, privacy: .public)s clock=\(time, privacy: .public) seeking=\(self.seekInProgress, privacy: .public) recovery=\(String(describing: action), privacy: .public)")
         setAdvancing(false)
         switch action {
@@ -539,6 +641,16 @@ struct PlaybackInterruption {
         deactivateAudioSession()
     }
     private func pausePlayer() {
+        pauseAndSave()
+        guard !loadFailed else { return }
+        if !loading, let episode = downloadedStream {
+            load(episode, autoplay: nil, seekTarget: position)
+        } else if !seekInProgress, let (audio, next) = deferredAudio {
+            deferredAudio = nil
+            switchAudio(audio, to: next)
+        }
+    }
+    private func pauseAndSave() {
         monitor?.cancel()
         advancing = false
         store?.cancelStreamPreparation()
@@ -562,7 +674,9 @@ struct PlaybackInterruption {
         }
     }
     func stop() {
-        pause()
+        interruption.cancel()
+        pauseAndSave()
+        deactivateAudioSession()
         if loadedID != nil { AppLog.playback.notice("Stop") }
         loadTask?.cancel()
         resetSilence()
@@ -586,6 +700,20 @@ struct PlaybackInterruption {
         replayIDs = Set(replayGroup?.memberIDs ?? [])
         replayEnd = replayGroup?.end
         let target = max(0, duration > 0 ? min(duration, seconds) : seconds)
+        if loading {
+            pendingLoadSeek = target
+            position = target
+            return
+        }
+        if let episode = downloadedStream {
+            load(episode, autoplay: playing ? .downloadHandoff : playWhenReady, seekTarget: target)
+            return
+        }
+        if let (audio, next) = deferredAudio {
+            deferredAudio = nil
+            switchAudio(audio, to: next, target: target)
+            return
+        }
         finishListening()
         seekPlayer(to: target)
     }
