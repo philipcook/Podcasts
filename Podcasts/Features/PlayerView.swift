@@ -784,10 +784,10 @@ private struct TranscriptContent: View {
     @State private var selectedMatch: Int?
     @State private var visiblePassages: Set<Int> = []
     @State private var searching = false
-    @Namespace private var passageHighlight
+    @State private var highlightedPassage: Int?
 
     private var followingAnimation: Animation? {
-        reduceMotion ? nil : .easeInOut(duration: 0.25)
+        reduceMotion ? nil : .smooth(duration: 0.55)
     }
 
     var body: some View {
@@ -803,39 +803,62 @@ private struct TranscriptContent: View {
                     searchControls(proxy: proxy)
                 }
 
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        if content.segments.isEmpty {
-                            AnalysisStatus(episode: episode)
+                GeometryReader { viewport in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            if content.segments.isEmpty {
+                                AnalysisStatus(episode: episode)
+                            }
+                            ForEach(content.segments.indices, id: \.self) { index in
+                                passage(index, active: active)
+                                    .anchorPreference(key: TranscriptPassageBounds.self, value: .bounds) {
+                                        [index: $0]
+                                    }
+                                    .id(index)
+                                    .onScrollVisibilityChange { visible in
+                                        if visible { visiblePassages.insert(index) }
+                                        else { visiblePassages.remove(index) }
+                                    }
+                            }
                         }
-                        ForEach(content.segments.indices, id: \.self) { index in
-                            passage(index, active: active)
-                                .id(index)
-                                .onScrollVisibilityChange { visible in
-                                    if visible { visiblePassages.insert(index) }
-                                    else { visiblePassages.remove(index) }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .backgroundPreferenceValue(TranscriptPassageBounds.self) { bounds in
+                            GeometryReader { geometry in
+                                if canSeek, let highlightedPassage, let anchor = bounds[highlightedPassage] {
+                                    let frame = geometry[anchor]
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(.tint.opacity(0.2))
+                                        .frame(width: frame.width, height: frame.height)
+                                        .offset(x: frame.minX, y: frame.minY)
+                                        .animation(followingAnimation, value: highlightedPassage)
                                 }
+                            }
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                         }
+                        // Allow the first and last passages to reach the reading position too.
+                        .padding(.vertical, content.segments.isEmpty ? 8 : viewport.size.height / 2)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 8)
-                    .animation(followingAnimation, value: active)
-                }
-                .onScrollPhaseChange { _, phase in
-                    if phase == .interacting { pauseFollowing() }
-                }
-                .accessibilityScrollAction { edge in
-                    pauseFollowing()
-                    let target: Int?
-                    switch edge {
-                    case .top:
-                        target = visiblePassages.min().map { max(0, $0 - 1) }
-                    case .bottom:
-                        target = visiblePassages.max().map { min(content.segments.count - 1, $0 + 1) }
-                    default:
-                        target = nil
+                    .accessibilityIdentifier("transcript-reader")
+                    .onChange(of: viewport.size) {
+                        if following && isSelected, let active { scroll(to: active, proxy: proxy) }
                     }
-                    if let target { scroll(to: target, proxy: proxy) }
+                    .onScrollPhaseChange { _, phase in
+                        if phase == .interacting { pauseFollowing() }
+                    }
+                    .accessibilityScrollAction { edge in
+                        pauseFollowing()
+                        let target: Int?
+                        switch edge {
+                        case .top:
+                            target = visiblePassages.min().map { max(0, $0 - 1) }
+                        case .bottom:
+                            target = visiblePassages.max().map { min(content.segments.count - 1, $0 + 1) }
+                        default:
+                            target = nil
+                        }
+                        if let target { scroll(to: target, proxy: proxy) }
+                    }
                 }
                 .overlay(alignment: .bottom) {
                     if canSeek && !following {
@@ -852,6 +875,11 @@ private struct TranscriptContent: View {
             .padding(.horizontal)
             .padding(.top, 8)
             .onChange(of: active, initial: true) {
+                if let active {
+                    highlightedPassage = active
+                } else if !canSeek || highlightedPassage.map({ store.playback.position < content.segments[$0].start }) == true {
+                    highlightedPassage = nil
+                }
                 if following && isSelected, let active { scroll(to: active, proxy: proxy) }
             }
             .onChange(of: isSelected) {
@@ -876,6 +904,8 @@ private struct TranscriptContent: View {
     private func searchControls(proxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             TranscriptSearchBar(text: $query)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, -8)
             if !query.isEmpty {
                 HStack {
                     if searching {
@@ -902,48 +932,32 @@ private struct TranscriptContent: View {
 
     private func passage(_ index: Int, active: Int?) -> some View {
         let segment = content.segments[index]
-        return VStack(alignment: .leading, spacing: 4) {
-            if index.isMultiple(of: 30) {
-                Text(TimeText.clock(segment.start))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.tint)
-                    .padding(.top, index == 0 ? 0 : 12)
-            }
+        return Group {
             if canSeek {
                 Button {
                     if store.playback.canSeekTranscript(for: episode) {
                         store.playback.seek(segment.start)
                     }
                 } label: {
-                    passageText(index, active: active)
+                    passageText(index)
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Seek to this passage")
                 .accessibilityValue(active == index ? Text("Current passage") : Text(""))
                 .accessibilityIdentifier("transcript-passage-\(index)")
             } else {
-                passageText(index, active: active)
+                passageText(index)
             }
         }
     }
 
-    private func passageText(_ index: Int, active: Int?) -> some View {
+    private func passageText(_ index: Int) -> some View {
         highlightedText(index)
             .foregroundStyle(.primary)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 3)
             .padding(.horizontal, 4)
-            .background {
-                if active == index {
-                    if reduceMotion {
-                        RoundedRectangle(cornerRadius: 6).fill(.tint.opacity(0.2))
-                    } else {
-                        RoundedRectangle(cornerRadius: 6).fill(.tint.opacity(0.2))
-                            .matchedGeometryEffect(id: "current-passage", in: passageHighlight)
-                    }
-                }
-            }
             .contentShape(Rectangle())
     }
 
@@ -986,21 +1000,34 @@ private struct TranscriptContent: View {
     }
 }
 
+private struct TranscriptPassageBounds: PreferenceKey {
+    static var defaultValue: [Int: Anchor<CGRect>] { [:] }
+
+    static func reduce(value: inout [Int: Anchor<CGRect>], nextValue: () -> [Int: Anchor<CGRect>]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
 private struct TranscriptSearchBar: UIViewRepresentable {
+    @Environment(\.colorScheme) private var colorScheme
     @Binding var text: String
 
     func makeUIView(context: Context) -> UISearchBar {
         let searchBar = UISearchBar()
-        searchBar.searchBarStyle = .minimal
+        searchBar.searchBarStyle = .prominent
+        searchBar.backgroundImage = UIImage()
         searchBar.placeholder = String(localized: "Search Transcript")
         searchBar.autocorrectionType = .no
         searchBar.autocapitalizationType = .none
+        searchBar.searchTextField.adjustsFontForContentSizeCategory = true
+        searchBar.searchTextField.font = .preferredFont(forTextStyle: .body)
         searchBar.delegate = context.coordinator
         return searchBar
     }
 
     func updateUIView(_ searchBar: UISearchBar, context: Context) {
         context.coordinator.text = $text
+        searchBar.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
         if searchBar.text != text { searchBar.text = text }
     }
 

@@ -144,6 +144,13 @@ import XCTest
         app.swipeLeft()
         app.swipeLeft()
         XCTAssertTrue(app.buttons["transcript-passage-5"].waitForExistence(timeout: 5))
+        let reader = app.scrollViews["transcript-reader"]
+        XCTAssertTrue(reader.exists)
+        XCTAssertFalse(reader.staticTexts["0:00"].exists)
+        expectation(for: NSPredicate { _, _ in
+            abs(app.buttons["transcript-passage-5"].frame.midY - reader.frame.midY) < 3
+        }, evaluatedWith: reader)
+        waitForExpectations(timeout: 5)
         app.swipeUp()
         let resume = app.buttons["Resume Following"]
         XCTAssertTrue(resume.waitForExistence(timeout: 5))
@@ -152,6 +159,9 @@ import XCTest
         XCTAssertTrue(passage.waitForExistence(timeout: 5))
         passage.tap()
         expectation(for: NSPredicate(format: "value == %@", "Current passage"), evaluatedWith: passage)
+        expectation(for: NSPredicate { _, _ in
+            abs(passage.frame.midY - reader.frame.midY) < 3
+        }, evaluatedWith: passage)
         waitForExpectations(timeout: 5)
     }
 
