@@ -99,6 +99,57 @@ import XCTest
         XCTAssertTrue(end.isHittable)
     }
 
+    func testTranscriptSearchAndResumeFollowing() {
+        let app = XCUIApplication()
+        app.launchArguments = ["UI_TESTING"]
+        app.launchEnvironment["UI_TEST_TRANSCRIPT"] = "1"
+        app.launch()
+        app.tabBars.buttons["Queue"].tap()
+        app.cells.containing(.staticText, identifier: "Episode 1").firstMatch.staticTexts["Episode 1"].tap()
+        XCTAssertTrue(app.buttons["Chapters"].waitForExistence(timeout: 5))
+        app.buttons["Chapters"].tap()
+        app.swipeLeft()
+        app.swipeLeft()
+        XCTAssertTrue(app.buttons["Copy Transcript"].waitForExistence(timeout: 5))
+        let search = app.textFields["Search Transcript"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("needle")
+        let next = app.buttons["Next Match"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertTrue(next.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        next.tap()
+        XCTAssertTrue(app.staticTexts["Match 1 of 4"].waitForExistence(timeout: 5))
+        let resume = app.buttons["Resume Following"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        resume.tap()
+        XCTAssertEqual(search.value as? String, "needle")
+        XCTAssertFalse(resume.exists)
+    }
+
+    func testTranscriptManualScrollAndPassageSeek() {
+        let app = XCUIApplication()
+        app.launchArguments = ["UI_TESTING"]
+        app.launchEnvironment["UI_TEST_TRANSCRIPT"] = "1"
+        app.launch()
+        app.tabBars.buttons["Queue"].tap()
+        app.cells.containing(.staticText, identifier: "Episode 1").firstMatch.staticTexts["Episode 1"].tap()
+        XCTAssertTrue(app.buttons["Chapters"].waitForExistence(timeout: 5))
+        app.buttons["Chapters"].tap()
+        app.swipeLeft()
+        app.swipeLeft()
+        XCTAssertTrue(app.buttons["transcript-passage-5"].waitForExistence(timeout: 5))
+        app.swipeUp()
+        let resume = app.buttons["Resume Following"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        resume.tap()
+        let passage = app.buttons["transcript-passage-6"]
+        XCTAssertTrue(passage.waitForExistence(timeout: 5))
+        passage.tap()
+        expectation(for: NSPredicate(format: "value == %@", "Current passage"), evaluatedWith: passage)
+        waitForExpectations(timeout: 5)
+    }
+
     func testListSortControls() {
         let app = XCUIApplication()
         app.launchArguments = ["UI_TESTING"]

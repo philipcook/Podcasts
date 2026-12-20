@@ -364,13 +364,22 @@ import UserNotifications
             store.context.insert(episode)
             store.episodes.append(episode)
         }
-        if ProcessInfo.processInfo.environment["UI_TEST_OFFLINE"] == "1", let current = store.current {
+        let transcriptFixture = ProcessInfo.processInfo.environment["UI_TEST_TRANSCRIPT"] == "1"
+        if (ProcessInfo.processInfo.environment["UI_TEST_OFFLINE"] == "1" || transcriptFixture),
+           let current = store.current {
             let filename = "ui-test-offline.wav"
             try writeAudio(to: DownloadManager.directory.appendingPathComponent(filename))
             current.localFilename = filename
             current.downloadState = "Downloaded"
             current.duration = 10
             current.progress = 1
+            if transcriptFixture {
+                current.transcriptMediaID = filename
+                current.transcript = (0..<40).map { index in
+                    TranscriptSegment(id: index, start: Double(index) * 0.2, end: Double(index + 1) * 0.2,
+                                      text: index.isMultiple(of: 10) ? "Needle passage \(index)." : "Passage \(index).")
+                }
+            }
             store.updateNetwork(false)
             store.playback.restore()
         }

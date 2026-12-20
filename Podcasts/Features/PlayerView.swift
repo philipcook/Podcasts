@@ -282,7 +282,7 @@ struct PlayerView: View {
                             .tag(PlayerTab.chapters)
                         ShowNotesView(episode: episode, usesArtworkBackground: usesArtwork)
                             .tag(PlayerTab.showNotes)
-                        TranscriptView(episode: episode)
+                        TranscriptView(episode: episode, isSelected: selection == .transcript)
                             .tag(PlayerTab.transcript)
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
@@ -641,6 +641,7 @@ struct ChaptersView: View {
 struct TranscriptView: View {
     @Environment(AppStore.self) private var store
     let episode: Episode
+    var isSelected = true
     @State private var presentation: (Input, Presentation)? = nil
 
     private struct Input: Equatable {
@@ -650,8 +651,36 @@ struct TranscriptView: View {
     }
 
     struct Presentation: Sendable {
+        struct Timing: Sendable {
+            let index: Int
+            let start: Double
+            let end: Double
+            let maximumEnd: Double
+        }
+
+        let id = UUID()
+        let segments: [TranscriptSegment]
         let paragraphs: [TranscriptSegment]
         let copyText: String
+        let timings: [Timing]
+
+        func passage(at time: Double) -> Int? {
+            guard time.isFinite else { return nil }
+            var lower = 0
+            var upper = timings.count
+            while lower < upper {
+                let middle = (lower + upper) / 2
+                if timings[middle].start <= time { lower = middle + 1 }
+                else { upper = middle }
+            }
+            while lower > 0 {
+                lower -= 1
+                let timing = timings[lower]
+                if timing.maximumEnd <= time { break }
+                if time < timing.end { return timing.index }
+            }
+            return nil
+        }
     }
 
     nonisolated static func paragraphs(from transcript: [TranscriptSegment]) -> [TranscriptSegment] {
@@ -666,46 +695,288 @@ struct TranscriptView: View {
     @concurrent nonisolated static func prepare(_ segments: [TranscriptSegment]) async -> Presentation {
         let paragraphs = Self.paragraphs(from: segments)
         let copyText = paragraphs.map { "\(TimeText.clock($0.start))\n\($0.text)" }.joined(separator: "\n\n")
-        return Presentation(paragraphs: paragraphs, copyText: copyText)
+        let sorted = segments.enumerated().filter {
+            $0.element.start.isFinite && $0.element.end.isFinite && $0.element.end > $0.element.start
+        }.sorted {
+            $0.element.start == $1.element.start ? $0.offset < $1.offset : $0.element.start < $1.element.start
+        }
+        var maximumEnd = -Double.infinity
+        let timings = sorted.map { index, segment in
+            maximumEnd = max(maximumEnd, segment.end)
+            return Presentation.Timing(index: index, start: segment.start, end: segment.end, maximumEnd: maximumEnd)
+        }
+        return Presentation(segments: segments, paragraphs: paragraphs, copyText: copyText, timings: timings)
     }
 
     var body: some View {
         let input = Input(episodeID: episode.id, mediaID: episode.savedTranscriptMediaID, segments: episode.savedTranscript)
         let content = presentation.flatMap { $0.0 == input ? $0.1 : nil }
-        let paragraphs = content?.paragraphs ?? []
-        let canSeek = store.playback.canSeekTranscript(for: episode)
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
-                Button("Copy Transcript", systemImage: "doc.on.doc") {
-                    guard let content else { return }
-                    UIPasteboard.general.string = content.copyText
-                }
-                .disabled(paragraphs.isEmpty)
-                if input.segments.isEmpty { AnalysisStatus(episode: episode) }
-                else if content == nil { ProgressView() }
-                ForEach(paragraphs) { segment in
-                    Button {
-                        if store.playback.canSeekTranscript(for: episode) { store.playback.seek(segment.start) }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(TimeText.clock(segment.start)).font(.caption.monospacedDigit()).foregroundStyle(.tint)
-                            Text(segment.text).foregroundStyle(.primary).textSelection(.enabled)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
+        Group {
+            if let content {
+                TranscriptContent(episode: episode, content: content, isSelected: isSelected,
+                                  canSeek: store.playback.canSeekTranscript(for: episode))
+                    .id(content.id)
+            } else if input.segments.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        Button("Copy Transcript", systemImage: "doc.on.doc") {}
+                            .disabled(true)
+                        AnalysisStatus(episode: episode)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!canSeek)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
                 }
+            } else {
+                ProgressView()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal)
-            .padding(.vertical, 8)
         }
         .task(id: input) {
             let prepared = await Self.prepare(input.segments)
             guard !Task.isCancelled else { return }
             presentation = (input, prepared)
+        }
+    }
+}
+
+struct TranscriptSearch {
+    struct Match: Sendable {
+        let passage: Int
+        let range: Range<String.Index>
+    }
+
+    struct Results: Sendable {
+        var matches: [Match] = []
+        var byPassage: [Int: [Int]] = [:]
+    }
+
+    @concurrent nonisolated static func find(_ query: String, in segments: [TranscriptSegment]) async -> Results {
+        guard !query.isEmpty else { return Results() }
+        var results = Results()
+        for (index, segment) in segments.enumerated() {
+            guard !Task.isCancelled else { return Results() }
+            let text = segment.text
+            var start = text.startIndex
+            while start < text.endIndex,
+                  let range = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive],
+                                         range: start..<text.endIndex, locale: .current),
+                  !range.isEmpty {
+                results.byPassage[index, default: []].append(results.matches.count)
+                results.matches.append(Match(passage: index, range: range))
+                start = range.upperBound
+            }
+        }
+        return results
+    }
+}
+
+private struct TranscriptContent: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let episode: Episode
+    let content: TranscriptView.Presentation
+    let isSelected: Bool
+    let canSeek: Bool
+    @State private var following = true
+    @State private var query = ""
+    @State private var results = TranscriptSearch.Results()
+    @State private var selectedMatch: Int?
+    @State private var visiblePassages: Set<Int> = []
+    @State private var searching = false
+
+    var body: some View {
+        let active = canSeek ? content.passage(at: store.playback.position) : nil
+        ScrollViewReader { proxy in
+            VStack(alignment: .leading, spacing: 8) {
+                Button("Copy Transcript", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = content.copyText
+                }
+                .disabled(content.segments.isEmpty)
+
+                if !content.segments.isEmpty {
+                    searchControls(proxy: proxy)
+                }
+
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        if content.segments.isEmpty {
+                            AnalysisStatus(episode: episode)
+                        }
+                        ForEach(content.segments.indices, id: \.self) { index in
+                            passage(index, active: active)
+                                .id(index)
+                                .onScrollVisibilityChange { visible in
+                                    if visible { visiblePassages.insert(index) }
+                                    else { visiblePassages.remove(index) }
+                                }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 8)
+                }
+                .onScrollPhaseChange { _, phase in
+                    if phase == .interacting { pauseFollowing() }
+                }
+                .accessibilityScrollAction { edge in
+                    pauseFollowing()
+                    let target: Int?
+                    switch edge {
+                    case .top:
+                        target = visiblePassages.min().map { max(0, $0 - 1) }
+                    case .bottom:
+                        target = visiblePassages.max().map { min(content.segments.count - 1, $0 + 1) }
+                    default:
+                        target = nil
+                    }
+                    if let target { scroll(to: target, proxy: proxy) }
+                }
+                .overlay(alignment: .bottom) {
+                    if canSeek && !following {
+                        Button("Resume Following", systemImage: "location.fill") {
+                            following = true
+                            AppLog.ui.notice("Resumed transcript following")
+                            if let active { scroll(to: active, proxy: proxy) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .padding(.bottom, 8)
+                    }
+                }
+            }
+            .padding(.horizontal)
+            .padding(.top, 8)
+            .onChange(of: active, initial: true) {
+                if following && isSelected, let active { scroll(to: active, proxy: proxy) }
+            }
+            .onChange(of: isSelected) {
+                if following && isSelected, let active { scroll(to: active, proxy: proxy) }
+            }
+            .onChange(of: query) {
+                results = TranscriptSearch.Results()
+                selectedMatch = nil
+                searching = !query.isEmpty
+                if !query.isEmpty { pauseFollowing() }
+            }
+            .task(id: query) {
+                let searched = query
+                let found = await TranscriptSearch.find(searched, in: content.segments)
+                guard !Task.isCancelled, searched == query else { return }
+                results = found
+                searching = false
+            }
+        }
+    }
+
+    private func searchControls(proxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                TextField("Search Transcript", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                if !query.isEmpty {
+                    Button("Clear Search", systemImage: "xmark.circle.fill") { query = "" }
+                        .labelStyle(.iconOnly)
+                }
+            }
+            if !query.isEmpty {
+                HStack {
+                    if searching {
+                        Text("Searching")
+                    } else if results.matches.isEmpty {
+                        Text("No Matches")
+                    } else if let selectedMatch {
+                        Text("Match \(selectedMatch + 1) of \(results.matches.count)")
+                    } else {
+                        Text("\(results.matches.count) matches")
+                    }
+                    Spacer()
+                    Button("Previous Match", systemImage: "chevron.up") { navigate(-1, proxy: proxy) }
+                        .disabled(results.matches.isEmpty)
+                    Button("Next Match", systemImage: "chevron.down") { navigate(1, proxy: proxy) }
+                        .disabled(results.matches.isEmpty)
+                }
+                .font(.caption)
+                .buttonStyle(.borderless)
+                .labelStyle(.iconOnly)
+            }
+        }
+    }
+
+    private func passage(_ index: Int, active: Int?) -> some View {
+        let segment = content.segments[index]
+        return VStack(alignment: .leading, spacing: 4) {
+            if index.isMultiple(of: 30) {
+                Text(TimeText.clock(segment.start))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.tint)
+                    .padding(.top, index == 0 ? 0 : 12)
+            }
+            if canSeek {
+                Button {
+                    if store.playback.canSeekTranscript(for: episode) {
+                        store.playback.seek(segment.start)
+                    }
+                } label: {
+                    passageText(index, active: active)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Seek to this passage")
+                .accessibilityValue(active == index ? Text("Current passage") : Text(""))
+                .accessibilityIdentifier("transcript-passage-\(index)")
+            } else {
+                passageText(index, active: active)
+            }
+        }
+    }
+
+    private func passageText(_ index: Int, active: Int?) -> some View {
+        highlightedText(index)
+            .foregroundStyle(.primary)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 3)
+            .padding(.horizontal, 4)
+            .background {
+                if active == index {
+                    RoundedRectangle(cornerRadius: 6).fill(.tint.opacity(0.2))
+                }
+            }
+            .contentShape(Rectangle())
+    }
+
+    private func highlightedText(_ index: Int) -> Text {
+        let text = content.segments[index].text
+        var result = Text("")
+        var start = text.startIndex
+        for matchIndex in results.byPassage[index] ?? [] {
+            let range = results.matches[matchIndex].range
+            let prefix = Text(String(text[start..<range.lowerBound]))
+            result = Text("\(result)\(prefix)")
+            let match = Text(String(text[range])).bold().underline()
+                .foregroundColor(matchIndex == selectedMatch ? .accentColor : nil)
+            result = Text("\(result)\(match)")
+            start = range.upperBound
+        }
+        let suffix = Text(String(text[start...]))
+        return Text("\(result)\(suffix)")
+    }
+
+    private func navigate(_ direction: Int, proxy: ScrollViewProxy) {
+        guard !results.matches.isEmpty else { return }
+        pauseFollowing()
+        let count = results.matches.count
+        let next = selectedMatch.map { ($0 + direction + count) % count } ?? (direction > 0 ? 0 : count - 1)
+        selectedMatch = next
+        scroll(to: results.matches[next].passage, proxy: proxy)
+    }
+
+    private func pauseFollowing() {
+        guard following else { return }
+        following = false
+        AppLog.ui.notice("Paused transcript following")
+    }
+
+    private func scroll(to index: Int, proxy: ScrollViewProxy) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+            proxy.scrollTo(index, anchor: .center)
         }
     }
 }

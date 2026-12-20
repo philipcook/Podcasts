@@ -714,7 +714,7 @@ struct PlaybackInterruption {
         loadedID == episode.id && !loading && !loadFailed
     }
     func canSeekTranscript(for episode: Episode) -> Bool {
-        loadedID == episode.id && loadedMediaID != nil &&
+        !loading && !loadFailed && player.currentItem != nil && loadedID == episode.id && loadedMediaID != nil &&
             loadedMediaID == episode.localFilename && loadedMediaID == episode.savedTranscriptMediaID
     }
     private func tick(_ seconds: Double) {

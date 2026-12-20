@@ -146,6 +146,50 @@ final class TranscriptViewTests: XCTestCase {
                            transcript.map(\.text).joined(separator: " "))
         }
     }
+
+    func testPassageLookupHandlesGapsBoundariesAndOverlaps() async {
+        let segments = [
+            TranscriptSegment(id: 20, start: 2, end: 10, text: "Long"),
+            TranscriptSegment(id: 7, start: 4, end: 6, text: "Short"),
+            TranscriptSegment(id: 70, start: 12, end: 13, text: "Last")
+        ]
+        let presentation = await TranscriptView.prepare(segments)
+        XCTAssertNil(presentation.passage(at: 1.99))
+        XCTAssertEqual(presentation.passage(at: 2), 0)
+        XCTAssertEqual(presentation.passage(at: 4), 1)
+        XCTAssertEqual(presentation.passage(at: 6), 0)
+        XCTAssertNil(presentation.passage(at: 10))
+        XCTAssertEqual(presentation.passage(at: 12), 2)
+        XCTAssertNil(presentation.passage(at: 13))
+        XCTAssertNil(presentation.passage(at: .nan))
+    }
+
+    func testPassageLookupUsesLatestStartEvenWhenInputIsUnordered() async {
+        let segments = [
+            TranscriptSegment(id: 7, start: 5, end: 6, text: "Later"),
+            TranscriptSegment(id: 200, start: 1, end: 10, text: "Earlier"),
+            TranscriptSegment(id: 4, start: 6, end: 7, text: "Adjacent")
+        ]
+        let presentation = await TranscriptView.prepare(segments)
+        XCTAssertEqual(presentation.passage(at: 5), 0)
+        XCTAssertEqual(presentation.passage(at: 6), 2)
+        XCTAssertEqual(presentation.passage(at: 7), 1)
+    }
+
+    func testTranscriptSearchFindsUnicodeMatchesWithoutChangingText() async {
+        let segments = [
+            TranscriptSegment(id: 10, start: 0, end: 1, text: "Café and CAFE"),
+            TranscriptSegment(id: 99, start: 1, end: 2, text: "A café.")
+        ]
+        let results = await TranscriptSearch.find("cafe", in: segments)
+        XCTAssertEqual(results.matches.map(\.passage), [0, 0, 1])
+        XCTAssertEqual(results.byPassage[0], [0, 1])
+        XCTAssertEqual(results.matches.map { String(segments[$0.passage].text[$0.range]) }, ["Café", "CAFE", "café"])
+        let empty = await TranscriptSearch.find("", in: segments)
+        let missing = await TranscriptSearch.find("absent", in: segments)
+        XCTAssertTrue(empty.matches.isEmpty)
+        XCTAssertTrue(missing.matches.isEmpty)
+    }
 }
 
 final class WidgetPublicationTests: XCTestCase {
