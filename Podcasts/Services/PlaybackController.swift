@@ -276,7 +276,7 @@ struct PlaybackInterruption {
     // Only a cache hit may delay first play for composition. Never wait for a decode.
     private func prepareCachedAudio(_ asset: AVURLAsset, episode: Episode, library: AppStore) async throws {
         let level = SilenceLevel.effective(for: episode.podcastID, in: library.defaults)
-        guard asset.isFileURL, duration > 0, level != .off, !silenceUnavailable else { return }
+        guard asset.url.isFileURL, duration > 0, level != .off, !silenceUnavailable else { return }
         let speed = effectiveSpeed
         do {
             guard let ranges = try await SilenceCache.shared.lookup(asset.url, duration: duration) else { return }
