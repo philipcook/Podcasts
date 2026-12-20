@@ -2032,6 +2032,89 @@ private actor RefreshLoader {
         store.playback.stop()
     }
 
+    func testCurrentEpisodeActionsAdvanceToNextOfflineDownload() throws {
+        for action in [EpisodeAction.markPlayed, .archive] {
+            let store = try store()
+            try store.subscribe(feed())
+            store.updateNetwork(false)
+            let rows = store.episodes.sorted { $0.title < $1.title }
+            let current = rows[0]
+            current.placement = .current
+            current.progress = 3
+            store.playback.restore()
+            let file = DownloadManager.directory.appendingPathComponent(UUID().uuidString + ".wav")
+            try UITestFixtures.writeAudio(to: file)
+            defer { store.playback.stop(); try? FileManager.default.removeItem(at: file) }
+            rows[2].localFilename = file.lastPathComponent
+            rows[3].localFilename = file.lastPathComponent
+            store.enqueue(Array(rows.dropFirst()), first: false)
+
+            action.perform(current, store: store, inbox: false, onGoToPodcast: nil)
+
+            XCTAssertEqual(current.placement, .history)
+            XCTAssertEqual(current.played, action == .markPlayed)
+            XCTAssertEqual(current.progress, 3)
+            XCTAssertEqual(store.current?.id, rows[2].id)
+            XCTAssertTrue(store.playback.isStarting || store.playback.playing)
+            XCTAssertEqual(store.queue.map(\.id), [rows[1].id, rows[3].id])
+            store.finishInteractionWork()
+            let reloaded = try AppStore(context: ModelContext(store.container), defaults: store.defaults)
+            XCTAssertEqual(reloaded.current?.id, rows[2].id)
+            XCTAssertEqual(reloaded.queue.map(\.id), [rows[1].id, rows[3].id])
+        }
+    }
+
+    func testCurrentEpisodeActionsRespectEndOfEpisodeTimer() throws {
+        for action in [EpisodeAction.markPlayed, .archive] {
+            let store = try store()
+            try store.subscribe(feed())
+            store.updateNetwork(false)
+            let current = store.inbox[0]
+            current.placement = .current
+            let next = try XCTUnwrap(store.episodes.first { $0.id != current.id })
+            let file = DownloadManager.directory.appendingPathComponent(UUID().uuidString + ".wav")
+            try UITestFixtures.writeAudio(to: file)
+            defer { store.playback.stop(); try? FileManager.default.removeItem(at: file) }
+            next.localFilename = file.lastPathComponent
+            store.enqueue(next, first: true)
+            store.playback.setTimer(minutes: nil, episode: current.id)
+
+            action.perform(current, store: store, inbox: false, onGoToPodcast: nil)
+
+            XCTAssertNil(store.current)
+            XCTAssertFalse(store.playback.playing)
+            XCTAssertFalse(store.playback.isStarting)
+            XCTAssertEqual(store.queue.map(\.id), [next.id])
+            XCTAssertFalse(store.playback.consumeEndTimer(for: current.id))
+        }
+    }
+
+    func testCurrentEpisodeActionsStopWhenNoQueuedAudioIsAvailable() throws {
+        for action in [EpisodeAction.markPlayed, .archive] {
+            for hasNext in [false, true] {
+                let store = try store()
+                try store.subscribe(feed())
+                store.updateNetwork(false)
+                let current = store.inbox[0]
+                current.placement = .current
+                if hasNext {
+                    let next = try XCTUnwrap(store.episodes.first { $0.id != current.id })
+                    store.enqueue(next, first: true)
+                }
+                let queuedIDs = store.queue.map(\.id)
+
+                action.perform(current, store: store, inbox: false, onGoToPodcast: nil)
+
+                XCTAssertEqual(current.placement, .history)
+                XCTAssertEqual(current.played, action == .markPlayed)
+                XCTAssertNil(store.current)
+                XCTAssertFalse(store.playback.playing)
+                XCTAssertFalse(store.playback.isStarting)
+                XCTAssertEqual(store.queue.map(\.id), queuedIDs)
+            }
+        }
+    }
+
     func testOfflineCompletionLeavesUndownloadedEpisodesInOrder() throws {
         let store = try store()
         store.updateNetwork(false)

@@ -74,9 +74,14 @@ extension AppStore {
     func archive(_ episode: Episode, played: Bool = false) {
         logger.notice("Archive\(played ? " as played" : "", privacy: .public): \(episode.id.uuidString, privacy: .public)")
         let wasCurrent = episode.placement == .current
+        let next = wasCurrent && !playback.consumeEndTimer(for: episode.id) ? nextPlayableEpisode : nil
         archiveWithoutSaving(episode, played: played)
         persist()
-        if wasCurrent { refreshAccentColor() }
+        if wasCurrent {
+            logger.notice("Archived Now Playing; next: \(next?.id.uuidString ?? "none", privacy: .public)")
+            if let next { play(next, request: .queueAdvance) }
+            else { refreshAccentColor() }
+        }
     }
 
     func markUnplayed(_ episode: Episode) {
@@ -122,10 +127,8 @@ extension AppStore {
 
     func completeCurrent() {
         guard let current else { return }
-        let next = playback.consumeEndTimer(for: current.id) ? nil : nextPlayableEpisode
-        logger.notice("Completed \(current.id.uuidString, privacy: .public); next: \(next?.id.uuidString ?? "none", privacy: .public)")
+        logger.notice("Completed \(current.id.uuidString, privacy: .public)")
         archive(current, played: true)
-        if let next { play(next, request: .queueAdvance) }
     }
     func reorder(from source: IndexSet, to destination: Int) {
         var reordered = queue
