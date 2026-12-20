@@ -119,10 +119,19 @@ import XCTest
         let search = app.searchFields["Search Transcript"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
+        let done = app.buttons["transcript-search-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        search.tap()
         search.typeText("needle")
         let next = app.buttons["Next Match"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         XCTAssertTrue(next.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(search.value as? String, "needle")
         next.tap()
         XCTAssertTrue(app.staticTexts["Match 1 of 4"].waitForExistence(timeout: 5))
         let resume = app.buttons["Resume Following"]

@@ -785,6 +785,7 @@ private struct TranscriptContent: View {
     @State private var visiblePassages: Set<Int> = []
     @State private var searching = false
     @State private var highlightedPassage: Int?
+    @State private var searchFocused = false
 
     private var followingAnimation: Animation? {
         reduceMotion ? nil : .smooth(duration: 0.55)
@@ -840,6 +841,7 @@ private struct TranscriptContent: View {
                         .padding(.vertical, content.segments.isEmpty ? 8 : viewport.size.height / 2)
                     }
                     .accessibilityIdentifier("transcript-reader")
+                    .scrollDismissesKeyboard(.interactively)
                     .onChange(of: viewport.size) {
                         if following && isSelected, let active { scroll(to: active, proxy: proxy) }
                     }
@@ -868,6 +870,8 @@ private struct TranscriptContent: View {
                             if let active { scroll(to: active, proxy: proxy) }
                         }
                         .buttonStyle(.borderedProminent)
+                        .tint(.white)
+                        .foregroundStyle(.black)
                         .padding(.bottom, 8)
                     }
                 }
@@ -884,6 +888,7 @@ private struct TranscriptContent: View {
             }
             .onChange(of: isSelected) {
                 if following && isSelected, let active { scroll(to: active, proxy: proxy) }
+                if !isSelected { searchFocused = false }
             }
             .onChange(of: query) {
                 results = TranscriptSearch.Results()
@@ -903,9 +908,15 @@ private struct TranscriptContent: View {
 
     private func searchControls(proxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            TranscriptSearchBar(text: $query)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, -8)
+            HStack {
+                TranscriptSearchBar(text: $query, isFocused: $searchFocused)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, -8)
+                if searchFocused {
+                    Button("Done") { searchFocused = false }
+                        .accessibilityIdentifier("transcript-search-done")
+                }
+            }
             if !query.isEmpty {
                 HStack {
                     if searching {
@@ -1011,6 +1022,7 @@ private struct TranscriptPassageBounds: PreferenceKey {
 private struct TranscriptSearchBar: UIViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Binding var text: String
+    @Binding var isFocused: Bool
 
     func makeUIView(context: Context) -> UISearchBar {
         let searchBar = UISearchBar()
@@ -1027,8 +1039,12 @@ private struct TranscriptSearchBar: UIViewRepresentable {
 
     func updateUIView(_ searchBar: UISearchBar, context: Context) {
         context.coordinator.text = $text
+        context.coordinator.isFocused = $isFocused
         searchBar.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
         if searchBar.text != text { searchBar.text = text }
+        if !isFocused && searchBar.searchTextField.isFirstResponder {
+            searchBar.searchTextField.resignFirstResponder()
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISearchBar, context: Context) -> CGSize? {
@@ -1037,14 +1053,26 @@ private struct TranscriptSearchBar: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text)
+        Coordinator(text: $text, isFocused: $isFocused)
     }
 
     final class Coordinator: NSObject, UISearchBarDelegate {
         var text: Binding<String>
+        var isFocused: Binding<Bool>
 
-        init(text: Binding<String>) {
+        init(text: Binding<String>, isFocused: Binding<Bool>) {
             self.text = text
+            self.isFocused = isFocused
+        }
+
+        func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) {
+            isFocused.wrappedValue = true
+            AppLog.ui.notice("Focused transcript search")
+        }
+
+        func searchBarTextDidEndEditing(_ searchBar: UISearchBar) {
+            if isFocused.wrappedValue { isFocused.wrappedValue = false }
+            AppLog.ui.notice("Dismissed transcript search keyboard")
         }
 
         func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
@@ -1052,7 +1080,7 @@ private struct TranscriptSearchBar: UIViewRepresentable {
         }
 
         func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
-            searchBar.resignFirstResponder()
+            searchBar.searchTextField.resignFirstResponder()
         }
     }
 }
