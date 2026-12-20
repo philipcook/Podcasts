@@ -267,35 +267,35 @@ struct PlayerView: View {
                     }
                 }
                 .foregroundStyle(playerForeground)
-                GeometryReader { page in
-                    TabView(selection: $selection) {
-                        ScrollView {
-                            playerContent(for: episode, availableHeight: page.size.height, accent: accent)
-                                .padding(.horizontal)
-                                .frame(minHeight: page.size.height)
+                TabView(selection: $selection) {
+                    VStack(spacing: 0) {
+                        GeometryReader { page in
+                            ScrollView {
+                                playerContent(for: episode, availableHeight: page.size.height, accent: accent)
+                                    .padding(.horizontal)
+                                    .frame(minHeight: page.size.height)
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
                         }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .tag(PlayerTab.nowPlaying)
-
-                        ChaptersView(episode: episode, embeddedInPlayer: true,
-                                     isSelected: selection == .chapters)
-                            .tag(PlayerTab.chapters)
-                        ShowNotesView(episode: episode, usesArtworkBackground: usesArtwork)
-                            .tag(PlayerTab.showNotes)
-                        TranscriptView(episode: episode, isSelected: selection == .transcript)
-                            .tag(PlayerTab.transcript)
+                        PlayerToolbar(episode: episode) { destination = .podcast($0) }
+                            .tint(accent)
+                            .artworkMenuAppearance(backgroundStyle)
                     }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .tag(PlayerTab.nowPlaying)
+
+                    ChaptersView(episode: episode, embeddedInPlayer: true,
+                                 isSelected: selection == .chapters)
+                        .tag(PlayerTab.chapters)
+                    ShowNotesView(episode: episode, usesArtworkBackground: usesArtwork)
+                        .tag(PlayerTab.showNotes)
+                    TranscriptView(episode: episode, isSelected: selection == .transcript)
+                        .tag(PlayerTab.transcript)
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
                 .podcastForeground(backgroundStyle)
                 .tint(usesArtwork ? Color.white : Color.accentColor)
                 .transformEnvironment(\.colorScheme) { scheme in
                     if usesArtwork { scheme = .dark }
-                }
-                if selection == .nowPlaying {
-                    PlayerToolbar(episode: episode) { destination = .podcast($0) }
-                        .tint(accent)
-                        .artworkMenuAppearance(backgroundStyle)
                 }
             }
             .contentShape(Rectangle())
