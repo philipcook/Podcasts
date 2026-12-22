@@ -519,13 +519,53 @@ private actor RefreshLoader {
                     isAdvertisement: false, marker: .content, imported: true)
         ]
 
-        XCTAssertEqual(ShortcutChapters.migrateLegacyUnconfirmedPromotions(&chapters), 1)
+        XCTAssertEqual(ShortcutChapters.migrateLegacyUnconfirmedBreaks(&chapters), 1)
         XCTAssertEqual(chapters[0].kind, .advert)
         XCTAssertTrue(chapters[0].isAdvertisement)
         XCTAssertEqual(chapters[0].title, "Custodian")
         XCTAssertEqual(chapters[0].displayTitle, "Advert: Custodian")
         XCTAssertFalse(chapters[0].isIncluded)
         XCTAssertEqual(chapters[1].kind, .content)
+    }
+
+    func testLegacyUnconfirmedAdvertsMigrateAndPersistOnReload() throws {
+        let store = try store()
+        try store.subscribe(feed(episodeCount: 1))
+        let episode = try XCTUnwrap(store.episodes.first)
+        episode.chapters = [
+            Chapter(id: "legacy", title: "Unconfirmed advert: Loveable", start: 10, end: 198,
+                    isAdvertisement: false, marker: .content, imported: true),
+            Chapter(id: "selected", title: "Unconfirmed advert: Other", start: 198, end: 210,
+                    isAdvertisement: false, marker: .content, inclusionOverride: true, imported: true),
+            Chapter(id: "editorial", title: "Unconfirmed advert discussion", start: 210, end: 230,
+                    isAdvertisement: false, marker: .content, imported: true)
+        ]
+        try store.save()
+
+        let reloaded = try AppStore(context: ModelContext(store.container), defaults: store.defaults)
+        let saved = try XCTUnwrap(reloaded.episodes.first(where: { $0.id == episode.id }))
+        XCTAssertEqual(saved.chapters.map(\.kind), [.advert, .advert, .content])
+        XCTAssertEqual(saved.chapters.map(\.displayTitle),
+                       ["Advert: Loveable", "Advert: Other", "Unconfirmed advert discussion"])
+        XCTAssertEqual(saved.chapters.map(\.isIncluded), [false, true, true])
+        XCTAssertTrue(saved.chapters[0].isAdvertisement)
+        let reopened = try AppStore(context: ModelContext(store.container), defaults: store.defaults)
+        XCTAssertEqual(reopened.episodes.first?.chapters, saved.chapters)
+    }
+
+    func testShortcutImportClassifiesLegacyUnconfirmedAdvertAsAdvert() throws {
+        let transcript = [
+            TranscriptSegment(id: 0, start: 0, end: 10, text: "Discussion."),
+            TranscriptSegment(id: 1, start: 10, end: 30, text: "A sponsor."),
+            TranscriptSegment(id: 2, start: 30, end: 50, text: "Back to the discussion.")
+        ]
+        let chapters = try ShortcutChapters.chapters(
+            from: "00:00 Topic\n00:10 Unconfirmed advert: Loveable\n00:30 Discussion",
+            transcript: transcript, duration: 50
+        )
+        XCTAssertEqual(chapters.map(\.kind), [.content, .advert, .content])
+        XCTAssertEqual(chapters[1].displayTitle, "Advert: Loveable")
+        XCTAssertEqual(EpisodeRules.chapterSkip(at: 10, chapters: chapters, bypassIDs: [])?.target, 30)
     }
 
     func testImportedAdvertsRemainMarkedWithOrWithoutSmallPrintSupport() throws {

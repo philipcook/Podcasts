@@ -145,6 +145,7 @@ enum ShortcutChapters {
 
     static func classify(_ raw: String) -> (ChapterKind, String) {
         let title = raw.trimmingCharacters(in: .whitespaces)
+        if let legacyTitle = legacyUnconfirmedBreakTitle(title) { return (.advert, legacyTitle) }
         let words: [(String, ChapterKind)] = [
             ("advertisement", .advert), ("advert", .advert), ("sponsor", .advert), ("ad", .advert),
             ("self-promotion", .promotion), ("self promotion", .promotion), ("selfpromo", .promotion),
@@ -199,15 +200,22 @@ enum ShortcutChapters {
         return (ChapterValidation.leadingIntoMarkers(chapters, transcript: transcript), reclassified, adjusted)
     }
 
-    static func migrateLegacyUnconfirmedPromotions(_ chapters: inout [Chapter]) -> Int {
-        let legacyLabel = "Unconfirmed promotion"
+    private static func legacyUnconfirmedBreakTitle(_ title: String) -> String? {
+        for label in ["Unconfirmed advert", "Unconfirmed promotion"] {
+            guard let match = title.range(of: label, options: [.anchored, .caseInsensitive]) else { continue }
+            let suffix = title[match.upperBound...]
+            if suffix.isEmpty { return "" }
+            guard suffix.first == ":" else { continue }
+            return suffix.dropFirst().trimmingCharacters(in: .whitespaces)
+        }
+        return nil
+    }
+
+    static func migrateLegacyUnconfirmedBreaks(_ chapters: inout [Chapter]) -> Int {
         var migrated = 0
-        for i in chapters.indices where chapters[i].imported == true && chapters[i].marker == .content
-            && chapters[i].kind == .content {
-            let title = chapters[i].title
-            guard title == legacyLabel || title.hasPrefix(legacyLabel + ":") else { continue }
-            chapters[i].title = String(title.dropFirst(legacyLabel.count))
-                .trimmingCharacters(in: CharacterSet(charactersIn: ": "))
+        for i in chapters.indices where chapters[i].imported == true && chapters[i].marker == .content {
+            guard let title = legacyUnconfirmedBreakTitle(chapters[i].title) else { continue }
+            chapters[i].title = title
             chapters[i].marker = .advert
             chapters[i].isAdvertisement = true
             migrated += 1

@@ -278,8 +278,9 @@ The app also provides two chapter Shortcuts actions:
   episode edge and the Intro or Outro joins it. These adjustments appear in the analysis log. Imported adverts retain
   their Advert marker. A promotion that does not start at a transcript line, whose subject is not said within it and
   whose lines have no advert small print (such as "18 plus", "subject to availability" or "terms apply"), or that
-  lasts more than three minutes is reclassified as an **Advert**. It follows the episode's saved chapter selection.
-  Import requires a transcript from the current download.
+  lasts more than three minutes is reclassified as an **Advert**. Previously saved unconfirmed adverts and promotions
+  are also converted to adverts, preserving explicit chapter selections. Import requires a transcript from the
+  current download.
 
 For **Get Transcript**, an empty Episode URL uses Now Playing. For manual workflows pass the returned **Chapter Request URL** into **Import Chapters**. Notification-driven workflows can pass the original notification URL to both actions. Suggested Shortcut:
 

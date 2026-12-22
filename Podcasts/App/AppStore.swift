@@ -296,9 +296,9 @@ enum EpisodeList: String {
                 if !episode.pendingGeneration { episode.analysisState = "Regenerate chapters for updated markers" }
             }
         }
-        var migratedPromotions = 0
+        var migratedBreaks = 0
         for episode in episodes {
-            migratedPromotions += ShortcutChapters.migrateLegacyUnconfirmedPromotions(&episode.chapters)
+            migratedBreaks += ShortcutChapters.migrateLegacyUnconfirmedBreaks(&episode.chapters)
             if episode.hasImportedChapters, let first = episode.chapters.first, first.start > 0 {
                 let speechStart = episode.savedTranscriptMediaID == episode.analysisMediaID
                     ? episode.savedTranscript.first?.start : nil
@@ -310,8 +310,8 @@ enum EpisodeList: String {
                 episode.analysisError = remaining.isEmpty ? nil : remaining
             }
         }
-        if migratedPromotions > 0 {
-            AppLog.chapters.notice("Reclassified \(migratedPromotions, privacy: .public) legacy imported promotions as adverts")
+        if migratedBreaks > 0 {
+            AppLog.chapters.notice("Reclassified \(migratedBreaks, privacy: .public) legacy imported breaks as adverts")
         }
         if !defaults.bool(forKey: Self.markerLeadInMigrationKey) {
             var led = 0
