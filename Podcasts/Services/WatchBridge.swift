@@ -81,10 +81,37 @@ import WatchConnectivity
         }
     }
 
-    private func thumbnail(_ episode: Episode, store: AppStore) -> Data? {
-        guard let raw = store.podcast(for: episode)?.displayArtworkURL, let url = URL(string: raw),
-              let image = ArtworkCache.shared.cachedImage(for: url, pixelSize: 256)
-                ?? ArtworkCache.shared.cachedImage(for: url, pixelSize: 240) else { return nil }
+    // Resolve only visible queue items. Slow cover downloads must never hold up playback replies.
+    nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any],
+                             replyHandler: @escaping ([String: Any]) -> Void) {
+        nonisolated(unsafe) let respond = replyHandler
+        let id = (message["queueArtwork"] as? String).flatMap(UUID.init(uuidString:))
+        Task { @MainActor in
+            guard let store = self.store, let id,
+                  let data = await self.queueArtwork(id, store: store) else {
+                respond([:])
+                return
+            }
+            respond(["image": data])
+        }
+    }
+
+    func artworkURL(_ episode: Episode, surface: EpisodeArtworkSurface, store: AppStore) -> URL? {
+        let key = EpisodeArtworkSetting.key(for: surface)
+        let style = store.defaults.string(forKey: key).flatMap(EpisodeArtworkStyle.init(rawValue:)) ?? .podcast
+        return store.artworkURL(for: episode, style: style).flatMap(URL.init(string:))
+    }
+
+    func queueArtwork(_ id: UUID, store: AppStore) async -> Data? {
+        guard let episode = store.episode(withID: id),
+              episode.placement == .current || episode.placement == .queued,
+              let url = artworkURL(episode, surface: .queue, store: store),
+              let image = await ArtworkCache.shared.image(for: url, pixelSize: 128),
+              artworkURL(episode, surface: .queue, store: store) == url else { return nil }
+        return thumbnail(image)
+    }
+
+    private func thumbnail(_ image: UIImage) -> Data? {
         if let cached = thumbnails.object(forKey: image) { return cached as Data }
         guard let icon = image.preparingThumbnail(of: CGSize(width: 48, height: 48)),
               let data = icon.jpegData(compressionQuality: 0.55), data.count <= 3000 else { return nil }
@@ -124,7 +151,12 @@ import WatchConnectivity
                 player.chapterStarts = markers
             }
         }
-        player.artwork = thumbnail(episode, store: store)
+        if let url = artworkURL(episode, surface: .nowPlaying, store: store),
+           let image = ArtworkCache.shared.cachedImage(for: url, pixelSize: 256)
+            ?? ArtworkCache.shared.cachedImage(for: url, pixelSize: 240)
+            ?? ArtworkCache.shared.cachedImage(for: url, pixelSize: 128) {
+            player.artwork = thumbnail(image)
+        }
         var r = CGFloat.zero, g = CGFloat.zero, b = CGFloat.zero
         if UIColor(store.accentColor).getRed(&r, green: &g, blue: &b, alpha: nil) {
             player.tint = [Double(r), Double(g), Double(b)]
@@ -181,7 +213,7 @@ import WatchConnectivity
             let items = store.queue.dropFirst(max(0, offset))
             let rows = items.prefix(8).map {
                 WatchReply.Row(id: $0.id.uuidString, title: String($0.title.prefix(160)),
-                               seconds: max(0, ($0.duration ?? 0) - $0.progress), artwork: thumbnail($0, store: store))
+                               seconds: max(0, ($0.duration ?? 0) - $0.progress))
             }
             return WatchReply(player: snapshot(store), rows: rows, more: items.count > rows.count)
         case .chapters(let offset):

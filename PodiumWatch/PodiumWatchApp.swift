@@ -276,6 +276,32 @@ private struct PhoneVolume: WKInterfaceObjectRepresentable {
     }
 }
 
+private struct QueueArtwork: View {
+    @Environment(\.scenePhase) private var phase
+    @State private var image: UIImage?
+    let remote: WatchRemote
+    let id: String
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(.rect(cornerRadius: size / 5))
+                    .padding(.trailing, 8)
+            }
+        }
+        .accessibilityHidden(true)
+        .task(id: phase) {
+            guard phase == .active else { return }
+            let data = await remote.queueArtwork(for: id)
+            guard !Task.isCancelled else { return }
+            image = data.flatMap { UIImage(data: $0) }
+        }
+    }
+}
+
 private struct RemoteList: View {
     let remote: WatchRemote
     let isQueue: Bool
@@ -283,16 +309,11 @@ private struct RemoteList: View {
     var body: some View {
         let rows = isQueue ? remote.queue : remote.chapters
         List {
-            if isQueue, let player = remote.player, player.episode != nil {
+            if isQueue, let player = remote.player, let id = player.episode {
                 Section("Now Playing") {
                     Button { remote.home() } label: {
-                        HStack(spacing: 8) {
-                            if let data = player.artwork, let image = UIImage(data: data) {
-                                Image(uiImage: image).resizable().frame(width: 38, height: 38)
-                                    .clipShape(.rect(cornerRadius: 8))
-                            } else {
-                                Image(systemName: "waveform").foregroundStyle(player.accent)
-                            }
+                        HStack(spacing: 0) {
+                            QueueArtwork(remote: remote, id: id.uuidString, size: 38).id(id)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(player.podcast).foregroundStyle(.secondary).lineLimit(1)
                                 Text(player.title).bold().lineLimit(2)
@@ -324,12 +345,9 @@ private struct RemoteList: View {
                     remote.perform(.chapter(row.id))
                 }
             } label: {
-                HStack {
+                HStack(spacing: isQueue ? 0 : nil) {
                     if isQueue {
-                        if let data = row.artwork, let image = UIImage(data: data) {
-                            Image(uiImage: image).resizable().frame(width: 32, height: 32)
-                                .clipShape(.rect(cornerRadius: 6))
-                        } else { Image(systemName: "waveform").foregroundStyle(.tint) }
+                        QueueArtwork(remote: remote, id: row.id, size: 32)
                     }
                     VStack(alignment: .leading) {
                         Text(row.title).font(.footnote.bold()).lineLimit(2)

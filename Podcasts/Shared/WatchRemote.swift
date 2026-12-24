@@ -52,7 +52,6 @@ struct WatchReply: Codable, Sendable {
         let id: String
         let title: String
         let seconds: Double
-        var artwork: Data?
     }
     var player: WatchPlayer
     var rows: [Row] = []

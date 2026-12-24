@@ -45,6 +45,16 @@ struct PodcastArtwork: View {
     }
 }
 
+extension AppStore {
+    func artworkURL(for episode: Episode, style: EpisodeArtworkStyle) -> String? {
+        switch style {
+        case .podcast: return podcast(for: episode)?.displayArtworkURL
+        case .episode: return episode.episodeArtworkURL ?? podcast(for: episode)?.displayArtworkURL
+        case .none: return nil
+        }
+    }
+}
+
 struct EpisodeArtwork: View {
     @Environment(AppStore.self) private var store
     @AppStorage private var style: EpisodeArtworkStyle
@@ -59,17 +69,9 @@ struct EpisodeArtwork: View {
         _style = AppStorage(wrappedValue: .podcast, EpisodeArtworkSetting.key(for: surface))
     }
 
-    private var artworkURL: String? {
-        switch style {
-        case .podcast: return store.podcast(for: episode)?.displayArtworkURL
-        case .episode: return episode.episodeArtworkURL ?? store.podcast(for: episode)?.displayArtworkURL
-        case .none: return nil
-        }
-    }
-
     var body: some View {
         if style != .none {
-            PodcastArtwork(url: artworkURL, size: size)
+            PodcastArtwork(url: store.artworkURL(for: episode, style: style), size: size)
         }
     }
 }

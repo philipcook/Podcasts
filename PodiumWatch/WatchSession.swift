@@ -78,6 +78,17 @@ import WidgetKit
         }
     }
 
+    nonisolated func queueArtwork(for id: String) async -> Data? {
+        guard WCSession.default.isReachable else { return nil }
+        return await withCheckedContinuation { continuation in
+            WCSession.default.sendMessage(["queueArtwork": id], replyHandler: { reply in
+                continuation.resume(returning: reply["image"] as? Data)
+            }, errorHandler: { _ in
+                continuation.resume(returning: nil)
+            })
+        }
+    }
+
     func perform(_ action: WatchRequest.Action) {
         guard !busy, active else { return }
         guard WCSession.default.isReachable else { unavailable(); return }

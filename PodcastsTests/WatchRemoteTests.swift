@@ -1,5 +1,6 @@
 import SwiftData
 import XCTest
+import UIKit
 @testable import Podcasts
 
 @MainActor final class WatchRemoteTests: XCTestCase {
@@ -33,6 +34,43 @@ import XCTest
         XCTAssertNotNil(bridge.process(request, store: store).message)
         let wrongEpisode = WatchRequest(action: .play, expectedEpisode: UUID())
         XCTAssertNotNil(bridge.process(wrongEpisode, store: store).message)
+    }
+
+    func testQueueArtworkUsesPhonePreferencesAndLoadsUnwarmedCover() async throws {
+        let store = try library()
+        let bridge = WatchBridge()
+        let podcast = Podcast(feedURL: "https://example.org/feed", title: "Show", publisher: "Publisher")
+        podcast.artworkOverrideID = UUID()
+        store.podcasts.append(podcast)
+        let episode = Episode(podcastID: podcast.id, identity: "item", title: "Item",
+                              enclosureURL: "", published: .now, duration: 120)
+        episode.placement = .queued
+        store.episodes.append(episode)
+        let key = EpisodeArtworkSetting.key(for: .queue)
+        let url = URL(string: "https://example.org/\(UUID()).png")!
+        episode.episodeArtworkURL = url.absoluteString
+        let custom = try XCTUnwrap(podcast.displayArtworkURL)
+        XCTAssertEqual(bridge.artworkURL(episode, surface: .queue, store: store)?.absoluteString, custom)
+
+        store.defaults.set(EpisodeArtworkStyle.episode.rawValue, forKey: key)
+        XCTAssertEqual(bridge.artworkURL(episode, surface: .queue, store: store), url)
+        XCTAssertEqual(bridge.artworkURL(episode, surface: .nowPlaying, store: store)?.absoluteString, custom)
+        let size = CGSize(width: 100, height: 100)
+        let bytes = UIGraphicsImageRenderer(size: size).pngData { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        ArtworkCache.shared.replace(bytes, for: url)
+        let result = await bridge.queueArtwork(episode.id, store: store)
+        let cover = try XCTUnwrap(result)
+        XCTAssertNotNil(UIImage(data: cover))
+        XCTAssertLessThanOrEqual(cover.count, 3000)
+
+        episode.placement = .current
+        episode.episodeArtworkURL = nil
+        XCTAssertEqual(bridge.artworkURL(episode, surface: .queue, store: store)?.absoluteString, custom)
+        store.defaults.set(EpisodeArtworkStyle.none.rawValue, forKey: key)
+        XCTAssertNil(bridge.artworkURL(episode, surface: .queue, store: store))
     }
 
     func testPagesFollowPhoneQueueAndRejectRemovedItems() throws {
