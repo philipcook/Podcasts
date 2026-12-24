@@ -31,22 +31,10 @@ private struct RemoteView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.isLuminanceReduced) private var dim
 
-    private var showUnavailable: Bool {
-        remote.disconnected && phase == .active && !dim
-    }
-
     var body: some View {
         NavigationStack {
             Group {
-                if showUnavailable {
-                    VStack {
-                        Image(systemName: "iphone.slash").font(.title2)
-                        Text("iPhone unavailable").font(.headline)
-                        Text("Bring your iPhone closer.").font(.caption)
-                        Button("Retry") { remote.refresh() }
-                    }
-                    .multilineTextAlignment(.center)
-                } else if let player = remote.player {
+                if let player = remote.player {
                     ZStack {
                         if remote.page == 1 {
                             RemoteList(remote: remote, isQueue: true)
@@ -74,7 +62,7 @@ private struct RemoteView: View {
                     .onChange(of: player.episode) {
                         if remote.page == 1 { remote.perform(.queue(0)) }
                     }
-                } else if dim || phase != .active {
+                } else if dim || phase != .active || remote.disconnected {
                     Text(verbatim: "Podium").font(.headline)
                 } else {
                     ProgressView("Connecting…")
@@ -82,7 +70,7 @@ private struct RemoteView: View {
             }
             .navigationTitle(remote.page == 1 ? Text("Podium") : Text(""))
             .toolbar {
-                if remote.page == 0 && !showUnavailable && remote.player?.episode != nil {
+                if remote.page == 0 && remote.player?.episode != nil {
                     ToolbarItem(placement: .topBarLeading) {
                         Button { remote.page = 1 } label: {
                             Image(systemName: "list.bullet")
@@ -93,6 +81,14 @@ private struct RemoteView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Up Next")
                     }
+                }
+                if remote.disconnected && phase == .active && !dim {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Retry", systemImage: "arrow.clockwise") { remote.refresh() }
+                            .labelStyle(.iconOnly)
+                            .accessibilityHint("Reconnect to iPhone")
+                    }
+                } else if remote.page == 0 && remote.player?.episode != nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         PhoneVolume(focused: !remote.showingChapters)
                             .frame(width: 38, height: 38)

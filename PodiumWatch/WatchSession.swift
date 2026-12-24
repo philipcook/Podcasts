@@ -123,7 +123,8 @@ import WidgetKit
         timeout?.cancel()
         pending = nil
         busy = false
-        if disconnected { AppLog.watch.notice("Reconnected to iPhone") }
+        let reconnected = disconnected
+        if reconnected { AppLog.watch.notice("Reconnected to iPhone") }
         disconnected = false
         apply(reply.player)
         if let error = reply.message, request.action != .refresh || selection != nil || awaitingStart {
@@ -156,6 +157,10 @@ import WidgetKit
         }
         if reply.player.speed > 0 { awaitingStart = false }
         if widgetRequest != nil { refresh() }
+        else if reconnected && request.action == .refresh {
+            if showingChapters { perform(.chapters(0)) }
+            else if page == 1 { perform(.queue(0)) }
+        }
     }
 
     private func merge(_ previous: [WatchReply.Row], _ rows: [WatchReply.Row], _ offset: Int) -> [WatchReply.Row] {
@@ -191,16 +196,11 @@ import WidgetKit
         selection = nil
         awaitingStart = false
         busy = false
-        // Wrist-down reachability changes can also interrupt an in-flight request.
-        // Keep the last player and navigation until the active refresh checks again.
+        // Reachability can drop before watchOS dims the screen. Never discard
+        // the displayed player or leave the current page on a transport failure.
         guard active else { return }
         if !disconnected { AppLog.watch.notice("iPhone unavailable") }
         disconnected = true
-        home()
-        if WatchCache.player != nil {
-            WatchCache.player = nil
-            WidgetCenter.shared.reloadTimelines(ofKind: WatchCache.kind)
-        }
     }
 
     nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState,
