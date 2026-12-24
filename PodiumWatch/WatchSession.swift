@@ -61,7 +61,7 @@ import WidgetKit
     func refresh() {
         guard active, pending == nil else { return }
         guard WCSession.default.activationState == .activated else {
-            if disconnected { WCSession.default.activate() }
+            if WCSession.default.activationState == .notActivated { WCSession.default.activate() }
             return
         }
         if let request = widgetRequest {
@@ -174,13 +174,16 @@ import WidgetKit
     private static var lastReload = Date.distantPast
 
     private func unavailable() {
-        if !disconnected { AppLog.watch.notice("iPhone unavailable") }
         timeout?.cancel()
         pending = nil
         widgetRequest = nil
         selection = nil
         awaitingStart = false
         busy = false
+        // Wrist-down reachability changes can also interrupt an in-flight request.
+        // Keep the last player and navigation until the active refresh checks again.
+        guard active else { return }
+        if !disconnected { AppLog.watch.notice("iPhone unavailable") }
         disconnected = true
         home()
         if WatchCache.player != nil {
@@ -199,6 +202,7 @@ import WidgetKit
 
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
         Task { @MainActor in
+            guard self.active else { return }
             if WCSession.default.isReachable { self.refresh() }
             else { self.unavailable() }
         }

@@ -28,11 +28,17 @@ import WatchKit
 
 private struct RemoteView: View {
     @Bindable var remote: WatchRemote
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.isLuminanceReduced) private var dim
+
+    private var showUnavailable: Bool {
+        remote.disconnected && phase == .active && !dim
+    }
 
     var body: some View {
         NavigationStack {
             Group {
-                if remote.disconnected {
+                if showUnavailable {
                     VStack {
                         Image(systemName: "iphone.slash").font(.title2)
                         Text("iPhone unavailable").font(.headline)
@@ -68,13 +74,15 @@ private struct RemoteView: View {
                     .onChange(of: player.episode) {
                         if remote.page == 1 { remote.perform(.queue(0)) }
                     }
+                } else if dim || phase != .active {
+                    Text(verbatim: "Podium").font(.headline)
                 } else {
                     ProgressView("Connecting…")
                 }
             }
             .navigationTitle(remote.page == 1 ? Text("Podium") : Text(""))
             .toolbar {
-                if remote.page == 0 && !remote.disconnected && remote.player?.episode != nil {
+                if remote.page == 0 && !showUnavailable && remote.player?.episode != nil {
                     ToolbarItem(placement: .topBarLeading) {
                         Button { remote.page = 1 } label: {
                             Image(systemName: "list.bullet")
