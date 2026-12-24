@@ -33,6 +33,7 @@ private struct SwipeActionSettings: View {
 }
 
 struct SettingsView: View {
+    @AppStorage(LibrarySort.ignoreTheKey) private var ignoreLeadingThe = true
     @AppStorage(InboxDateGroupingSetting.key) private var groupInboxByDate = true
 
     var body: some View {
@@ -58,6 +59,12 @@ struct SettingsView: View {
                     }
                     .onChange(of: groupInboxByDate) { _, enabled in
                         AppLog.ui.notice("Group Inbox by date \(enabled ? "enabled" : "disabled", privacy: .public)")
+                    }
+                    Toggle(isOn: $ignoreLeadingThe) {
+                        SettingsLabel("Ignore “The” in Library Sorting", "textformat.abc", .teal)
+                    }
+                    .onChange(of: ignoreLeadingThe) { _, enabled in
+                        AppLog.ui.notice("Ignore leading The in Library sorting \(enabled ? "enabled" : "disabled", privacy: .public)")
                     }
                     NavigationLink { SwipeActionSettings() } label: {
                         SettingsLabel("Swipe Actions", "hand.draw.fill", .indigo)

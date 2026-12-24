@@ -161,6 +161,16 @@
         }
       }
     },
+    "Ignore “The” in Library Sorting" : {
+      "localizations" : {
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignore “The” in Library Sorting"
+          }
+        }
+      }
+    },
     "Mini-Player" : {
       "localizations" : {
         "en-GB" : {

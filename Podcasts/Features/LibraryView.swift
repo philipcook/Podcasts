@@ -1,6 +1,28 @@
 import SwiftUI
 
+enum LibrarySort {
+    static let ignoreTheKey = "library.ignoreLeadingThe"
+
+    static func sorted(_ podcasts: [Podcast], ignoringThe: Bool) -> [Podcast] {
+        podcasts.map { podcast in
+            let title = podcast.displayTitle
+            return (podcast, ignoringThe ? sortTitle(title) : title)
+        }
+        .sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
+        .map { $0.0 }
+    }
+
+    private static func sortTitle(_ title: String) -> String {
+        guard title.prefix(3).lowercased() == "the" else { return title }
+        let suffix = title.dropFirst(3)
+        guard suffix.first?.isWhitespace == true else { return title }
+        let remainder = suffix.drop(while: \.isWhitespace)
+        return remainder.isEmpty ? title : String(remainder)
+    }
+}
+
 struct LibraryView: View {
+    @AppStorage(LibrarySort.ignoreTheKey) private var ignoreLeadingThe = true
     @Environment(AppStore.self) private var store
     @State private var podcastToUnsubscribe: Podcast?
     @State private var confirmingUnsubscribe = false
@@ -9,7 +31,7 @@ struct LibraryView: View {
         NavigationStack {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 24) {
-                    ForEach(store.podcasts.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }) { podcast in
+                    ForEach(LibrarySort.sorted(store.podcasts, ignoringThe: ignoreLeadingThe)) { podcast in
                         LibraryPodcastCard(podcast: podcast) {
                             podcastToUnsubscribe = podcast
                             confirmingUnsubscribe = true

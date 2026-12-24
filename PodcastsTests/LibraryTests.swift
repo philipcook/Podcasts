@@ -29,6 +29,16 @@ private actor RefreshLoader {
 }
 
 @MainActor final class LibraryTests: XCTestCase {
+    func testLibrarySortIgnoresOnlyLeadingTheWhenEnabled() {
+        let titles = ["Alpha Podcast", "Charlie Podcast", "THE  Bravo Podcast", "Theatre"]
+        let shows = titles.enumerated().map { index, title in
+            Podcast(feedURL: "https://example.com/\(index)", title: title, publisher: "Publisher")
+        }
+        XCTAssertEqual(LibrarySort.sorted(shows, ignoringThe: true).map(\.displayTitle),
+                       ["Alpha Podcast", "THE  Bravo Podcast", "Charlie Podcast", "Theatre"])
+        XCTAssertEqual(LibrarySort.sorted(shows, ignoringThe: false).map(\.displayTitle), titles)
+    }
+
     private func testDefaults() -> UserDefaults { isolatedDefaults() }
 
     private func store(defaults: UserDefaults? = nil) throws -> AppStore {
