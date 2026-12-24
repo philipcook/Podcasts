@@ -209,6 +209,7 @@ extension AppStore {
                 if let episode = merge(item, into: podcast, index: &index) {
                     if EpisodeRules.matchesAutoArchiveFilter(episode.title, filters: podcast.autoArchiveFilters) {
                         episode.placement = .history
+                        recordHistory(episode, played: false)
                         filteredCount += 1
                     } else {
                         if episode.published > (newest?.published ?? .distantPast) { newest = episode }

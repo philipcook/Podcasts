@@ -56,6 +56,10 @@ enum Placement: String, Codable {
 }
 
 @Model final class Episode {
+    #Index<Episode>([\.historyDate, \.identity])
+    // The latest event survives requeueing. Placement alone also includes untouched feed imports.
+    var historyDate: Date?
+    var historyPlayed: Bool = false
     @Attribute(.unique) var id: UUID
     @Attribute(.unique) var identity: String
     var podcastID: UUID

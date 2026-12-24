@@ -267,15 +267,84 @@ enum LibrarySchemaV7: VersionedSchema {
     }
 }
 
-enum LibrarySchema: VersionedSchema {
+enum LibrarySchemaV8: VersionedSchema {
     static let versionIdentifier = Schema.Version(8, 0, 0)
+    static var models: [any PersistentModel.Type] { [Podcast.self, Episode.self, ShortcutChapterJob.self] }
+
+    @Model final class Episode {
+        @Attribute(.unique) var id: UUID
+        @Attribute(.unique) var identity: String
+        var podcastID: UUID
+        var title: String
+        var enclosureURL: String
+        var episodeArtworkURL: String?
+        var published: Date
+        var duration: Double?
+        var fileSize: Int64?
+        var notes: String
+        var placementRaw: String
+        var queueOrder: Int
+        var progress: Double
+        var played: Bool
+        var arrived: Date
+        var lastActivity: Date?
+        var localFilename: String?
+        var downloadState: String
+        var downloadProgress: Double
+        var downloadToken: String?
+        var automaticInboxDownload: Bool = false
+        var analysisState: String
+        var analysisError: String?
+        var pendingGeneration: Bool
+        var transcript: [TranscriptSegment]
+        var transcriptMediaID: String?
+        var chapters: [Chapter]
+        var analysisMediaID: String?
+        var analysisPrompt: String?
+        var workingMediaID: String?
+        var workingPrompt: String?
+        var workingTranscript: [TranscriptSegment]
+        var workingChapters: [Chapter]
+        var completedChunks: Int
+
+        init(podcastID: UUID, identity: String, title: String, enclosureURL: String,
+             published: Date, duration: Double? = nil, notes: String = "", now: Date = .now) {
+            id = UUID()
+            self.podcastID = podcastID
+            self.identity = identity
+            self.title = title
+            self.enclosureURL = enclosureURL
+            episodeArtworkURL = nil
+            self.published = published
+            self.duration = duration
+            self.notes = notes
+            placementRaw = Placement.history.rawValue
+            queueOrder = 0
+            progress = 0
+            played = false
+            arrived = now
+            downloadState = "Not downloaded"
+            downloadProgress = 0
+            analysisState = "Not generated"
+            pendingGeneration = false
+            transcript = []
+            chapters = []
+            workingTranscript = []
+            workingChapters = []
+            completedChunks = 0
+        }
+    }
+}
+
+enum LibrarySchema: VersionedSchema {
+    static let versionIdentifier = Schema.Version(9, 0, 0)
     static var models: [any PersistentModel.Type] { [Podcast.self, Episode.self, ShortcutChapterJob.self] }
 }
 
 enum LibraryMigration: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
         [LibrarySchemaV1.self, LibrarySchemaV2.self, LibrarySchemaV3.self, LibrarySchemaV4.self,
-         LibrarySchemaV5.self, LibrarySchemaV6.self, LibrarySchemaV7.self, LibrarySchema.self]
+         LibrarySchemaV5.self, LibrarySchemaV6.self, LibrarySchemaV7.self, LibrarySchemaV8.self, LibrarySchema.self]
     }
     static var stages: [MigrationStage] {
         [.lightweight(fromVersion: LibrarySchemaV1.self, toVersion: LibrarySchemaV2.self),
@@ -284,6 +353,7 @@ enum LibraryMigration: SchemaMigrationPlan {
          .lightweight(fromVersion: LibrarySchemaV4.self, toVersion: LibrarySchemaV5.self),
          .lightweight(fromVersion: LibrarySchemaV5.self, toVersion: LibrarySchemaV6.self),
          .lightweight(fromVersion: LibrarySchemaV6.self, toVersion: LibrarySchemaV7.self),
-         .lightweight(fromVersion: LibrarySchemaV7.self, toVersion: LibrarySchema.self)]
+         .lightweight(fromVersion: LibrarySchemaV7.self, toVersion: LibrarySchemaV8.self),
+         .lightweight(fromVersion: LibrarySchemaV8.self, toVersion: LibrarySchema.self)]
     }
 }

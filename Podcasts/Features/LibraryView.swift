@@ -47,6 +47,13 @@ struct LibraryView: View {
             }
             .navigationTitle("Library")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    NavigationLink {
+                        SettingsView()
+                    } label: {
+                        Label("Settings", systemImage: "gearshape")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Add Podcast", systemImage: "plus") { store.subscriptionSheet = SubscriptionSheet() }
                         .labelStyle(.iconOnly)

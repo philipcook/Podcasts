@@ -17,6 +17,7 @@ struct EpisodeRow: View {
     var style: Style = .compact
     var showsArtwork = true
     var showsPodcastName = true
+    var historyMetadata: String?
     var publishDateStyle: PublishDateStyle = .standard
 
     var body: some View {
@@ -92,6 +93,7 @@ struct EpisodeRow: View {
     }
 
     private var metadata: String {
+        if let historyMetadata { return historyMetadata }
         if episode.downloadState == "Downloading" {
             let progress = episode.downloadProgress.isFinite ? min(max(episode.downloadProgress, 0), 1) : 0
             return String(localized: "Downloading... \(Int((progress * 100).rounded()))%")

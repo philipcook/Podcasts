@@ -121,6 +121,7 @@ extension AppStore {
     func archiveWithoutSaving(_ episode: Episode, played: Bool = false) {
         if episode.placement == .current { playback.stop() }
         episode.placement = .history
+        recordHistory(episode, played: played)
         if played { episode.played = true }
         removeAudio(episode)
     }

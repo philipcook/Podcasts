@@ -375,7 +375,22 @@ enum EpisodeList: String {
         AppLog.feeds.notice("Cleared cached feed validators to refresh episode artwork metadata")
     }
 
-    func save() throws { try context.save() }
+    private(set) var historyRevision = 0
+    @ObservationIgnored private var historyChanged = false
+
+    func recordHistory(_ episode: Episode, played: Bool) {
+        episode.historyDate = .now
+        episode.historyPlayed = played
+        historyChanged = true
+    }
+
+    func save() throws {
+        try context.save()
+        if historyChanged {
+            historyChanged = false
+            historyRevision += 1
+        }
+    }
     func persist() {
         if interactionDepth > 0 {
             scheduleInteractionWork()

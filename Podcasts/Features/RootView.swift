@@ -14,7 +14,7 @@ struct RootView: View {
                     Tab("Inbox", systemImage: store.inbox.isEmpty ? "tray" : "tray.full.fill", value: 1) { withMiniPlayer(InboxView()) }
                     Tab("Someday", systemImage: "calendar.badge.clock", value: 2) { withMiniPlayer(SomedayView()) }
                     Tab("Library", systemImage: "books.vertical", value: 3) { withMiniPlayer(LibraryView()) }
-                    Tab("Settings", systemImage: "gearshape", value: 4) { withMiniPlayer(SettingsView()) }
+                    Tab("History", systemImage: "clock.arrow.circlepath", value: 4) { withMiniPlayer(HistoryView()) }
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if let message = store.playbackMessage {

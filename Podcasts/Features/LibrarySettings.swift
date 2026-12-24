@@ -37,73 +37,71 @@ struct SettingsView: View {
     @AppStorage(InboxDateGroupingSetting.key) private var groupInboxByDate = true
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    NavigationLink { PlaybackSettings() } label: {
-                        SettingsLabel("Playback", "play.fill", .purple)
-                    }
-                    NavigationLink { ChapterSettings() } label: {
-                        SettingsLabel("Chapters", "list.bullet.rectangle.fill", .orange)
-                    }
-                    NavigationLink { DownloadsSettings() } label: {
-                        SettingsLabel("Downloads & Storage", "arrow.down.circle.fill", .blue)
-                    }
+        Form {
+            Section {
+                NavigationLink { PlaybackSettings() } label: {
+                    SettingsLabel("Playback", "play.fill", .purple)
                 }
-                Section {
-                    NavigationLink { AppearanceSettings() } label: {
-                        SettingsLabel("Appearance", "paintpalette.fill", .pink)
-                    }
-                    Toggle(isOn: $groupInboxByDate) {
-                        SettingsLabel("Group Inbox by Date", "tray.fill", .blue)
-                    }
-                    .onChange(of: groupInboxByDate) { _, enabled in
-                        AppLog.ui.notice("Group Inbox by date \(enabled ? "enabled" : "disabled", privacy: .public)")
-                    }
-                    Toggle(isOn: $ignoreLeadingThe) {
-                        SettingsLabel("Ignore “The” in Library", "textformat.abc", .teal)
-                    }
-                    .onChange(of: ignoreLeadingThe) { _, enabled in
-                        AppLog.ui.notice("Ignore leading The in Library sorting \(enabled ? "enabled" : "disabled", privacy: .public)")
-                    }
-                    NavigationLink { SwipeActionSettings() } label: {
-                        SettingsLabel("Swipe Actions", "hand.draw.fill", .indigo)
-                    }
+                NavigationLink { ChapterSettings() } label: {
+                    SettingsLabel("Chapters", "list.bullet.rectangle.fill", .orange)
                 }
-                Section {
-                    NavigationLink { RetentionSettings() } label: {
-                        SettingsLabel("Episode Retention", "archivebox.fill", .brown)
-                    }
-                    NavigationLink { NotificationSettings() } label: {
-                        SettingsLabel("Notifications", "bell.fill", .red)
-                    }
-                    NavigationLink { FeedMonitoringSettings() } label: {
-                        SettingsLabel("Feed Monitoring", "bell.badge", .red)
-                    }
-                    NavigationLink { SubscriptionSettings() } label: {
-                        SettingsLabel("Subscriptions", "books.vertical.fill", .orange)
-                    }
-                }
-                Section {
-                    NavigationLink { ListeningStatsView() } label: {
-                        SettingsLabel("Listening Stats", "chart.bar.fill", .green)
-                    }
-                    ChapterQueueLink()
-                }
-                Section {
-                    NavigationLink { SupportView() } label: {
-                        SettingsLabel("Support", "questionmark.circle.fill", .blue)
-                    }
-                    NavigationLink { PrivacyPolicyView() } label: {
-                        SettingsLabel("Privacy Policy", "hand.raised.fill", .blue)
-                    }
-                    NavigationLink { AboutSettings() } label: {
-                        SettingsLabel("About", "info.circle.fill", .gray)
-                    }
+                NavigationLink { DownloadsSettings() } label: {
+                    SettingsLabel("Downloads & Storage", "arrow.down.circle.fill", .blue)
                 }
             }
-            .navigationTitle("Settings")
+            Section {
+                NavigationLink { AppearanceSettings() } label: {
+                    SettingsLabel("Appearance", "paintpalette.fill", .pink)
+                }
+                Toggle(isOn: $groupInboxByDate) {
+                    SettingsLabel("Group Inbox by Date", "tray.fill", .blue)
+                }
+                .onChange(of: groupInboxByDate) { _, enabled in
+                    AppLog.ui.notice("Group Inbox by date \(enabled ? "enabled" : "disabled", privacy: .public)")
+                }
+                Toggle(isOn: $ignoreLeadingThe) {
+                    SettingsLabel("Ignore “The” in Library", "textformat.abc", .teal)
+                }
+                .onChange(of: ignoreLeadingThe) { _, enabled in
+                    AppLog.ui.notice("Ignore leading The in Library sorting \(enabled ? "enabled" : "disabled", privacy: .public)")
+                }
+                NavigationLink { SwipeActionSettings() } label: {
+                    SettingsLabel("Swipe Actions", "hand.draw.fill", .indigo)
+                }
+            }
+            Section {
+                NavigationLink { RetentionSettings() } label: {
+                    SettingsLabel("Episode Retention", "archivebox.fill", .brown)
+                }
+                NavigationLink { NotificationSettings() } label: {
+                    SettingsLabel("Notifications", "bell.fill", .red)
+                }
+                NavigationLink { FeedMonitoringSettings() } label: {
+                    SettingsLabel("Feed Monitoring", "bell.badge", .red)
+                }
+                NavigationLink { SubscriptionSettings() } label: {
+                    SettingsLabel("Subscriptions", "books.vertical.fill", .orange)
+                }
+            }
+            Section {
+                NavigationLink { ListeningStatsView() } label: {
+                    SettingsLabel("Listening Stats", "chart.bar.fill", .green)
+                }
+                ChapterQueueLink()
+            }
+            Section {
+                NavigationLink { SupportView() } label: {
+                    SettingsLabel("Support", "questionmark.circle.fill", .blue)
+                }
+                NavigationLink { PrivacyPolicyView() } label: {
+                    SettingsLabel("Privacy Policy", "hand.raised.fill", .blue)
+                }
+                NavigationLink { AboutSettings() } label: {
+                    SettingsLabel("About", "info.circle.fill", .gray)
+                }
+            }
         }
+        .navigationTitle("Settings")
     }
 }
 

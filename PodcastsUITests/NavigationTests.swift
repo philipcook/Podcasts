@@ -24,7 +24,7 @@ import XCTest
         let app = launch()
         XCTAssertTrue(app.staticTexts["Now Playing"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Up Next"].exists)
-        for name in ["Queue", "Inbox", "Someday", "Library", "Settings"] {
+        for name in ["Queue", "Inbox", "Someday", "Library", "History"] {
             XCTAssertTrue(app.tabBars.buttons[name].exists)
         }
         app.tabBars.buttons["Inbox"].tap()
@@ -207,6 +207,11 @@ import XCTest
         chooseOrder("Newest First", in: "queue", expected: "Manual")
     }
 
+    private func openSettings(in app: XCUIApplication) {
+        app.tabBars.buttons["Library"].tap()
+        app.navigationBars.buttons["Settings"].tap()
+    }
+
     private func openEpisodeFilter(in app: XCUIApplication) {
         app.navigationBars.buttons["Episode options"].tap()
         app.buttons["Filter"].tap()
@@ -215,7 +220,7 @@ import XCTest
     func testAutomaticAnalysisLabelUsesPreferredEnglishSpelling() {
         for (language, label) in [("en-GB", "Automatically Analyse Downloads"), ("en-US", "Automatically Analyze Downloads")] {
             let app = launch(language: language)
-            app.tabBars.buttons["Settings"].tap()
+            openSettings(in: app)
             let chapters = app.buttons["Chapters"]
             XCTAssertTrue(chapters.waitForExistence(timeout: 5))
             chapters.tap()
@@ -231,7 +236,7 @@ import XCTest
         app.launchArguments = ["UI_TESTING"]
         app.launchEnvironment["UI_TEST_SWIPE_SETTINGS"] = "1"
         app.launch()
-        app.tabBars.buttons["Settings"].tap()
+        openSettings(in: app)
         let settings = app.buttons["Swipe Actions"]
         if !settings.isHittable { app.swipeUp() }
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
@@ -706,12 +711,12 @@ import XCTest
         let miniPlayer = app.buttons["Open player"]
         XCTAssertTrue(miniPlayer.waitForExistence(timeout: 10))
 
-        let settingsTab = app.tabBars.buttons["Settings"]
-        settingsTab.tap()
+        let libraryTab = app.tabBars.buttons["Library"]
+        openSettings(in: app)
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         XCTAssertTrue(miniPlayer.waitForExistence(timeout: 5))
         XCTAssertEqual(miniPlayer.frame.height, 62, accuracy: 1)
-        XCTAssertLessThanOrEqual(miniPlayer.frame.maxY, settingsTab.frame.minY)
+        XCTAssertLessThanOrEqual(miniPlayer.frame.maxY, libraryTab.frame.minY)
 
         miniPlayer.tap()
         XCTAssertTrue(app.buttons["Move to Inbox"].waitForExistence(timeout: 5))
