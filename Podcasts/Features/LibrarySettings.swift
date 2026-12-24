@@ -61,7 +61,7 @@ struct SettingsView: View {
                         AppLog.ui.notice("Group Inbox by date \(enabled ? "enabled" : "disabled", privacy: .public)")
                     }
                     Toggle(isOn: $ignoreLeadingThe) {
-                        SettingsLabel("Ignore “The” in Library Sorting", "textformat.abc", .teal)
+                        SettingsLabel("Ignore “The” in Library", "textformat.abc", .teal)
                     }
                     .onChange(of: ignoreLeadingThe) { _, enabled in
                         AppLog.ui.notice("Ignore leading The in Library sorting \(enabled ? "enabled" : "disabled", privacy: .public)")

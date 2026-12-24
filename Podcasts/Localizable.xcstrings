@@ -161,12 +161,12 @@
         }
       }
     },
-    "Ignore “The” in Library Sorting" : {
+    "Ignore “The” in Library" : {
       "localizations" : {
         "en-GB" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ignore “The” in Library Sorting"
+            "value" : "Ignore “The” in Library"
           }
         }
       }
